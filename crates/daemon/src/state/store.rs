@@ -348,6 +348,33 @@ impl StateStore {
             .collect()
     }
 
+    /// Change only the picture of a chat that is held, under one lock.
+    ///
+    /// Pictures land from tasks of their own. Reading the summary and writing
+    /// it back from there would undo a message that arrived in between, or
+    /// bring back a chat that was just deleted.
+    pub(super) fn set_picture<C>(
+        &self,
+        jid: &str,
+        key: Option<String>,
+        claim: impl FnOnce() -> C,
+    ) -> Option<Published<C>> {
+        let mut inner = self.lock();
+        let entry = inner.chats.get_mut(jid)?;
+        if entry.summary.avatar_key == key {
+            return None;
+        }
+        entry.summary.avatar_key = key;
+        let event = DaemonEvent::ChatUpdated(entry.summary.clone());
+        inner.version = inner.version.next();
+        Some(Published {
+            version: inner.version,
+            event,
+            tray: inner.tray_state(),
+            claim: claim(),
+        })
+    }
+
     /// Record a change, or refuse it as belonging to an account that has gone.
     ///
     /// `only_for` is a generation the caller was answered with earlier. A
@@ -599,6 +626,32 @@ impl Inner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_changes_nothing_else_and_brings_no_chat_back() {
+        let store = StateStore::new();
+        store.apply_unless_stale(chat("a@s.whatsapp.net", 3), None, || ());
+        let key = Some("a1-picture".to_string());
+        assert!(
+            store
+                .set_picture("a@s.whatsapp.net", key.clone(), || ())
+                .is_some()
+        );
+        assert!(
+            store
+                .set_picture("a@s.whatsapp.net", key.clone(), || ())
+                .is_none()
+        );
+        let held = store.chat("a@s.whatsapp.net").unwrap();
+        assert_eq!((held.unread, held.avatar_key), (3, key.clone()));
+
+        assert!(
+            store
+                .set_picture("gone@s.whatsapp.net", key, || ())
+                .is_none()
+        );
+        assert!(store.chat("gone@s.whatsapp.net").is_none());
+    }
 
     #[test]
     #[ignore = "release performance workload"]

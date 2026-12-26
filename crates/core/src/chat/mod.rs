@@ -428,12 +428,36 @@ impl Chat {
         })
     }
 
-    /// Take a newer summary of this chat, keeping the timeline already held.
+    /// Take a newer summary of this chat, keeping the timeline already held
+    /// for as long as it agrees.
+    ///
+    /// Nobody tells a list that only follows summaries which message was
+    /// edited or deleted, so a timeline that says otherwise is let go of
+    /// rather than shown: opening the chat reads it again.
     pub fn follow_summary(&mut self, mut summary: Chat) {
-        if let (Some(held), Some(newest)) = (self.messages.last_mut(), &summary.newest)
-            && held.same_message(newest)
-        {
-            held.status = newest.status;
+        match summary.newest.as_deref() {
+            Some(newest) => {
+                while self.messages.last().is_some_and(|held| {
+                    held.timestamp >= newest.timestamp && !held.same_message(newest)
+                }) {
+                    self.messages.pop();
+                }
+                if let Some(held) = self.messages.last_mut()
+                    && held.same_message(newest)
+                {
+                    let shown = held.for_preview();
+                    if shown.content == newest.content && shown.revoked == newest.revoked {
+                        held.status = newest.status;
+                    } else {
+                        self.messages.clear();
+                    }
+                }
+            }
+            None if summary.last_message.is_none() => self.messages.clear(),
+            None => {}
+        }
+        if self.messages.is_empty() {
+            self.history_complete = false;
         }
         summary.messages = std::mem::take(&mut self.messages);
         summary.participants = std::mem::take(&mut self.participants);

@@ -2023,3 +2023,16 @@ Non-obvious behaviour, and the reasoning behind it. Read the entry before changi
   Windows and nowhere on Linux (both backends declare `text/uri-list`
   without reading it) — file copy-paste degrades there and drag-and-drop
   covers it.
+- **One account's rows can be on screen while another's connection is open.**
+  With "All accounts" on, the window holds its usual connection to the account
+  shown and one more per other account that only follows chat summaries
+  (`Session::attach_summaries`: no session events, not counted as a window, so
+  it marks nothing read and holds no call). The same person can be in two
+  accounts under the same address, so a JID alone no longer says which chat is
+  meant: go through `open_row`, never `select_chat`, for anything that came
+  from a list row, and ask `ChatRow::is_elsewhere` before sending the shown
+  account's connection a request about it.
+  A summary carries `newest`, the last message cut down to what one row draws,
+  so ticks and "0:12" voice notes are the same before and after a switch.
+  Nobody tells a follower *which* message was edited or deleted, so
+  `Chat::follow_summary` drops a kept timeline that no longer agrees with it.

@@ -115,6 +115,7 @@ pub fn render_connected_view(
     if let Some(input) = &input_area {
         input.update(cx, |view, cx| {
             view.set_layout(layout.input_area_height(), layout.min_touch_target(), cx);
+            view.set_waiting(app.arriving());
         });
     }
     // What this frame draws as the conversation, which is what decides
@@ -648,7 +649,8 @@ pub fn render_rail(
         ],
         app.account_summary(),
         app.switchable_accounts(),
-        app.showing_all_accounts(),
+        app.can_show_all_accounts()
+            .then(|| app.showing_all_accounts()),
         (!cfg!(target_family = "wasm") && !app.account_rows().is_empty())
             .then(|| app.adding_account()),
         &app.update,

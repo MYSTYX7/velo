@@ -11,6 +11,7 @@ impl Chat {
     /// Remove one local copy after a delete-for-me succeeded. History loads
     /// merge present rows but cannot infer deletion from an absent row.
     pub fn remove_message_for_me(&mut self, id: &str) -> bool {
+        self.newest.take_if(|newest| newest.id == id);
         let Some(position) = self.messages.iter().position(|message| message.id == id) else {
             return false;
         };
@@ -119,8 +120,14 @@ impl Chat {
         // preview below means.
         let hydrated_has_messages = !hydrated.messages.is_empty();
         // The rows themselves say what is newest. A summary says it again; a
-        // chat that was emptied has nothing to say.
-        if hydrated_has_messages || hydrated.newest.is_some() || hydrated.last_message.is_none() {
+        // chat that was emptied has nothing to say; and other words than the
+        // ones held are a message edited or deleted since.
+        let reworded = hydrated.last_message.as_deref().is_none_or(|now| {
+            self.newest.as_deref().is_some_and(|held| {
+                held.is_text && !now.starts_with(&held.content) && now != held.preview_text()
+            })
+        });
+        if hydrated_has_messages || hydrated.newest.is_some() || reworded {
             self.newest = hydrated.newest;
         }
         for msg in hydrated.messages {
@@ -347,7 +354,7 @@ impl Chat {
     /// nothing new does not buy a re-render.
     pub fn advance_status(&mut self, message_ids: &[String], status: MessageStatus) -> usize {
         let mut count = 0;
-        for msg in &mut self.messages {
+        for msg in self.messages.iter_mut().chain(self.newest.as_deref_mut()) {
             if msg.is_from_me && message_ids.contains(&msg.id) {
                 let before = msg.status;
                 msg.status.advance(status);
@@ -1323,5 +1330,70 @@ mod tests {
         assert_eq!(chat.messages[2].id, "old2");
         assert_eq!(chat.messages[3].id, "old3");
         assert_eq!(chat.messages[4].id, "new");
+    }
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::*;
+
+    fn at(id: &str, words: &str, secs: i64) -> ChatMessage {
+        let mut message = ChatMessage::new_outgoing(id.into(), words.into());
+        message.timestamp = chrono::DateTime::from_timestamp(secs, 0).unwrap();
+        message
+    }
+
+    fn held() -> Chat {
+        let mut chat = Chat::new("559900000001@s.whatsapp.net".into());
+        chat.messages = vec![at("ONE", "first", 1), at("TWO", "second", 2)];
+        chat
+    }
+
+    fn summary(newest: Option<ChatMessage>) -> Chat {
+        let mut chat = Chat::new("559900000001@s.whatsapp.net".into());
+        chat.last_message = newest.as_ref().map(ChatMessage::preview_text);
+        chat.newest = newest.map(Box::new);
+        chat
+    }
+
+    fn row(chat: &Chat) -> Option<&str> {
+        chat.row_message().map(|message| message.content.as_str())
+    }
+
+    #[test]
+    fn a_followed_chat_never_shows_words_that_were_taken_back() {
+        let mut chat = held();
+        chat.follow_summary(summary(Some(at("TWO", "second", 2))));
+        assert_eq!(chat.messages.len(), 2, "nothing changed, nothing let go");
+
+        let mut deleted = at("TWO", "second", 2);
+        deleted.mark_revoked();
+        chat.follow_summary(summary(Some(deleted.clone())));
+        assert_eq!(row(&chat), Some(deleted.content.as_str()));
+
+        let mut chat = held();
+        chat.follow_summary(summary(Some(at("ONE", "first", 1))));
+        assert_eq!(row(&chat), Some("first"), "the newest was deleted for me");
+
+        let mut chat = held();
+        chat.follow_summary(summary(None));
+        assert_eq!(row(&chat), None, "cleared");
+    }
+
+    #[test]
+    fn a_summary_kept_after_a_switch_follows_ticks_and_edits() {
+        let mut chat = summary(Some(at("TWO", "second", 2)));
+        chat.last_message_time = chrono::DateTime::from_timestamp(2, 0);
+        assert_eq!(chat.advance_status(&["TWO".into()], MessageStatus::Read), 1);
+
+        let mut same = Chat::new(chat.jid.clone());
+        same.last_message = Some("second".into());
+        same.last_message_time = chat.last_message_time;
+        chat.merge_history(same.clone());
+        assert!(chat.newest.is_some());
+
+        same.last_message = Some("reworded".into());
+        chat.merge_history(same);
+        assert!(chat.newest.is_none());
     }
 }

@@ -302,13 +302,7 @@ fn remove(hub: &Arc<StateHub>, recorder: &AvatarRecorder, jid: &str) {
 fn publish_ready(hub: &StateHub, jid: String, key: String) {
     // The summary too: a client that only follows those has no other word of
     // a picture.
-    let picture = (!key.is_empty()).then(|| key.clone());
-    if let Some(mut summary) = hub.chat(&jid).filter(|chat| chat.avatar_key != picture) {
-        summary.avatar_key = picture;
-        hub.apply(crate::state::Change::live(
-            velo_ipc::DaemonEvent::ChatUpdated(summary),
-        ));
-    }
+    hub.set_picture(&jid, (!key.is_empty()).then(|| key.clone()));
     let event = velo_core::UiEvent::AvatarReady { jid, key };
     match serde_json::to_string(&DaemonMessage::Session {
         event: Box::new(event),

@@ -1791,7 +1791,7 @@ impl WhatsAppApp {
                     // may end a call.
                     FromDaemon::FocusAccount(account) => entity.update(cx, |app, cx| {
                         app.in_account_window(cx, move |app, window, cx| {
-                            app.request_account(account, window, cx);
+                            app.focus_account(account, window, cx);
                         });
                     }),
                     FromDaemon::ShowWindow => {
@@ -2286,9 +2286,16 @@ impl WhatsAppApp {
                 ))
             })
             .collect();
-        let mut rows = if self.destination == Destination::Communities {
-            chats::hierarchical_group_rows(&rows, query, &self.collapsed_communities)
+        let rows = if self.destination == Destination::Communities {
+            let mut rows =
+                chats::hierarchical_group_rows(&rows, query, &self.collapsed_communities);
+            chat_row::disambiguate_names(&mut rows);
+            rows
         } else {
+            chat_row::disambiguate_names(&mut rows);
+            if self.destination == Destination::Chats {
+                self.add_other_accounts(&mut rows, query);
+            }
             // Pinned in Velo: above everything else, newest pin first, and
             // drawn with the pin. Stable, so the rest keep their order.
             if labs.enabled && !labs.local_pins.is_empty() {
@@ -2306,10 +2313,6 @@ impl WhatsAppApp {
             }
             rows
         };
-        chat_row::disambiguate_names(&mut rows);
-        if self.destination == Destination::Chats {
-            self.add_other_accounts(&mut rows, query);
-        }
         let rows: Arc<[ChatRow]> = rows.into();
 
         let new_cache = ChatListCache {
@@ -3391,6 +3394,10 @@ impl WhatsAppApp {
         self.files_view = None;
         self.files_open = false;
         self.chats.clear();
+        self.unwritten_chat = None;
+        self.pending_invite_chat = None;
+        self.scheduled.clear();
+        self.scheduled_list = None;
         self.arrivals = Default::default();
         self.reaction_arrivals = Default::default();
         self.collapsed_communities.clear();
@@ -4129,8 +4136,8 @@ impl WhatsAppApp {
         }) else {
             return;
         };
-        let jid = cache.rows[index].jid.clone();
-        self.select_chat(jid, ChatOpen::ToCompose, window, cx);
+        let next = cache.rows[index].clone();
+        self.open_row(&next, ChatOpen::ToCompose, window, cx);
         self.chat_list_scroll
             .scroll_to_item(index, ScrollStrategy::Center);
     }
@@ -6155,7 +6162,7 @@ impl Render for WhatsAppApp {
             })
             .or_else(|| {
                 self.accounts.confirming.map(|what| {
-                    let (title, body, confirm) = accounts::confirmation_text(self, what);
+                    let (title, body, confirm) = accounts::confirmation_text(self, what, cx);
                     chat_actions::render_confirmation(
                         title,
                         body,

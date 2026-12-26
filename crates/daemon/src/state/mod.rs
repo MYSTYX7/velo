@@ -369,6 +369,13 @@ impl StateHub {
         Self::deliver(published)
     }
 
+    /// Say which picture a chat has. See [`StateStore::set_picture`].
+    pub fn set_picture(&self, jid: &str, key: Option<String>) {
+        if let Some(published) = self.state.set_picture(jid, key, || self.out.claim()) {
+            Self::deliver(published);
+        }
+    }
+
     /// The same, for a change belonging to a particular account.
     ///
     /// Answers whether it applied. See [`StateStore::apply_unless_stale`].

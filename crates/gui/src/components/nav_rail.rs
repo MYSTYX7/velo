@@ -64,8 +64,8 @@ pub fn render_nav_rail(
     // Every account, once there is more than one: then each has a tile of its
     // own there, and the others' switch to them.
     accounts: Vec<crate::app::AccountRow>,
-    // Whether the list shows all of them together.
-    all_accounts: bool,
+    // Whether the list shows all of them together, where it can.
+    all_accounts: Option<bool>,
     // Whether an account can be added from here, and whether one is being.
     add_account: Option<bool>,
     // A newer Velo, when one is out: drawn above Settings until installed.
@@ -348,22 +348,24 @@ pub fn render_nav_rail(
                     .flex_shrink_0()
                     .bg(cx.theme().muted_foreground.opacity(0.3)),
             )
-            .child(render_all_accounts(
-                &accounts,
-                all_accounts,
-                target,
-                expanded,
-                metrics,
-                entity.clone(),
-                cx,
-            ))
+            .children(all_accounts.map(|shown| {
+                render_all_accounts(
+                    &accounts,
+                    shown,
+                    target,
+                    expanded,
+                    metrics,
+                    entity.clone(),
+                    cx,
+                )
+            }))
         })
         .when(!is_mobile, |rail| {
             rail.children(accounts.iter().enumerate().map(|(place, row)| {
                 render_account(
                     row,
                     place,
-                    all_accounts,
+                    all_accounts == Some(true),
                     target,
                     expanded,
                     metrics,

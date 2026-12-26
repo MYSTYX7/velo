@@ -116,6 +116,7 @@ pub struct ChatRow {
     pub unread: Unread,
     pub preview: Preview,
     pub pinned: bool,
+    pub pinned_at: Option<DateTime<Utc>>,
     pub muted_until: Option<DateTime<Utc>>,
     pub archived: bool,
     /// A community header drawn from its groups because the community
@@ -219,6 +220,7 @@ impl ChatRow {
             },
             preview: preview_for(chat, typing, draft, is_own_number),
             pinned: chat.pinned_at.is_some(),
+            pinned_at: chat.pinned_at,
             muted_until: chat.muted_until,
             archived: chat.archived,
             synthetic_community: false,

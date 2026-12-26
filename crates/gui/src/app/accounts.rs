@@ -29,8 +29,12 @@ pub(crate) const ACCOUNT_KEYS: usize = 9;
 /// Something about an account waiting for a yes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum AccountConfirmation {
-    /// Leaving ends the call in progress.
-    Switch(AccountId),
+    /// Leaving ends the call in progress, or drops something half sent.
+    Switch {
+        to: AccountId,
+        /// Show that account's chats alone once there.
+        alone: bool,
+    },
     /// Adding shows the new account, which ends the call the same way.
     Add,
     Remove(AccountId),
@@ -63,6 +67,8 @@ pub(super) struct Accounts {
     others: HashMap<AccountId, OtherAccount>,
     /// The chat a switch is on its way to.
     opening: Option<(AccountId, String)>,
+    /// An account asked for before the list naming it arrived.
+    wanted: Option<AccountId>,
     /// A switch whose chats are already on screen, so its moment of
     /// connecting is not drawn as an empty window.
     pub(super) arriving: bool,
@@ -216,11 +222,17 @@ impl WhatsAppApp {
         {
             self.accounts.renaming = None;
         }
-        if let Some(AccountConfirmation::Switch(id) | AccountConfirmation::Remove(id)) =
+        if let Some(AccountConfirmation::Switch { to: id, .. } | AccountConfirmation::Remove(id)) =
             self.accounts.confirming
             && !here(id)
         {
             self.accounts.confirming = None;
+            self.accounts.opening = None;
+        }
+        if let Some(id) = self.accounts.wanted.take() {
+            self.in_account_window(cx, move |app, window, cx| {
+                app.request_account(id, window, cx);
+            });
         }
         self.leave_missing_account(cx);
         self.follow_other_accounts(cx);
@@ -229,9 +241,14 @@ impl WhatsAppApp {
         cx.notify();
     }
 
+    /// Whether every account's chats can be listed together here at all.
+    pub fn can_show_all_accounts(&self) -> bool {
+        Session::SUMMARIES && self.accounts.list.len() > 1
+    }
+
     /// Whether the chat list holds every account's chats.
     pub fn showing_all_accounts(&self) -> bool {
-        self.account_selection.all && self.accounts.list.len() > 1
+        self.account_selection.all && self.can_show_all_accounts()
     }
 
     /// Whether the window is between two accounts with the next one's chats
@@ -258,11 +275,7 @@ impl WhatsAppApp {
             self.set_all_accounts(false, cx);
             return;
         }
-        self.request_account(id, window, cx);
-        // Still waiting for a yes: the list stays as it is until then.
-        if self.accounts.confirming.is_none() {
-            self.set_all_accounts(false, cx);
-        }
+        self.go_to_account(id, true, window, cx);
     }
 
     fn leave_side_screens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -314,6 +327,7 @@ impl WhatsAppApp {
                     let kept = app.update(cx, |app, _| {
                         if let Some(other) = app.accounts.others.get_mut(&id) {
                             other.session = Some(session);
+                            other.asked.borrow_mut().clear();
                         }
                     });
                     if kept.is_err() {
@@ -384,12 +398,16 @@ impl WhatsAppApp {
         &self,
         destination: Destination,
     ) -> impl Iterator<Item = (AccountId, &Chat)> {
+        let labs = crate::labs::current();
         self.accounts.others.iter().flat_map(move |(id, other)| {
+            let labs = labs.clone();
             other
                 .chats
                 .iter()
                 .map(Arc::as_ref)
-                .filter(move |chat| !chat.is_status && destination.matches(chat))
+                .filter(move |chat| {
+                    !chat.is_status && destination.matches(chat) && !labs.is_hidden(&chat.jid)
+                })
                 .map(|chat| (*id, chat))
         })
     }
@@ -440,8 +458,8 @@ impl WhatsAppApp {
         // Ties by account and address, so equal rows never trade places.
         rows.sort_by(|a, b| {
             let account = |row: &ChatRow| row.account.as_ref().map(|account| account.id.get());
-            b.pinned
-                .cmp(&a.pinned)
+            b.pinned_at
+                .cmp(&a.pinned_at)
                 .then_with(|| b.timestamp.cmp(&a.timestamp))
                 .then_with(|| account(a).cmp(&account(b)))
                 .then_with(|| b.jid.cmp(&a.jid))
@@ -469,28 +487,29 @@ impl WhatsAppApp {
     /// cache, or through their own account when it holds none.
     pub(super) fn demand_other_pictures(&self, rows: &[ChatRow], cx: &mut Context<Self>) {
         for row in rows.iter().filter(|row| row.is_elsewhere()) {
-            if let Some(key) = &row.avatar_key {
-                self.warm_picture(key, cx);
-                continue;
-            }
-            let Some(other) = row
-                .account
-                .as_ref()
-                .and_then(|account| self.accounts.others.get(&account.id))
-            else {
+            let Some(account) = &row.account else {
                 continue;
             };
-            if let Some(session) = &other.session
-                && other.asked.borrow_mut().insert(row.jid.clone())
-            {
-                session.ensure_avatars(vec![velo_core::AvatarDemand {
-                    jid: row.jid.clone(),
-                    known_picture_id: None,
-                    cache_key: None,
-                    need_bytes: true,
-                    cache_miss: true,
-                }]);
+            match &row.avatar_key {
+                Some(key) => self.warm_picture(key, Some((account.id, row.jid.clone())), cx),
+                None => self.ask_for_picture(account.id, &row.jid),
             }
+        }
+    }
+
+    /// Have another account fetch one of its pictures, once per connection.
+    fn ask_for_picture(&self, id: AccountId, jid: &str) {
+        if let Some(other) = self.accounts.others.get(&id)
+            && let Some(session) = &other.session
+            && other.asked.borrow_mut().insert(jid.into())
+        {
+            session.ensure_avatars(vec![velo_core::AvatarDemand {
+                jid: jid.into(),
+                known_picture_id: None,
+                cache_key: None,
+                need_bytes: true,
+                cache_miss: true,
+            }]);
         }
     }
 
@@ -498,12 +517,15 @@ impl WhatsAppApp {
     fn warm_account_pictures(&self, cx: &mut Context<Self>) {
         for account in self.account_rows() {
             if let Some(key) = &account.avatar_key {
-                self.warm_picture(key, cx);
+                self.warm_picture(key, None, cx);
             }
         }
     }
 
-    fn warm_picture(&self, key: &str, cx: &mut Context<Self>) {
+    /// Bring a cached picture into memory. One that has left the cache is
+    /// fetched again by `owner`, where there is one to ask.
+    fn warm_picture(&self, key: &str, owner: Option<(AccountId, String)>, cx: &mut Context<Self>) {
+        const A_FETCH_IS_OVER_BY: std::time::Duration = std::time::Duration::from_secs(5);
         if crate::session::get_avatar_image(key).is_some()
             || !self.accounts.pictures_asked.borrow_mut().insert(key.into())
         {
@@ -511,7 +533,13 @@ impl WhatsAppApp {
         }
         let key = key.to_string();
         cx.spawn(async move |app: WeakEntity<Self>, cx| {
-            if crate::session::avatar::load_cached(key.clone()).await {
+            let mut held = crate::session::avatar::load_cached(key.clone()).await;
+            if !held && let Some((id, jid)) = owner {
+                let _ = app.update(cx, |app, _| app.ask_for_picture(id, &jid));
+                crate::platform::sleep(A_FETCH_IS_OVER_BY).await;
+                held = crate::session::avatar::load_cached(key.clone()).await;
+            }
+            if held {
                 let _ = app.update(cx, |app, cx| {
                     // Asked again if memory lets go of it.
                     app.accounts.pictures_asked.borrow_mut().remove(&key);
@@ -594,15 +622,56 @@ impl WhatsAppApp {
         calls.stage().is_some() && calls.incoming().is_none()
     }
 
-    /// Show another account, asking first if that would end a call.
+    /// Whether something here would never arrive: files not handed over yet,
+    /// or a voice note still being spoken.
+    fn leaving_drops_a_send(&self, cx: &App) -> bool {
+        self.uploads.unfinished() || self.recorder.read(cx).state() != RecordingState::Idle
+    }
+
+    fn leaving_costs_something(&self, cx: &App) -> bool {
+        self.leaving_ends_a_call(cx) || self.leaving_drops_a_send(cx)
+    }
+
+    /// Show another account, asking first if that would end a call or drop
+    /// something being sent.
     pub fn request_account(&mut self, id: AccountId, window: &mut Window, cx: &mut Context<Self>) {
-        if id == self.account_selection.active || self.overview(id).is_none() {
+        self.go_to_account(id, false, window, cx);
+    }
+
+    /// The same for an account the daemon names, which a window that has only
+    /// just opened may not have been told about yet.
+    pub(super) fn focus_account(
+        &mut self,
+        id: AccountId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.accounts.list.is_empty() {
+            self.accounts.wanted = Some(id);
+        } else {
+            self.request_account(id, window, cx);
+        }
+    }
+
+    fn go_to_account(
+        &mut self,
+        to: AccountId,
+        alone: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if to == self.account_selection.active || self.overview(to).is_none() {
+            self.accounts.opening = None;
             return;
         }
-        if self.leaving_ends_a_call(cx) {
-            self.confirm_about_account(AccountConfirmation::Switch(id), window, cx);
-        } else {
-            self.switch_account(id, window, cx);
+        if self.leaving_costs_something(cx) {
+            // The list stays as it is until there is a yes.
+            self.confirm_about_account(AccountConfirmation::Switch { to, alone }, window, cx);
+            return;
+        }
+        self.switch_account(to, window, cx);
+        if alone {
+            self.set_all_accounts(false, cx);
         }
     }
 
@@ -632,7 +701,12 @@ impl WhatsAppApp {
         cx: &mut Context<Self>,
     ) {
         match self.accounts.confirming.take() {
-            Some(AccountConfirmation::Switch(id)) => self.switch_account(id, window, cx),
+            Some(AccountConfirmation::Switch { to, alone }) => {
+                self.switch_account(to, window, cx);
+                if alone {
+                    self.set_all_accounts(false, cx);
+                }
+            }
             Some(AccountConfirmation::Add) => self.create_account(cx),
             Some(AccountConfirmation::Remove(id)) => self.remove_account(id, window, cx),
             None => {}
@@ -723,9 +797,11 @@ impl WhatsAppApp {
                 .overview(leaving)
                 .is_some_and(|account| account.identity.is_none());
         // Rows for the account being left, until its own list arrives.
-        let left = self
-            .showing_all_accounts()
-            .then(|| std::mem::take(&mut self.chats));
+        let left = self.showing_all_accounts().then(|| {
+            let mut chats = std::mem::take(&mut self.chats);
+            chats.iter_mut().for_each(set_aside);
+            chats
+        });
         self.leave_account(window, cx);
         self.account_selection.active = id;
         self.account_selection.retained = None;
@@ -769,7 +845,7 @@ impl WhatsAppApp {
         if self.accounts.adding {
             return;
         }
-        if self.leaving_ends_a_call(cx) {
+        if self.leaving_costs_something(cx) {
             self.confirm_about_account(AccountConfirmation::Add, window, cx);
         } else {
             self.create_account(cx);
@@ -960,22 +1036,49 @@ fn same_person(a: &str, b: &str) -> bool {
     }
 }
 
+/// Keep a chat of an account being left as something to list, not to hold:
+/// its media goes, as it does from any conversation nobody is reading, and so
+/// does a bubble whose real id will only ever be told to the connection that
+/// is closing.
+fn set_aside(chat: &mut Arc<Chat>) {
+    let unnamed = |message: &velo_core::ChatMessage| is_local_id(&message.id);
+    let holds = |message: &velo_core::ChatMessage| {
+        message
+            .media
+            .as_ref()
+            .is_some_and(|media| media.is_releasable() && !media.data.is_empty())
+    };
+    if chat.messages.iter().any(|m| unnamed(m) || holds(m)) {
+        let chat = Arc::make_mut(chat);
+        chat.messages.retain(|message| !unnamed(message));
+        chat.release_media(0, |_| false);
+    }
+}
+
 /// Title, body and button.
 pub(super) fn confirmation_text(
     app: &WhatsAppApp,
     what: AccountConfirmation,
+    cx: &App,
 ) -> (String, &'static str, &'static str) {
+    let (cost, go) = if app.leaving_ends_a_call(cx) {
+        (
+            crate::tr!(SwitchingEndsTheCall),
+            crate::tr!(EndCallAndSwitch),
+        )
+    } else {
+        (
+            crate::tr!(SwitchingStopsSending),
+            crate::tr!(SwitchAccountAnyway),
+        )
+    };
     match what {
-        AccountConfirmation::Switch(id) => (
-            crate::tr!(switch_account_title, app.account_name_of(id)),
-            crate::tr!(SwitchingEndsTheCall),
-            crate::tr!(EndCallAndSwitch),
+        AccountConfirmation::Switch { to, .. } => (
+            crate::tr!(switch_account_title, app.account_name_of(to)),
+            cost,
+            go,
         ),
-        AccountConfirmation::Add => (
-            crate::tr!(AddAccount).into(),
-            crate::tr!(SwitchingEndsTheCall),
-            crate::tr!(EndCallAndSwitch),
-        ),
+        AccountConfirmation::Add => (crate::tr!(AddAccount).into(), cost, go),
         AccountConfirmation::Remove(id) => (
             crate::tr!(remove_account_title, app.account_name_of(id)),
             crate::tr!(RemovingAnAccount),
@@ -1082,7 +1185,10 @@ mod tests {
                         assert_eq!(app.account_selection.active, id(1));
                         assert_eq!(
                             app.accounts.confirming,
-                            Some(AccountConfirmation::Switch(id(2)))
+                            Some(AccountConfirmation::Switch {
+                                to: id(2),
+                                alone: false
+                            })
                         );
                         assert!(app.cancel_account_confirmation(cx));
                         assert!(app.call_state(cx).stage().is_some(), "still talking");
@@ -1243,6 +1349,87 @@ mod tests {
                     });
                 })
                 .unwrap();
+        });
+    }
+
+    /// The same address in two accounts: every way of stepping to a row has
+    /// to open it in the account whose row it is.
+    #[test]
+    fn the_next_unread_chat_opens_in_its_own_account() {
+        with_window(|cx, window, app| {
+            window
+                .update(cx, |_, window, cx| {
+                    app.update(cx, |app, cx| {
+                        let jid = "999000@s.whatsapp.net";
+                        app.chats = vec![Arc::new(Chat::new(jid.into()))];
+                        app.set_destination(Destination::Chats, window, cx);
+                        app.show_all_accounts(window, cx);
+                        let mut unread = Chat::new(jid.into());
+                        unread.unread_count = 2;
+                        app.follow_event(id(2), FromDaemon::Summaries(vec![unread]), cx);
+
+                        app.select_next_unread_chat(window, cx);
+                        assert_eq!(app.account_selection.active, id(2));
+                        assert_eq!(app.selected_chat.as_deref(), Some(jid));
+                    });
+                })
+                .unwrap();
+        });
+    }
+
+    #[test]
+    fn nothing_of_the_account_being_left_goes_along() {
+        with_window(|cx, window, app| {
+            window
+                .update(cx, |_, window, cx| {
+                    app.update(cx, |app, cx| {
+                        let mut chat = Chat::new("999000@s.whatsapp.net".into());
+                        let mut photo =
+                            velo_core::ChatMessage::new_outgoing("PHOTO".into(), String::new());
+                        let mut media = velo_core::fixtures::media(velo_core::MediaType::Image);
+                        media.data = Arc::new(vec![7; 64]);
+                        let releasable = media.is_releasable();
+                        photo.media = Some(media);
+                        chat.messages.push(photo);
+                        chat.messages.push(velo_core::ChatMessage::new_outgoing(
+                            WhatsAppApp::next_local_id("local"),
+                            "on its way".into(),
+                        ));
+                        app.chats = vec![Arc::new(chat)];
+                        app.unwritten_chat = Some("999000@s.whatsapp.net".into());
+                        app.show_all_accounts(window, cx);
+
+                        app.switch_account(id(2), window, cx);
+                        assert_eq!(app.unwritten_chat, None);
+                        let kept = &app.accounts.others[&id(1)].chats[0].messages;
+                        assert_eq!(kept.len(), 1, "the store names the other one");
+                        assert_eq!(kept[0].id, "PHOTO");
+                        let bytes = kept[0].media.as_ref().unwrap().data.len();
+                        assert_eq!(bytes, if releasable { 0 } else { 64 });
+                    });
+                })
+                .unwrap();
+        });
+    }
+
+    /// A click on a notification can start the window, which is then told
+    /// where to go before it knows which accounts there are.
+    #[test]
+    fn an_account_named_before_the_list_is_shown_once_the_list_is_here() {
+        let (mut cx, window, app) = super::super::body::tests::setup();
+        window
+            .update(&mut cx, |_, window, cx| {
+                app.update(cx, |app, cx| {
+                    app.account_window = Some(window.window_handle());
+                    app.focus_account(id(2), window, cx);
+                    assert_eq!(app.account_selection.active, id(1));
+                    app.adopt_accounts(sample_accounts(), cx);
+                });
+            })
+            .unwrap();
+        cx.run_until_parked();
+        app.update(&mut cx, |app, _| {
+            assert_eq!(app.account_selection.active, id(2));
         });
     }
 

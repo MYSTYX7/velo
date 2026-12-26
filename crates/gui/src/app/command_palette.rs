@@ -257,7 +257,7 @@ impl WhatsAppApp {
             out.push((crate::tr!(NewsTitle).into(), "Velo", PaletteCommand::News));
         }
         let accounts = self.switchable_accounts();
-        if !accounts.is_empty() {
+        if self.can_show_all_accounts() {
             out.push((
                 crate::tr!(AllAccounts).into(),
                 crate::tr!(Accounts),

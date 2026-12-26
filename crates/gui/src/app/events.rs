@@ -304,6 +304,7 @@ impl WhatsAppApp {
                 if let Some(jid) = self.selected_chat.clone() {
                     self.request_group_members(&jid);
                 }
+                self.refresh_scheduled(cx);
                 cx.notify();
             }
             UiEvent::LoggedOut(message) => {

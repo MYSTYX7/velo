@@ -372,7 +372,7 @@ flowchart LR
     end
 ```
 
-The **background service** owns your one WhatsApp session, so messages, calls and scheduled sends keep working when the window is closed. The **window** and the **command line** are just views onto it. Under the hood:
+The **background service** owns your WhatsApp session (one per account, if you have several), so messages, calls and scheduled sends keep working when the window is closed. The **window** and the **command line** are just views onto it. Under the hood:
 
 - **[whatsapp-rust](https://github.com/oxidezap/whatsapp-rust)** speaks the WhatsApp protocol.
 - **[GPUI](https://github.com/zed-industries/zed)**, the GPU framework behind the Zed editor, draws everything, with components from **[gpui-kit](https://github.com/longbridge/gpui-kit)**.

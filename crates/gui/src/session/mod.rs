@@ -945,6 +945,9 @@ impl Drop for Session {
 }
 
 impl Session {
+    /// Whether [`Self::attach_summaries`] can work here at all.
+    pub const SUMMARIES: bool = cfg!(not(target_family = "wasm"));
+
     /// Attach to the daemon, however this front end reaches one.
     ///
     /// Returns the events it will publish. The daemon reloads history for a
