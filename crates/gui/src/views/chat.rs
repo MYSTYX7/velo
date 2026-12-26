@@ -434,7 +434,10 @@ pub fn render_connected_view(
             // the new list up a few points as it fades in: a fifth of a
             // second, transform and opacity only, so it never costs a frame.
             let sidebar = crate::motion::rise_in(
-                div().h_full().child(sidebar),
+                div()
+                    .h_full()
+                    .when(layout.is_mobile(), |el| el.w_full())
+                    .child(sidebar),
                 gpui::ElementId::Name(format!("pane-{}", destination.label()).into()),
                 layout.metrics().space_md(),
             );
@@ -443,6 +446,9 @@ pub fn render_connected_view(
                     .relative()
                     .h_full()
                     .flex_shrink_0()
+                    // The list asks for the whole width on a phone, so what
+                    // holds it has to have that width.
+                    .when(layout.is_mobile(), |el| el.w_full())
                     .child(sidebar)
                     .when(!layout.is_mobile(), |sidebar| {
                         let drag_entity = entity.clone();
