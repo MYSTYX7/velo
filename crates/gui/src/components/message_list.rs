@@ -73,6 +73,7 @@ pub fn render_chat_backdrop(empty: bool, cx: &App) -> gpui::Div {
         .paint(&theme.palette, theme.preset, theme.doodle_size)
         .absolute()
         .inset_0()
+        .opacity(crate::theme::material::wallpaper_opacity(cx))
         // An empty conversation has a sentence to read over the artwork.
         .when(empty && theme.wallpaper.image().is_some(), |el| {
             el.child(

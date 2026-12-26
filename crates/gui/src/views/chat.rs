@@ -20,7 +20,7 @@ use crate::components::{
     render_status_view,
 };
 use crate::responsive::ResponsiveLayout;
-use crate::theme::Metrics;
+use crate::theme::{Metrics, material};
 
 use velo_core::{CallState, Chat};
 
@@ -414,7 +414,7 @@ pub fn render_connected_view(
         .min_w_0()
         .when(
             !crate::theme::material::native_enabled(cx) && !liquid_glass::active(cx),
-            |el| el.bg(cx.theme().sidebar),
+            |el| el.bg(material::ground(material::Area::Lists, cx, cx.theme().sidebar)),
         )
         .when(layout.show_sidebar(), |el| {
             let sidebar = match status_list {
@@ -783,7 +783,13 @@ fn render_chat_area(
         .h_full()
         .when(
             !crate::theme::material::native_enabled(cx) && !liquid_glass::active(cx),
-            |el| el.bg(cx.theme().background),
+            |el| {
+                el.bg(material::ground(
+                    material::Area::Conversation,
+                    cx,
+                    cx.theme().background,
+                ))
+            },
         )
         .map(|el| match selected_chat {
             // Centred by the same container the startup screens use, which
@@ -795,7 +801,7 @@ fn render_chat_area(
                         .surface(if liquid_glass::active(cx) {
                             cx.theme().background.opacity(0.85)
                         } else {
-                            cx.theme().background
+                            material::ground(material::Area::Page, cx, cx.theme().background)
                         })
                         .child(
                             EmptyState::new(crate::tr!(PickAConversation))

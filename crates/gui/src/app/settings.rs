@@ -146,6 +146,8 @@ impl SettingsState {
             || self.draft.doodle_size != self.original.doodle_size
             || self.draft.motion != self.original.motion
             || self.draft.reduce_transparency != self.original.reduce_transparency
+            || self.draft.window_material != self.original.window_material
+            || self.draft.see_through != self.original.see_through
             || self.draft.follow_system != self.original.follow_system
             || self.draft.light_theme != self.original.light_theme
             || self.draft.dark_theme != self.original.dark_theme
@@ -452,6 +454,38 @@ impl Settings {
     ) {
         if let Some(settings) = &mut self.open {
             settings.draft.reduce_transparency = reduce;
+        }
+        self.apply_draft(window, cx);
+    }
+
+    pub(super) fn set_window_material(
+        &mut self,
+        material: crate::theme::window_material::WindowMaterial,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(settings) = &mut self.open {
+            settings.draft.window_material = material;
+            settings.save_choice(
+                |saved, draft| saved.window_material = draft.window_material,
+                crate::theme::config::save,
+            );
+        }
+        self.apply_draft(window, cx);
+    }
+
+    pub(super) fn set_see_through(
+        &mut self,
+        reach: crate::theme::window_material::SeeThrough,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(settings) = &mut self.open {
+            settings.draft.see_through = reach;
+            settings.save_choice(
+                |saved, draft| saved.see_through = draft.see_through,
+                crate::theme::config::save,
+            );
         }
         self.apply_draft(window, cx);
     }
@@ -1052,6 +1086,12 @@ mod tests {
                 s.draft.doodle_size = crate::theme::doodle::DoodleSize::Large;
             },
             |s: &mut SettingsState| s.draft.reduce_transparency = true,
+            |s: &mut SettingsState| {
+                s.draft.window_material = crate::theme::window_material::WindowMaterial::Glass
+            },
+            |s: &mut SettingsState| {
+                s.draft.see_through = crate::theme::window_material::SeeThrough::Frame
+            },
             |s: &mut SettingsState| s.draft.message_scale = 110,
             |s: &mut SettingsState| s.draft.language = crate::i18n::Language::Portuguese,
             |s: &mut SettingsState| s.draft.preset = Preset::TokyoNightLight,
