@@ -938,19 +938,39 @@ pub struct EditMessage {
     pub new_text: String,
 }
 
-/// React to a message with an emoji. See [`ClientRequest::SendReaction`].
+/// React to a message with an emoji or a sticker. See
+/// [`ClientRequest::SendReaction`].
 ///
 /// Small enough for the socket, unlike the sends above it: an emoji is a
-/// few bytes, so there is no staging and no local id. Asked with an id, it
-/// is answered when the network has: accepted, or the reason it did not go
-/// out, for a front end that drew it ahead of the send. An empty `emoji` removes our reaction rather
-/// than adding one, the same spelling the session's own `send_reaction`
-/// already accepts on the wire protocol's path.
+/// few bytes, so there is no local id. Asked with an id, it is answered when
+/// the network has: accepted, or the reason it did not go out, for a front
+/// end that drew it ahead of the send. An empty `emoji` removes our reaction
+/// rather than adding one, the same spelling the session's own
+/// `send_reaction` already accepts on the wire protocol's path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SendReaction {
     pub chat_jid: String,
     pub message_id: String,
     pub emoji: String,
+    /// The sticker to react with. `emoji` says nothing beside one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sticker: Option<ReactionSticker>,
+}
+
+/// Where the sticker of a [`SendReaction`] is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "from", rename_all = "snake_case")]
+pub enum ReactionSticker {
+    /// A file the client staged, as [`SendMedia::upload`] is.
+    Upload { upload: String },
+    /// A message the account has.
+    Message {
+        chat_jid: String,
+        message_id: String,
+    },
+    /// A reaction already on the same message, by its key in
+    /// [`velo_core::ChatMessage::reactions`].
+    Reaction { key: String },
 }
 
 /// Star or unstar one message. See [`ClientRequest::StarMessage`].
@@ -2578,8 +2598,20 @@ mod tests {
                     chat_jid: "559900000001@s.whatsapp.net".into(),
                     message_id: "3EB0A".into(),
                     emoji: "👍".into(),
+                    sticker: None,
                 })),
                 r#"{"request":"send_reaction","chat_jid":"559900000001@s.whatsapp.net","message_id":"3EB0A","emoji":"👍"}"#.to_string(),
+            ),
+            (
+                ClientRequest::SendReaction(Box::new(SendReaction {
+                    chat_jid: "559900000001@s.whatsapp.net".into(),
+                    message_id: "3EB0A".into(),
+                    emoji: String::new(),
+                    sticker: Some(ReactionSticker::Upload {
+                        upload: "u-local-3".into(),
+                    }),
+                })),
+                r#"{"request":"send_reaction","chat_jid":"559900000001@s.whatsapp.net","message_id":"3EB0A","emoji":"","sticker":{"from":"upload","upload":"u-local-3"}}"#.to_string(),
             ),
             (
                 ClientRequest::Typing(Typing {

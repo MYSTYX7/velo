@@ -2133,17 +2133,29 @@ impl Bridge {
                         chat_jid,
                         message_id,
                         emoji,
+                        sticker,
                     },
                 answer_to,
             } => {
+                // Before a staged sticker is taken: see `too_busy`.
                 let Some(permit) = self.permit() else {
                     return too_busy();
+                };
+                let sticker = match sticker {
+                    None => None,
+                    Some(source) => match self.reaction_sticker(source).await {
+                        Ok(sticker) => Some(sticker),
+                        Err(refusal) => return CommandOutcome::Refused(refusal),
+                    },
                 };
                 // Accepted now, so that a second tap is not kept waiting
                 // behind the first one's round trip, and answered when the
                 // network has: the front end drew its reaction ahead of this
                 // and takes it back if it did not go out.
-                let task = client.send_reaction(chat_jid, message_id, emoji);
+                let task = match sticker {
+                    Some(sticker) => client.send_sticker_reaction(chat_jid, message_id, sticker),
+                    None => client.send_reaction(chat_jid, message_id, emoji),
+                };
                 hold(
                     permit,
                     [velo_session::spawn(async move {
@@ -2866,6 +2878,46 @@ impl Bridge {
         }
     }
 
+    /// The sticker a reaction names, with the bytes of a staged one.
+    ///
+    /// Taken as a file send takes its payload, and off this thread for the
+    /// same reason.
+    async fn reaction_sticker(
+        &self,
+        source: velo_ipc::ReactionSticker,
+    ) -> Result<velo_session::ReactionSticker, String> {
+        let upload = match source {
+            velo_ipc::ReactionSticker::Upload { upload } => upload,
+            velo_ipc::ReactionSticker::Message {
+                chat_jid,
+                message_id,
+            } => {
+                return Ok(velo_session::ReactionSticker::Message {
+                    chat_jid,
+                    message_id,
+                });
+            }
+            velo_ipc::ReactionSticker::Reaction { key } => {
+                return Ok(velo_session::ReactionSticker::Given(key));
+            }
+        };
+        let account_media = crate::media::AccountMedia::new(self.hub.account_id());
+        let key = upload.clone();
+        let taken = velo_session::unblock(move || {
+            account_media.take_for_send(&key, velo_core::OutgoingMedia::Sticker)
+        })
+        .await;
+        match taken {
+            Ok(Some((data, _))) => Ok(velo_session::ReactionSticker::Bytes(data)),
+            Ok(None) => Err(format!(
+                "nothing cached under {upload}; stage it before sending"
+            )),
+            Err(e) => Err(format!(
+                "the payload staged under {upload} could not be read: {e}"
+            )),
+        }
+    }
+
     pub(super) fn permit(&self) -> Option<OwnedSemaphorePermit> {
         Arc::clone(&self.in_flight).try_acquire_owned().ok()
     }
@@ -3396,6 +3448,7 @@ mod tests {
                 chat_jid: fixtures::PEER.to_string(),
                 message_id: "3EB0A".to_string(),
                 emoji: "👍".to_string(),
+                sticker: None,
             },
             answer_to,
         }
@@ -3423,6 +3476,23 @@ mod tests {
             b.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
         );
+    }
+
+    /// A sticker that was never staged is said to be missing, and one that
+    /// was is taken: nothing else would ever remove it.
+    #[tokio::test]
+    async fn a_staged_sticker_is_taken_for_its_reaction() {
+        let bridge = connected();
+        let key = staged_key("reaction-sticker");
+        crate::media::put(&key, b"webp").expect("a staged payload");
+        let source = || velo_ipc::ReactionSticker::Upload {
+            upload: key.clone(),
+        };
+        assert_eq!(
+            bridge.reaction_sticker(source()).await,
+            Ok(velo_session::ReactionSticker::Bytes(b"webp".to_vec()))
+        );
+        assert!(bridge.reaction_sticker(source()).await.is_err());
     }
 
     /// The refusal for being busy asks the client to retry, so it must not

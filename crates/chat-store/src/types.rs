@@ -462,8 +462,20 @@ impl From<&ChatEntry> for ChatCursor {
 #[derive(Debug, Clone)]
 pub struct ReactionEntry {
     pub sender_jid: Jid,
+    /// `sticker:` and the id of its message for a reaction with a sticker.
     pub emoji: String,
+    /// The sticker, for one of those.
+    pub sticker: Option<Box<wa::Message>>,
     pub timestamp: DateTime<Utc>,
+}
+
+impl ReactionEntry {
+    /// The id of the message a sticker reaction was sent as.
+    #[must_use]
+    pub fn sticker_id(&self) -> Option<&str> {
+        self.emoji
+            .strip_prefix(crate::materialize::STICKER_REACTION)
+    }
 }
 
 /// One person's newest ballot in a poll.

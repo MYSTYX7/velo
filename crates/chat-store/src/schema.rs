@@ -1,4 +1,14 @@
 diesel::table! {
+    reaction_stickers (device_id, chat_jid, sticker_id) {
+        device_id -> Integer,
+        chat_jid -> Text,
+        sticker_id -> Text,
+        target_id -> Text,
+        proto -> Binary,
+    }
+}
+
+diesel::table! {
     poll_votes (device_id, chat_jid, msg_id, voter_jid) {
         device_id -> Integer,
         chat_jid -> Text,

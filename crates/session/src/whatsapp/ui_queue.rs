@@ -570,37 +570,39 @@ fn chat_bytes(chat: &velo_core::Chat) -> usize {
         + chat.messages.iter().map(message_bytes).sum::<usize>()
 }
 
+fn media_bytes(media: &velo_core::MediaContent) -> usize {
+    media.data.len()
+        + media
+            .waveform
+            .as_ref()
+            .map(|waveform| waveform.len())
+            .unwrap_or_default()
+        + media
+            .cache_key
+            .as_deref()
+            .map(string_bytes)
+            .unwrap_or_default()
+        + string_bytes(&media.mime_type)
+        + media
+            .caption
+            .as_deref()
+            .map(string_bytes)
+            .unwrap_or_default()
+        + media
+            .file_name
+            .as_deref()
+            .map(string_bytes)
+            .unwrap_or_default()
+        + media.downloadable.as_ref().map_or(0, |download| {
+            string_bytes(&download.direct_path)
+                + download.media_key.len()
+                + download.file_enc_sha256.len()
+                + string_bytes(&download.mime_type)
+        })
+}
+
 fn message_bytes(message: &velo_core::ChatMessage) -> usize {
-    let media = message.media.as_ref().map_or(0, |media| {
-        media.data.len()
-            + media
-                .waveform
-                .as_ref()
-                .map(|waveform| waveform.len())
-                .unwrap_or_default()
-            + media
-                .cache_key
-                .as_deref()
-                .map(string_bytes)
-                .unwrap_or_default()
-            + string_bytes(&media.mime_type)
-            + media
-                .caption
-                .as_deref()
-                .map(string_bytes)
-                .unwrap_or_default()
-            + media
-                .file_name
-                .as_deref()
-                .map(string_bytes)
-                .unwrap_or_default()
-            + media.downloadable.as_ref().map_or(0, |download| {
-                string_bytes(&download.direct_path)
-                    + download.media_key.len()
-                    + download.file_enc_sha256.len()
-                    + string_bytes(&download.mime_type)
-            })
-    });
+    let media = message.media.as_ref().map_or(0, media_bytes);
     std::mem::size_of_val(message)
         + string_bytes(&message.id)
         + string_bytes(&message.sender)
@@ -665,6 +667,13 @@ fn message_bytes(message: &velo_core::ChatMessage) -> usize {
                         .iter()
                         .map(|sender| string_bytes(sender))
                         .sum::<usize>()
+            })
+            .sum::<usize>()
+        + message
+            .reaction_stickers
+            .iter()
+            .map(|(key, media)| {
+                string_bytes(key) + std::mem::size_of_val(media) + media_bytes(media)
             })
             .sum::<usize>()
         + message.quoted.as_ref().map_or(0, |quoted| {
@@ -735,11 +744,13 @@ fn event_strings(event: &UiEvent) -> usize {
             message_id,
             sender,
             emoji,
+            sticker,
         } => {
             string_bytes(chat_jid)
                 + string_bytes(message_id)
                 + string_bytes(sender)
                 + string_bytes(emoji)
+                + sticker.as_deref().map_or(0, media_bytes)
         }
         UiEvent::PresenceUpdated { jid, .. } => string_bytes(jid),
         UiEvent::IncomingCall(call) => {
@@ -914,6 +925,7 @@ mod tests {
                 message_id: "id".into(),
                 sender: "test@s.whatsapp.net".into(),
                 emoji: "x".repeat(4096),
+                sticker: None,
             },
             UiEvent::SystemNotice {
                 chat_jid: "test@g.us".into(),

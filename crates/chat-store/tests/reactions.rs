@@ -468,3 +468,139 @@ async fn a_removal_under_the_other_address_takes_the_reaction_away() {
         "the older reaction came back"
     );
 }
+
+fn sticker_from(own: bool, id: &str, at: i64) -> Event {
+    use wa::message_association::AssociationType;
+    let mut target: wa::MessageKey = Default::default();
+    target.id = Some("TARGET".into());
+    let mut link: wa::MessageAssociation = Default::default();
+    link.association_type = Some(AssociationType::STICKER_ANNOTATION);
+    link.parent_message_key = MessageField::some(target);
+    let mut context: wa::MessageContextInfo = Default::default();
+    context.message_association = MessageField::some(link);
+    let mut message: wa::Message = Default::default();
+    message.sticker_message = MessageField::some(Default::default());
+    message.message_context_info = MessageField::some(context);
+    let mut info = incoming_info(GROUP, PEER, id, at);
+    info.source.is_from_me = own;
+    message_event(message, info)
+}
+
+/// `by` deleting a message of their own.
+fn revoke_from(by: &str, target: &str, at: i64) -> Event {
+    message_event(
+        revoke(target),
+        incoming_info(GROUP, by, &format!("REVOKE-{target}"), at),
+    )
+}
+
+async fn rows(chat_store: &ChatStore) -> usize {
+    chat_store
+        .messages(&jid(GROUP), None, 10)
+        .await
+        .unwrap()
+        .len()
+}
+
+/// A sticker that reacts is no message: it raises no row, and deleting it
+/// takes the reaction away rather than leaving a deleted message behind.
+#[tokio::test]
+async fn a_sticker_reaction_is_kept_replaced_and_taken_back() {
+    let (_store, chat_store) = with_target().await;
+    let chat = jid(GROUP);
+    feed(
+        &chat_store,
+        [
+            reaction_from(false, PEER, "👍", 1_700_000_010),
+            sticker_from(false, "S1", 1_700_000_020),
+            // The same person's emoji, taken back beside the sticker.
+            reaction_from(false, PEER, "", 1_700_000_021),
+        ],
+    )
+    .await;
+    let held = chat_store.reactions(&chat, "TARGET").await.unwrap();
+    assert_eq!(held.len(), 1, "one reaction a person, across both kinds");
+    assert_eq!(held[0].sticker_id(), Some("S1"));
+    assert!(held[0].sticker.as_ref().unwrap().sticker_message.is_set());
+    assert_eq!(rows(&chat_store).await, 1);
+
+    // Replaced by an emoji, and only then deleted: the emoji stays.
+    feed(
+        &chat_store,
+        [
+            reaction_from(false, PEER, "🎉", 1_700_000_030),
+            revoke_from(PEER, "S1", 1_700_000_031),
+        ],
+    )
+    .await;
+    let held = chat_store.reactions(&chat, "TARGET").await.unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].emoji, "🎉");
+
+    // Nobody takes back another member's.
+    feed(
+        &chat_store,
+        [
+            sticker_from(false, "S3", 1_700_000_035),
+            revoke_from("999000000099@s.whatsapp.net", "S3", 1_700_000_036),
+        ],
+    )
+    .await;
+    let held = chat_store.reactions(&chat, "TARGET").await.unwrap();
+    assert_eq!(held[0].sticker_id(), Some("S3"));
+
+    feed(
+        &chat_store,
+        [
+            sticker_from(false, "S2", 1_700_000_040),
+            revoke_from(PEER, "S2", 1_700_000_041),
+            // Delivered once more.
+            sticker_from(false, "S2", 1_700_000_040),
+        ],
+    )
+    .await;
+    assert!(
+        chat_store
+            .reactions(&chat, "TARGET")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(rows(&chat_store).await, 1, "no deleted message is drawn");
+}
+
+/// One sent from here is ours beside one from the phone, and goes by the id
+/// it went out under.
+#[tokio::test]
+async fn our_own_sticker_reaction_is_recorded_and_taken_back() {
+    let (_store, chat_store) = with_target().await;
+    let chat = jid(GROUP);
+    feed(&chat_store, [sticker_from(true, "PHONE", 1_700_000_010)]).await;
+    let mut key: wa::MessageKey = Default::default();
+    key.id = Some("TARGET".into());
+    key.participant = Some(PEER.into());
+    key.from_me = Some(false);
+    let mut sticker: wa::Message = Default::default();
+    sticker.sticker_message = MessageField::some(Default::default());
+    chat_store
+        .record_sticker_reaction(&chat, &key, "HERE", &sticker, ts(1_700_000_020))
+        .unwrap();
+    chat_store.flush().await.unwrap();
+    let held = chat_store.reactions(&chat, "TARGET").await.unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].sender_jid, Jid::default());
+    assert_eq!(held[0].sticker_id(), Some("HERE"));
+
+    chat_store
+        .record_revoke(&chat, "HERE", ts(1_700_000_030))
+        .unwrap();
+    chat_store.flush().await.unwrap();
+    assert!(
+        chat_store
+            .reactions(&chat, "TARGET")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(rows(&chat_store).await, 1);
+}

@@ -16,6 +16,7 @@ mod retain;
 pub use group_hierarchy::{GroupHierarchy, SubgroupKind};
 pub use media::{DownloadableMedia, MediaContent, MediaType, OutgoingMedia, download_cache_key};
 pub use message::{ChatMessage, DELETED_PLACEHOLDER, PollContent, PollVote, Resend};
+pub use reactions::{is_sticker_reaction, reaction_text, sticker_reaction};
 pub use retain::ReleasedMedia;
 
 use chrono::{DateTime, Utc};

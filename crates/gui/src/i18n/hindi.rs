@@ -649,4 +649,6 @@ hindi_catalog! {
     QuickReactionsAdd => "त्वरित प्रतिक्रिया जोड़ें";
     QuickReactionsReset => "हमेशा वाली छह रखें";
     ReactionNotSent => "आपकी प्रतिक्रिया नहीं भेजी गई। फिर से कोशिश करें।";
+    StickersFromChats => "चैट से";
+    NoStickersHere => "यहाँ अभी कोई स्टिकर नहीं है। जो आप भेजते या पाते हैं, वे चैट से में दिखेंगे।";
 }

@@ -232,12 +232,13 @@ pub fn from_session(event: &UiEvent) -> Option<Event> {
             message_id,
             sender,
             emoji,
+            sticker: _,
         } => Event::new(abi::kinds::REACTION)
             .str(fields::CHAT_JID, chat_jid.clone())
             .flag(fields::IS_GROUP, is_group(chat_jid))
             .str(fields::MESSAGE_ID, message_id.clone())
             .str(fields::SENDER_JID, sender.clone())
-            .str(fields::EMOJI, emoji.clone()),
+            .str(fields::EMOJI, velo_core::reaction_text(emoji).to_owned()),
 
         UiEvent::ChatPresence {
             chat_jid,

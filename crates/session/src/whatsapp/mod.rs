@@ -104,6 +104,7 @@ pub use ops::{
 pub use outgoing::OutgoingFile;
 pub use paging::ReadBoundary;
 pub use profile::ProfileView;
+pub use reactions::ReactionSticker;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -2561,6 +2562,62 @@ impl WhatsAppClient {
         Self::handle_inbound_message_with_read(msg, info, client, ui_tx, names, eager, None).await;
     }
 
+    /// Say who reacted to `target_id`, and with what.
+    async fn publish_reaction(
+        target_id: &str,
+        emoji: String,
+        sticker: Option<velo_core::MediaContent>,
+        info: &whatsapp_rust::wacore::types::message::MessageInfo,
+        client: &Arc<Client>,
+        names: &NameBook,
+        ui_tx: &UiEventSender,
+    ) {
+        // The envelope's chat, as the store files it. The key inside is
+        // written from the sender's side: in a direct chat its `remote_jid`
+        // can name this account instead of them, and the reaction went
+        // looking for a chat with ourselves.
+        let chat = &info.source.chat;
+
+        // A reaction hangs off a row somebody already has, so it is dropped
+        // rather than guessed at, like the receipt above.
+        let Some(chat_jid) = names.chat_key(client, chat).await else {
+            warn!(
+                "dropping reaction on {} in {}: the PN/LID pair behind it could not be read",
+                target_id,
+                chat.observe()
+            );
+            return;
+        };
+
+        // One person, one reaction. `ChatMessage::add_reaction` keys by this
+        // string and enforces one per sender — and a removal is an *empty*
+        // reaction matched the same way — so a react under the phone number
+        // and its replacement or removal under the LID were two different
+        // people: the first emoji stayed up and the second was counted
+        // beside it.
+        let own = if info.source.is_from_me {
+            reactions::own_reactor(client, names).await
+        } else {
+            None
+        };
+        let sender = match own {
+            Some(own) => own,
+            None => names
+                .identity(client, &info.source.sender)
+                .await
+                .canonical_jid
+                .clone(),
+        };
+
+        let _ = ui_tx.send(UiEvent::ReactionReceived {
+            chat_jid,
+            message_id: target_id.to_owned(),
+            sender,
+            emoji,
+            sticker: sticker.map(Box::new),
+        });
+    }
+
     /// One decrypted inbound message -> UiEvent (reaction or chat message).
     async fn handle_inbound_message_with_read(
         msg: &wa::Message,
@@ -2588,50 +2645,17 @@ impl WhatsAppClient {
                     target_id
                 );
 
-                // The envelope's chat, as the store files it. The key inside
-                // is written from the sender's side: in a direct chat its
-                // `remote_jid` can name this account instead of them, and the
-                // reaction went looking for a chat with ourselves.
-                let chat = &info.source.chat;
-
-                // A reaction hangs off a row somebody already has, so it is
-                // dropped rather than guessed at, like the receipt above.
-                let Some(chat_jid) = names.chat_key(client, chat).await else {
-                    warn!(
-                        "dropping reaction on {} in {}: the PN/LID pair behind it could not be read",
-                        target_id,
-                        chat.observe()
-                    );
-                    return;
-                };
-
-                // One person, one reaction. `ChatMessage::add_reaction` keys
-                // by this string and enforces one per sender — and a removal
-                // is an *empty* reaction matched the same way — so a react
-                // under the phone number and its replacement or removal under
-                // the LID were two different people: the first emoji stayed up
-                // and the second was counted beside it.
-                let own = if info.source.is_from_me {
-                    reactions::own_reactor(client, names).await
-                } else {
-                    None
-                };
-                let sender = match own {
-                    Some(own) => own,
-                    None => names
-                        .identity(client, &info.source.sender)
-                        .await
-                        .canonical_jid
-                        .clone(),
-                };
-
-                let _ = ui_tx.send(UiEvent::ReactionReceived {
-                    chat_jid,
-                    message_id: target_id.clone(),
-                    sender,
-                    emoji,
-                });
+                Self::publish_reaction(target_id, emoji, None, info, client, names, ui_tx).await;
             }
+            return;
+        }
+
+        // A sticker that reacts is no message: the store files it under the
+        // one it points at, and deleting it takes the reaction back.
+        if let Some(target_id) = velo_chat_store::sticker_reaction_target(msg) {
+            let key = reactions::sticker_key(base_msg, &info.id);
+            let picture = reactions::sticker_picture(base_msg);
+            Self::publish_reaction(target_id, key, picture, info, client, names, ui_tx).await;
             return;
         }
 
@@ -2720,6 +2744,7 @@ impl WhatsAppClient {
             is_read: false,
             media: None,
             reactions: std::collections::HashMap::new(),
+            reaction_stickers: std::collections::HashMap::new(),
             // Our own message echoed back has by definition reached the
             // server; someone else's carries no send state of ours.
             status: if info.source.is_from_me {

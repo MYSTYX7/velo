@@ -745,4 +745,6 @@ catalog! {
     QuickReactionsAdd => ("Add a quick reaction", "Adicionar uma reação rápida");
     QuickReactionsReset => ("Use the usual six", "Usar as seis de sempre");
     ReactionNotSent => ("Your reaction was not sent. Try again.", "Sua reação não foi enviada. Tente novamente.");
+    StickersFromChats => ("From chats", "Das conversas");
+    NoStickersHere => ("No stickers here yet. Those you send or receive appear under From chats.", "Ainda não há figurinhas aqui. As que você envia ou recebe aparecem em Das conversas.");
 }

@@ -15,6 +15,7 @@ use whatsapp_rust::wacore_binary::jid::{Jid, JidExt as _, observe_str};
 use whatsapp_rust::waproto::{buffa::MessageField, whatsapp as wa};
 
 use super::WhatsAppClient;
+use super::reactions::{Given, ReactionSticker};
 use crate::exec::Task;
 
 /// What a send-like mutation produced: the server-assigned message id.
@@ -143,83 +144,46 @@ impl WhatsAppClient {
         message_id: String,
         emoji: String,
     ) -> Task<Result<SendId, String>> {
+        self.give_reaction(chat_jid, message_id, Given::Emoji(emoji))
+    }
+
+    /// React to a message with a sticker, in place of whatever reaction of
+    /// ours it had. Taken back by [`send_reaction`](Self::send_reaction) with
+    /// nothing, as an emoji is.
+    pub fn send_sticker_reaction(
+        &self,
+        chat_jid: String,
+        message_id: String,
+        sticker: ReactionSticker,
+    ) -> Task<Result<SendId, String>> {
+        self.give_reaction(chat_jid, message_id, Given::Sticker(sticker))
+    }
+
+    fn give_reaction(
+        &self,
+        chat_jid: String,
+        message_id: String,
+        given: Given,
+    ) -> Task<Result<SendId, String>> {
         let session = self.session.clone();
         let ui = self.ui_sender.clone();
         let turn = self.reaction_turns.take(&chat_jid, &message_id);
         self.exec.spawn(async move {
+            // A sticker is not spelled out: it has its own request.
+            if let Given::Emoji(emoji) = &given
+                && velo_core::is_sticker_reaction(emoji)
+            {
+                return Err("not an emoji".to_string());
+            }
             let lane = Arc::clone(&turn.lane);
             let _sending = lane.lock().await;
             if !turn.is_latest() {
                 return Err("a newer reaction took its place".to_string());
             }
-            let chat: Jid = chat_jid
-                .parse()
-                .map_err(|_| "not a chat address".to_string())?;
             let Some(live) = session.lock().await.clone() else {
                 return Err("no session yet".to_string());
             };
-            let stored = live
-                .chat_store
-                .message(&chat, &message_id)
-                .await
-                .map_err(|e| format!("database query failed: {e}"))?
-                .ok_or_else(|| "message not found".to_string())?;
-            let participant = (!stored.from_me && super::participant_keyed_chat(&chat))
-                .then_some(stored.sender_jid);
-            let target = whatsapp_rust::MessageRef::new(
-                &chat,
-                whatsapp_rust::MessageId::new(&message_id).map_err(|e| e.to_string())?,
-                participant.as_ref(),
-                stored.from_me,
-            )
-            .map_err(|e| e.to_string())?;
-            // Not the raw key: in a group ours needs our own address on it,
-            // in whichever namespace that group uses.
-            let result = live
-                .client
-                .send_reaction(&target, &emoji)
-                .await
-                .map_err(|e| e.to_string())?;
-            if let Err(error) = live
-                .chat_store
-                .record_operation(&chat, result.message_id.as_str())
-            {
-                log::warn!(
-                    "reaction was sent but its acknowledgement could not be tracked: {error}"
-                );
-            }
-            let key = {
-                let mut constructed: wa::MessageKey = Default::default();
-                constructed.id = Some(message_id.clone());
-                constructed.remote_jid = Some(chat.to_string());
-                constructed.from_me = Some(stored.from_me);
-                constructed.participant = participant.as_ref().map(|jid| jid.to_string());
-                constructed
-            };
-            // Sent is what the caller asked about. One that then cannot be
-            // kept is missing after a restart, not a failed reaction.
-            let kept =
-                match live
-                    .chat_store
-                    .record_reaction(&chat, &key, &emoji, wacore::time::now_utc())
-                {
-                    Ok(()) => live.chat_store.flush().await,
-                    Err(error) => Err(error),
-                };
-            if let Err(error) = kept {
-                log::warn!("reaction was sent but could not be stored: {error}");
-            }
-            if let Some(sender) = super::reactions::own_reactor(&live.client, &live.names).await
-                && let Some(chat_jid) = live.names.chat_key(&live.client, &chat).await
-            {
-                let _ = ui.send(velo_core::UiEvent::ReactionReceived {
-                    chat_jid,
-                    message_id,
-                    sender,
-                    emoji,
-                });
-            }
-            Ok(result.message_id.into_string())
+            super::reactions::react(&live, &ui, &chat_jid, message_id, given).await
         })
     }
 

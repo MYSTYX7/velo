@@ -458,8 +458,10 @@ impl WhatsAppApp {
                 message_id,
                 sender,
                 emoji,
+                sticker,
             } => {
-                self.handle_reaction_received(chat_jid, message_id, sender, emoji, cx);
+                let sticker = sticker.map(|sticker| *sticker);
+                self.handle_reaction_received(chat_jid, message_id, sender, emoji, sticker, cx);
                 cx.notify();
             }
             UiEvent::PollVotesChanged {

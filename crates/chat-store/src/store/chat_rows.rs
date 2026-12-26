@@ -535,6 +535,15 @@ pub(super) fn delete_chat_rows(
     .bind::<diesel::sql_types::Text, _>(chat)
     .execute(conn)?;
     diesel::sql_query(
+        "DELETE FROM reaction_stickers WHERE device_id = ? AND chat_jid = ? AND target_id NOT IN \
+         (SELECT msg_id FROM messages WHERE device_id = ? AND chat_jid = ?)",
+    )
+    .bind::<diesel::sql_types::Integer, _>(device_id)
+    .bind::<diesel::sql_types::Text, _>(chat)
+    .bind::<diesel::sql_types::Integer, _>(device_id)
+    .bind::<diesel::sql_types::Text, _>(chat)
+    .execute(conn)?;
+    diesel::sql_query(
         "DELETE FROM poll_votes WHERE device_id = ? AND chat_jid = ? AND msg_id NOT IN \
          (SELECT msg_id FROM messages WHERE device_id = ? AND chat_jid = ?)",
     )

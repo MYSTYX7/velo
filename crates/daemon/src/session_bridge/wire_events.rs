@@ -187,7 +187,7 @@ pub(crate) fn chat_message_to_dto(chat_jid: &str, msg: ChatMessage) -> MessageDt
         for sender in senders {
             reactions.push(velo_wire::dto::ReactionDto {
                 sender_jid: sender,
-                emoji: emoji.clone(),
+                emoji: velo_core::reaction_text(&emoji).to_owned(),
                 timestamp_ms: msg.timestamp.timestamp_millis(),
             });
         }

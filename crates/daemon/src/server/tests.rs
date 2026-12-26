@@ -832,6 +832,7 @@ async fn gui_edit_and_delete_reach_the_session_without_an_early_ack() {
             chat_jid: "a@s.whatsapp.net".into(),
             message_id: "REACT-1".into(),
             emoji: "👍".into(),
+            sticker: None,
         })),
     ] {
         let (commands, taken) = bridge(CommandOutcome::Accepted);

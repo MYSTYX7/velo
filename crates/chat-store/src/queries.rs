@@ -185,6 +185,39 @@ fn decode_tags(raw: &str) -> Vec<String> {
     })
 }
 
+/// The stickers these rows reacted with, by the emoji column that names them.
+fn reaction_stickers(
+    conn: &mut SqliteConnection,
+    device_id: i32,
+    chats: &[String],
+    rows: &[(String, String, String, i64)],
+) -> QueryResult<HashMap<String, Box<wa::Message>>> {
+    use crate::materialize::STICKER_REACTION;
+    use schema::reaction_stickers::dsl;
+    let ids: Vec<&str> = rows
+        .iter()
+        .filter_map(|(_, _, emoji, _)| emoji.strip_prefix(STICKER_REACTION))
+        .collect();
+    let mut stickers = HashMap::new();
+    for page in ids.chunks(BIND_CHUNK) {
+        let found: Vec<(String, Vec<u8>)> = dsl::reaction_stickers
+            .filter(
+                dsl::device_id
+                    .eq(device_id)
+                    .and(dsl::chat_jid.eq_any(chats))
+                    .and(dsl::sticker_id.eq_any(page)),
+            )
+            .select((dsl::sticker_id, dsl::proto))
+            .load(conn)?;
+        for (id, proto) in found {
+            if let Ok(message) = waproto::codec::message_decode(&proto) {
+                stickers.insert(format!("{STICKER_REACTION}{id}"), Box::new(message));
+            }
+        }
+    }
+    Ok(stickers)
+}
+
 /// The one address each reactor in these rows is counted under, by the
 /// address the row was filed with: the empty sentinel for this account, the
 /// phone number where it is known, and otherwise the address without its
@@ -2375,7 +2408,8 @@ impl ChatStore {
         }
         let device_id = self.device_id();
         let chat = chat.to_string();
-        let rows: Vec<(String, String, String, i64)> = self
+        type Rows = Vec<(String, String, String, i64)>;
+        let (rows, mut stickers): (Rows, HashMap<String, Box<wa::Message>>) = self
             .db()
             .read(move |conn| {
                 let keys =
@@ -2396,14 +2430,16 @@ impl ChatStore {
                             .map_err(db_err)?,
                     );
                 }
+                let stickers = reaction_stickers(conn, device_id, &keys, &rows).map_err(db_err)?;
                 let people = reactors(conn, device_id, &rows).map_err(db_err)?;
-                Ok(rows
+                let rows = rows
                     .into_iter()
                     .map(|(msg_id, sender, emoji, ts)| {
                         let person = people.get(&sender).cloned().unwrap_or(sender);
                         (msg_id, person, emoji, ts)
                     })
-                    .collect())
+                    .collect();
+                Ok((rows, stickers))
             })
             .await?;
 
@@ -2421,6 +2457,7 @@ impl ChatStore {
         for (msg_id, sender, emoji, ts) in rows {
             let entry = ReactionEntry {
                 sender_jid: parse_jid(&sender),
+                sticker: stickers.remove(&emoji),
                 emoji,
                 timestamp: ms_to_utc(ts).unwrap_or_default(),
             };

@@ -30,6 +30,10 @@ pub(crate) fn externalize_media(hub: &StateHub, event: &mut UiEvent) {
             cache_media(&media, epoch, &message.id, &mut message.media);
             forget_lost_picture(&media, message);
         }
+        UiEvent::ReactionReceived {
+            sticker: Some(sticker),
+            ..
+        } => find_sticker(&media, sticker),
         UiEvent::HistoryLoaded { chats, .. } => {
             for chat in chats {
                 externalize_messages(&media, epoch, &mut chat.messages);
@@ -56,6 +60,9 @@ pub(super) fn externalize_messages(
         let id = message.id.clone();
         cache_media(media, epoch, &id, &mut message.media);
         forget_lost_picture(media, message);
+        for sticker in message.reaction_stickers.values_mut() {
+            find_sticker(media, sticker);
+        }
     }
 }
 
@@ -68,6 +75,17 @@ fn forget_lost_picture(account_media: &AccountMedia, message: &mut ChatMessage) 
     {
         preview.picture = None;
     }
+}
+
+/// Name the cached file of a sticker somebody reacted with, if it was fetched
+/// before. It carries no bytes to write: the front end that draws it asks for
+/// them, and that download is what puts the file here.
+fn find_sticker(account_media: &AccountMedia, sticker: &mut MediaContent) {
+    sticker.cache_key = sticker
+        .downloadable
+        .as_ref()
+        .and_then(|downloadable| account_media.download_key(downloadable.content_hash()))
+        .filter(|key| account_media.has(key));
 }
 
 fn cache_media(

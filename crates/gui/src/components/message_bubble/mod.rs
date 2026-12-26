@@ -42,6 +42,7 @@ pub(crate) use media::{decode_sticker, sticker_payload_is_valid};
 use poll::render_poll;
 pub use poll::{POLL_FACES, PollFace, PollMarks};
 use quote::render_quote;
+pub(crate) use reactions::reaction_symbol;
 pub use reactions::{reaction_pill_height, render_reaction_pill};
 use reactions::{
     render_full_reaction_picker, render_hover_actions, render_reaction_picker,
@@ -52,7 +53,7 @@ use sender_device::render_sender_device;
 
 use crate::app::{
     BubbleIds, CopyMessage, DeleteMessage, DownloadMessage, EditMessage, OpenMessageLink,
-    ReplyToMessage, RetryMessage, SelectMessage, ToggleStarredMessage, WhatsAppApp,
+    ReplyToMessage, RetryMessage, SelectMessage, StickerPage, ToggleStarredMessage, WhatsAppApp,
     can_delete_sent,
 };
 use crate::components::run_pictures::{PicturePlace, picture_room};
@@ -135,6 +136,8 @@ pub struct BubbleProps {
     pub reaction_picker_full: bool,
     pub reaction_picker_query: String,
     pub reaction_picker_search: Option<Entity<gpui_component::input::InputState>>,
+    /// The picker's sticker page, while that is the one showing.
+    pub reaction_picker_stickers: Option<StickerPage>,
     /// Whether this window has pinned this message. Session memory, for
     /// the reason its home gives: the store has no pin column yet.
     pub pinned: bool,
@@ -146,6 +149,8 @@ pub struct BubbleProps {
     pub is_preparing: bool,
     /// The pictures drawn beside each reaction, keyed by its emoji.
     pub reaction_faces: std::collections::HashMap<String, Vec<crate::app::reactors::ReactionFace>>,
+    /// The stickers among the reactions that are here to be drawn.
+    pub reaction_stickers: std::collections::HashMap<String, RetainedImage>,
     /// What it was sent from, when that is known and to be shown.
     pub sender_device: Option<velo_core::SenderDevice>,
 }
@@ -883,6 +888,7 @@ pub fn render_message_bubble(
                                 picked,
                                 &props.reaction_picker_query,
                                 props.reaction_picker_search.clone(),
+                                props.reaction_picker_stickers.as_ref(),
                                 entity.clone(),
                                 metrics,
                                 cx,
@@ -901,6 +907,7 @@ pub fn render_message_bubble(
                         is_from_me,
                         props.chat_jid.ends_with("@newsletter"),
                         props.reaction_faces,
+                        &props.reaction_stickers,
                         &props.chat_jid,
                         &message.id,
                         layout.max_bubble_width(),

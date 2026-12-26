@@ -2,7 +2,41 @@
 //! without bound.
 
 use super::Chat;
+use super::media::MediaContent;
 use super::message::ChatMessage;
+
+/// How a reaction with a sticker is spelled where an emoji would stand. What
+/// follows names the picture, so that two people who gave the same sticker
+/// share one chip.
+const STICKER: &str = "sticker:";
+
+/// The reaction a sticker with this content hash, or failing that this
+/// message id, stands for.
+#[must_use]
+pub fn sticker_reaction(identity: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut key = String::from(STICKER);
+    for byte in identity.iter().take(32) {
+        let _ = write!(key, "{byte:02x}");
+    }
+    key
+}
+
+/// Whether a reaction is a sticker rather than an emoji.
+#[must_use]
+pub fn is_sticker_reaction(reaction: &str) -> bool {
+    reaction.starts_with(STICKER)
+}
+
+/// A reaction where only text can be shown.
+#[must_use]
+pub fn reaction_text(reaction: &str) -> &str {
+    if is_sticker_reaction(reaction) {
+        "sticker"
+    } else {
+        reaction
+    }
+}
 
 /// Maximum number of unique emoji reactions per message to prevent spam
 const MAX_REACTIONS_PER_MESSAGE: usize = 50;
@@ -57,6 +91,8 @@ impl ChatMessage {
             senders.retain(|s| s != &sender);
         }
         self.reactions.retain(|_, senders| !senders.is_empty());
+        self.reaction_stickers
+            .retain(|key, _| *key == emoji || self.reactions.contains_key(key));
 
         // Empty emoji means remove reaction
         if emoji.is_empty() {
@@ -64,6 +100,22 @@ impl ChatMessage {
         }
 
         self.reactions.entry(emoji).or_default().push(sender);
+    }
+
+    /// Add or update a reaction, with the picture behind it when it is a
+    /// sticker.
+    pub fn add_reaction_with(
+        &mut self,
+        reaction: String,
+        sticker: Option<MediaContent>,
+        sender: String,
+    ) {
+        self.add_reaction(reaction.clone(), sender);
+        if let Some(sticker) = sticker
+            && self.reactions.contains_key(&reaction)
+        {
+            self.reaction_stickers.entry(reaction).or_insert(sticker);
+        }
     }
 
     /// How many people have reacted to this message.
@@ -110,6 +162,34 @@ mod tests {
             Some(1),
             "and their new emoji is the one recorded"
         );
+    }
+
+    #[test]
+    fn a_sticker_is_kept_while_somebody_reacts_with_it() {
+        let sticker = || {
+            Some(MediaContent::sticker(
+                Default::default(),
+                "image/webp".into(),
+                false,
+                false,
+            ))
+        };
+        let key = sticker_reaction(&[0xab; 32]);
+        assert!(is_sticker_reaction(&key));
+        assert_eq!(reaction_text(&key), "sticker");
+        assert_eq!(reaction_text("👍"), "👍");
+
+        let mut message = make_message("m", 1000);
+        message.add_reaction_with(key.clone(), sticker(), "a@lid".into());
+        message.add_reaction_with(key.clone(), sticker(), "b@lid".into());
+        assert_eq!(message.reactions[&key].len(), 2);
+        // One reaction a person, across both kinds.
+        message.add_reaction_with("👍".into(), None, "a@lid".into());
+        assert_eq!(message.reactions[&key], ["b@lid"]);
+        assert!(message.reaction_stickers.contains_key(&key));
+        message.add_reaction_with(String::new(), None, "b@lid".into());
+        assert!(message.reaction_stickers.is_empty());
+        assert_eq!(message.reactions.len(), 1);
     }
 
     // Reaction tests

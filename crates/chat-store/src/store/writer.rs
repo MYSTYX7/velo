@@ -27,7 +27,7 @@ use crate::store::edit::apply_edit;
 use crate::store::event::apply_event;
 use crate::store::message_identity::authors_match;
 use crate::store::message_rows::{NewMessage, StoredRow, insert_message, message_row};
-use crate::store::reaction::apply_reaction;
+use crate::store::reaction::{Sticker, apply_reaction, apply_sticker_reaction};
 use crate::store::revoke::apply_revoke;
 use crate::store::{BarrierOutcome, QueuedWrite, WriterMsg};
 use crate::types::StoreChange;
@@ -653,27 +653,44 @@ fn apply_writer_msg(
             target_from_me,
             target_participant,
             emoji,
+            sticker,
             timestamp_ms,
         } => {
             let chat_str = route_chat(conn, device_id, chat.to_string(), cs)?;
-            if local_reaction_target_matches(
+            if !local_reaction_target_matches(
                 conn,
                 device_id,
                 &chat_str,
                 target_id,
                 *target_from_me,
                 target_participant.as_deref(),
-            )? && apply_reaction(
-                conn,
-                device_id,
-                &chat_str,
-                target_id,
-                // Own reactors are stored as the empty JID, the same sentinel
-                // used by history sync for key.from_me reactions.
-                "",
-                emoji,
-                *timestamp_ms,
             )? {
+                return Ok(());
+            }
+            // Own reactors are stored as the empty JID, the same sentinel
+            // used by history sync for key.from_me reactions.
+            let own = "";
+            let changed = match sticker {
+                Some((id, proto)) => apply_sticker_reaction(
+                    conn,
+                    device_id,
+                    &chat_str,
+                    target_id,
+                    own,
+                    Sticker { id, proto },
+                    *timestamp_ms,
+                )?,
+                None => apply_reaction(
+                    conn,
+                    device_id,
+                    &chat_str,
+                    target_id,
+                    own,
+                    emoji,
+                    *timestamp_ms,
+                )?,
+            };
+            if changed {
                 cs.message_chats.insert(chat_str);
             }
             Ok(())

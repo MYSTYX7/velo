@@ -329,7 +329,12 @@ use std::path::PathBuf;
 ///
 /// 59 also requires group mention and reply indicators. Both changes were
 /// developed against v57, so reject either partial v58 implementation.
-pub const PROTOCOL_VERSION: u32 = 59;
+///
+/// 60 adds `SendReaction.sticker`, and the pictures of the stickers people
+/// reacted with on message and reaction frames. A v59 daemon would read a
+/// reaction with a sticker as one with an empty emoji, and take the reader's
+/// reaction back.
+pub const PROTOCOL_VERSION: u32 = 60;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

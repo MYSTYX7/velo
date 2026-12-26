@@ -15,6 +15,8 @@
 //! VELO_REVIEW_QUICK_REACTIONS shows the quick `strip` on the last message, or
 //! the row in Settings: `setting`, or `choosing` with its emoji grid open.
 //! VELO_REVIEW_QUICK_ROW gives the row other emoji, with spaces between.
+//! VELO_REVIEW_CHAT=sticker-reactions, with -hover, -list or -picker after it,
+//! shows reactions with stickers.
 use super::*;
 use crate::components::{BubbleText, message_bubble::BubbleProps};
 use crate::theme::{self, Preset, ThemeSettings};
@@ -731,6 +733,27 @@ fn review_chat_polish(
                 app.open_reactors(&show, cx);
             }
         }
+        // The chips with stickers in them; "-list" and "-hover" for who gave
+        // them, "-picker" for the page they are chosen on.
+        "sticker-reactions"
+        | "sticker-reactions-hover"
+        | "sticker-reactions-list"
+        | "sticker-reactions-picker" => {
+            seed_reactions_review_chat(app);
+            seed_sticker_reactions(app);
+            app.select_chat(REACTIONS_CHAT.into(), ChatOpen::ToCompose, window, cx);
+            if mode.ends_with("-list") {
+                let show = reactors::ShowReactors {
+                    jid: REACTIONS_CHAT.into(),
+                    id: "review-reactions-0".into(),
+                };
+                app.open_reactors(&show, cx);
+            }
+            if mode.ends_with("-picker") {
+                app.open_full_reaction_picker("review-reactions-7", window, cx);
+                app.show_reaction_stickers(true, window, cx);
+            }
+        }
         "group" | "reaction" | "mention" => {
             seed_group_review_chat(app);
             app.select_chat("review-chat@g.us".into(), ChatOpen::ToCompose, window, cx);
@@ -1232,6 +1255,40 @@ fn seed_reactions_review_chat(app: &mut WhatsAppApp) {
     app.invalidate_chat_cache();
 }
 
+/// One of the built-in stickers as somebody would react with it.
+fn review_sticker(name: &str) -> (String, velo_core::MediaContent) {
+    use sha2::Digest as _;
+    let bytes = crate::components::sticker_packs::bytes(name).expect("built-in sticker");
+    let key = velo_core::sticker_reaction(&sha2::Sha256::digest(&bytes));
+    let picture =
+        velo_core::MediaContent::sticker(Arc::new(bytes), "image/webp".into(), false, false);
+    (key, picture)
+}
+
+/// Stickers among the reactions: some given by several, one by us alone, and
+/// one whose picture has not arrived.
+fn seed_sticker_reactions(app: &mut WhatsAppApp) {
+    let (first, first_picture) = review_sticker(REVIEW_STICKER);
+    let (second, second_picture) = review_sticker("hinglish-03");
+    let lost = velo_core::sticker_reaction(b"lost");
+    app.reaction_stickers.remember(&first, &first_picture);
+    app.reaction_stickers.remember(&second, &second_picture);
+    let given = [
+        (0, &first, "fixture0@example.invalid"),
+        (0, &first, "fixture5@example.invalid"),
+        (0, &second, "guest20@example.invalid"),
+        (1, &second, "1@lid"),
+        (3, &first, "fixture3@example.invalid"),
+        (4, &lost, "guest3@example.invalid"),
+    ];
+    let chat = app.find_chat_mut(REACTIONS_CHAT).expect("review chat");
+    for (row, sticker, who) in given {
+        chat.messages[row].add_reaction(sticker.clone(), who.into());
+    }
+}
+
+const REVIEW_STICKER: &str = "hinglish-01";
+
 /// The window with the card of one reaction on it, as under a pointer.
 struct ReactorsHover {
     app: Entity<WhatsAppApp>,
@@ -1702,12 +1759,17 @@ fn synthetic_desktop() {
                     return cx.new(|cx| gpui_component::Root::new(setting, window, cx));
                 }
             }
-            if std::env::var("VELO_REVIEW_CHAT").as_deref() == Ok("reactions-hover") {
+            let hovered = match std::env::var("VELO_REVIEW_CHAT").as_deref() {
+                Ok("reactions-hover") => Some("👍".to_owned()),
+                Ok("sticker-reactions-hover") => Some(review_sticker(REVIEW_STICKER).0),
+                _ => None,
+            };
+            if let Some(hovered) = hovered {
                 let card = reactors::ReactorsCard::build(
                     app.clone(),
                     REACTIONS_CHAT.into(),
                     "review-reactions-0".into(),
-                    "👍".into(),
+                    hovered.into(),
                     cx,
                 );
                 let hover = cx.new(|_| ReactorsHover { app, card });
@@ -2075,10 +2137,12 @@ impl Render for PhotoSheet {
                             reaction_picker_full: false,
                             reaction_picker_query: String::new(),
                             reaction_picker_search: None,
+                            reaction_picker_stickers: None,
                             pinned: false,
                             selecting: false,
                             selected: false,
                             reaction_faces: HashMap::new(),
+                            reaction_stickers: Default::default(),
                         };
                         (row.adjust)(&mut props);
                         crate::components::render_message_bubble(

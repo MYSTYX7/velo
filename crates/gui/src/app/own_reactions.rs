@@ -3,10 +3,10 @@
 
 use gpui::Context;
 use log::warn;
-use velo_core::ChatMessage;
+use velo_core::{ChatMessage, MediaContent, is_sticker_reaction};
 
 use super::{WhatsAppApp, notices};
-use crate::session::Failure;
+use crate::session::{Failure, StickerSource};
 
 /// A reaction this window asked for and has no answer to yet.
 pub(super) struct PendingReaction {
@@ -16,6 +16,8 @@ pub(super) struct PendingReaction {
     emoji: String,
     /// What everybody else still sees, to go back to on a refusal.
     confirmed: String,
+    /// Whether that came from the daemon since the last request.
+    reported: bool,
 }
 
 /// The emoji any of these addresses reacted with, or nothing.
@@ -30,14 +32,19 @@ fn given_by(message: &ChatMessage, people: &[String]) -> String {
 
 /// Make `emoji` the one reaction of whoever answers to `people`. Removed
 /// under every address first: one made on the phone can stand under the other.
-fn put_reaction(message: &mut ChatMessage, emoji: &str, people: &[String]) {
+fn put_reaction(
+    message: &mut ChatMessage,
+    emoji: &str,
+    sticker: Option<MediaContent>,
+    people: &[String],
+) {
     for person in people {
         message.add_reaction(String::new(), person.clone());
     }
     if let Some(first) = people.first()
         && !emoji.is_empty()
     {
-        message.add_reaction(emoji.to_owned(), first.clone());
+        message.add_reaction_with(emoji.to_owned(), sticker, first.clone());
     }
 }
 
@@ -55,6 +62,7 @@ impl WhatsAppApp {
         cx: &mut gpui::App,
     ) {
         let own = self.own_addresses();
+        let sticker = self.reaction_stickers.named(emoji);
         let Some(message) = self
             .find_chat_mut(chat_jid)
             .and_then(|chat| chat.messages.iter_mut().find(|m| m.id == message_id))
@@ -62,37 +70,52 @@ impl WhatsAppApp {
             return;
         };
         if given_by(message, &own) != emoji {
-            put_reaction(message, emoji, &own);
+            put_reaction(message, emoji, sticker, &own);
             self.invalidate_message_cache(chat_jid, cx);
         }
     }
 
     /// Give `message_id` this reaction, or take ours back with an empty one.
     ///
-    /// Drawn before the daemon answers. Of several in a row only the last
-    /// one's answer counts, and a refusal goes back to the last reaction that
-    /// did go out rather than to the one drawn in between.
+    /// With a `sticker`, `emoji` is its key. Drawn before the daemon answers.
+    /// Of several in a row only the last one's answer counts, and a refusal
+    /// goes back to the last reaction that did go out rather than to the one
+    /// drawn in between.
     pub(super) fn send_own_reaction(
         &mut self,
         chat_jid: String,
         message_id: String,
         emoji: String,
+        sticker: Option<StickerSource>,
         cx: &mut Context<Self>,
     ) {
-        let Some(drawn) = self
+        let Some((drawn, stickers)) = self
             .find_chat(&chat_jid)
             .and_then(|chat| chat.messages.iter().find(|m| m.id == message_id))
-            .map(|message| self.own_reaction(message))
+            .map(|message| {
+                (
+                    self.own_reaction(message),
+                    message.reaction_stickers.clone(),
+                )
+            })
         else {
             return;
         };
+        // A refusal may have to draw one of these again.
+        for (key, picture) in &stickers {
+            self.reaction_stickers.remember(key, picture);
+        }
         // The account connection, not the control plane: a reaction touches
         // the account, and the daemon refuses account requests anywhere else.
-        let Some(answer) = self
-            .client
-            .as_ref()
-            .map(|session| session.send_reaction(&chat_jid, &message_id, &emoji))
-        else {
+        let Some(answer) = self.client.as_ref().map(|session| match sticker {
+            Some(sticker) => session.send_sticker_reaction(
+                &chat_jid,
+                &message_id,
+                sticker,
+                &Self::next_local_id("reaction"),
+            ),
+            None => session.send_reaction(&chat_jid, &message_id, &emoji),
+        }) else {
             return;
         };
         let turn = self.expect_reaction(&chat_jid, &message_id, &emoji, drawn);
@@ -125,8 +148,10 @@ impl WhatsAppApp {
                 turn,
                 emoji: String::new(),
                 confirmed: drawn,
+                reported: false,
             });
         pending.turn = turn;
+        pending.reported = false;
         emoji.clone_into(&mut pending.emoji);
         turn
     }
@@ -145,7 +170,14 @@ impl WhatsAppApp {
         let latest = pending.turn == turn;
         match result {
             Ok(()) if latest => {
+                let sent = std::mem::take(&mut pending.confirmed);
+                // A sticker that had to be made to fit went out as another
+                // picture than the one drawn ahead of it.
+                let remade = pending.reported && is_sticker_reaction(emoji) && sent != emoji;
                 self.pending_reactions.remove(&key);
+                if remade && is_sticker_reaction(&sent) {
+                    self.draw_own_reaction(&key.0, &key.1, &sent, cx);
+                }
             }
             Ok(()) => emoji.clone_into(&mut pending.confirmed),
             // An earlier one that did not go out was already replaced.
@@ -175,6 +207,7 @@ impl WhatsAppApp {
         {
             // A newer tap is on its way; this is what it would go back to.
             emoji.clone_into(&mut pending.confirmed);
+            pending.reported = true;
             return;
         }
         self.draw_own_reaction(chat_jid, message_id, emoji, cx);
@@ -203,7 +236,8 @@ impl WhatsAppApp {
             }
             pending.confirmed = stored;
             let chat = std::sync::Arc::make_mut(chat);
-            put_reaction(&mut chat.messages[at], &pending.emoji, &own);
+            let sticker = self.reaction_stickers.named(&pending.emoji);
+            put_reaction(&mut chat.messages[at], &pending.emoji, sticker, &own);
         }
     }
 }
@@ -213,7 +247,6 @@ mod tests {
     use super::*;
     use gpui::Entity;
     use std::sync::Arc;
-    use velo_core::Chat;
 
     const PEER: &str = "peer@example.invalid";
     const OWN_LID: &str = "999000000000001@lid";
@@ -325,6 +358,41 @@ mod tests {
                 assert_eq!(drawn(app), "🎉");
                 app.finish_own_reaction(key(), turn, "🎉", refused(), cx);
                 assert_eq!(drawn(app), "👍");
+            });
+        });
+    }
+    /// Replacing a sticker and failing brings its picture back with it, and
+    /// one that went out as another picture ends up drawn as that one.
+    #[gpui::test]
+    fn a_sticker_is_a_reaction_like_any_other(cx: &mut gpui::TestAppContext) {
+        let (mut visual, app) = app_with_a_message(cx);
+        let old = velo_core::sticker_reaction(&[1]);
+        let new = velo_core::sticker_reaction(&[2]);
+        let sent = velo_core::sticker_reaction(&[3]);
+        let picture = MediaContent::sticker(Arc::new(vec![1]), "image/webp".into(), false, false);
+        visual.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                for key in [&old, &new, &sent] {
+                    app.reaction_stickers.remember(key, &picture);
+                }
+                app.own_reaction_received(PEER, "m", &old, cx);
+                let turn = ask(app, "👍", cx);
+                assert!(
+                    app.find_chat(PEER).unwrap().messages[0]
+                        .reaction_stickers
+                        .is_empty()
+                );
+                app.finish_own_reaction(key(), turn, "👍", refused(), cx);
+                let message = &app.find_chat(PEER).unwrap().messages[0];
+                assert_eq!(app.own_reaction(message), old);
+                assert!(message.reaction_stickers.contains_key(&old));
+
+                let turn = ask(app, &new, cx);
+                app.own_reaction_received(PEER, "m", "", cx);
+                app.own_reaction_received(PEER, "m", &sent, cx);
+                assert_eq!(drawn(app), new);
+                app.finish_own_reaction(key(), turn, &new, Ok(()), cx);
+                assert_eq!(drawn(app), sent);
             });
         });
     }

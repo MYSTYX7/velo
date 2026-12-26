@@ -2336,6 +2336,7 @@ fn alias_history_unread_deduplicates_only_matching_messages() {
         is_read: false,
         media: None,
         reactions: HashMap::new(),
+        reaction_stickers: HashMap::new(),
         status: MessageStatus::default(),
         quoted: None,
         revoked: false,
@@ -2387,6 +2388,7 @@ fn watched_updates_come_back_watched() {
         is_read: false,
         media: None,
         reactions: HashMap::new(),
+        reaction_stickers: HashMap::new(),
         status: MessageStatus::default(),
         quoted: None,
         revoked: false,
@@ -4411,4 +4413,57 @@ fn a_sent_link_preview_is_the_one_every_client_reads() {
     let mut message = wa::Message::default();
     message.extended_text_message = MessageField::some(text);
     assert_eq!(velo_chat_store::link_preview(&message), Some(preview));
+}
+
+/// A sticker that reacts reaches the window as a reaction with its picture,
+/// and never as a message.
+#[tokio::test]
+async fn a_live_sticker_reaction_is_not_a_message() {
+    use whatsapp_rust::waproto::buffa::MessageField;
+
+    let (chat_store, client) = test_session("sticker-reaction").await;
+    let mut sticker: wa::message::StickerMessage = Default::default();
+    sticker.file_sha256 = Some(vec![9; 32]);
+    sticker.file_enc_sha256 = Some(vec![8; 32]);
+    sticker.media_key = Some(vec![7; 32]);
+    sticker.direct_path = Some("/v/sticker".into());
+    sticker.file_length = Some(1);
+    let mut target: wa::MessageKey = Default::default();
+    target.id = Some("TARGET".into());
+    let mut link: wa::MessageAssociation = Default::default();
+    link.association_type = Some(wa::message_association::AssociationType::STICKER_ANNOTATION);
+    link.parent_message_key = MessageField::some(target);
+    let mut context: wa::MessageContextInfo = Default::default();
+    context.message_association = MessageField::some(link);
+    let mut message: wa::Message = Default::default();
+    message.sticker_message = MessageField::some(sticker);
+    message.message_context_info = MessageField::some(context);
+
+    let (ui_tx, mut ui_rx) = super::ui_queue::channel(
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(super::ui_queue::HistoryBudget::new()),
+    );
+    WhatsAppClient::handle_inbound_message(
+        &message,
+        &live_info(TEST_GROUP, TEST_PEER, Some("Ana"), "S1", 1_700_000_100),
+        &client,
+        &ui_tx,
+        &book_with(&chat_store),
+        true,
+    )
+    .await;
+    match ui_rx.try_recv() {
+        Ok(velo_core::UiEvent::ReactionReceived {
+            message_id,
+            emoji,
+            sticker,
+            ..
+        }) => {
+            assert_eq!(message_id, "TARGET");
+            assert_eq!(emoji, velo_core::sticker_reaction(&[9; 32]));
+            assert!(sticker.is_some_and(|sticker| sticker.downloadable.is_some()));
+        }
+        other => panic!("expected a reaction, got {other:?}"),
+    }
+    assert!(ui_rx.try_recv().is_err());
 }

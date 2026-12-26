@@ -233,6 +233,37 @@ pub(super) fn prepare_for_send(file: OutgoingFile) -> Result<(Shape, OutgoingFil
     }
 }
 
+/// A sticker to react with. One that is ready to send keeps its bytes, so
+/// that the front end, which drew it already, knows it again by its hash.
+pub(super) fn prepare_reaction_sticker(data: Vec<u8>) -> Result<(Shape, OutgoingFile), String> {
+    use image::ImageDecoder as _;
+    let ready = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(&data))
+        .ok()
+        .and_then(|decoder| {
+            let most = if decoder.has_animation() {
+                500_000
+            } else {
+                100_000
+            };
+            (decoder.dimensions() == (512, 512) && data.len() <= most).then_some(Shape {
+                width: Some(512),
+                height: Some(512),
+                ..Default::default()
+            })
+        });
+    let file = OutgoingFile {
+        data,
+        kind: OutgoingMedia::Sticker,
+        mime_type: "image/webp".into(),
+        file_name: "sticker.webp".into(),
+        caption: None,
+    };
+    match ready {
+        Some(shape) => Ok((shape, file)),
+        None => prepare_sticker_for_send(file),
+    }
+}
+
 fn prepare_sticker_for_send(mut file: OutgoingFile) -> Result<(Shape, OutgoingFile), String> {
     use image::ImageDecoder as _;
     let reader = image::ImageReader::new(std::io::Cursor::new(&file.data))
