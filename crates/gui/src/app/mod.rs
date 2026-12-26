@@ -34,7 +34,7 @@ pub(crate) mod invite_prompt;
 mod media;
 pub(crate) mod media_ctl;
 mod media_materialization;
-mod message_actions;
+pub(crate) mod message_actions;
 pub(crate) mod message_info;
 pub(crate) mod message_menu;
 pub(crate) mod message_pins;
@@ -6263,16 +6263,6 @@ impl Render for WhatsAppApp {
                 })
             });
 
-        let selection_bar =
-            (message_delete.is_none() && !self.message_selection.is_empty()).then(|| {
-                message_actions::render_selection_bar(
-                    cx.entity().clone(),
-                    self.message_selection.len(),
-                    cx,
-                )
-                .into_any_element()
-            });
-
         // Above the conversation and below the modals: the menu and its pill
         // are drawn at window level by `message_menu::render`.
         let show_message_menu = connected && !self.showing_settings(cx);
@@ -6369,17 +6359,6 @@ impl Render for WhatsAppApp {
         .children(paste_preview)
         .children(message_delete.map(|modal| {
             crate::motion::fade_in(div().absolute().inset_0().child(modal), "modal-in")
-        }))
-        .children(selection_bar.map(|bar| {
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .top_0()
-                .flex()
-                .justify_center()
-                .p(cx.product().metrics.space_sm())
-                .child(bar)
         }))
         .children(message_menu)
         .children(call_overlay.map(|card| {

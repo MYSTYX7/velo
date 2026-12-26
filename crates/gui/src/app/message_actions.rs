@@ -743,30 +743,43 @@ pub(super) fn render_message_delete(
         .focus_trap("message-delete-trap", focus)
 }
 
-/// The bar select mode puts over the conversation: how many are chosen,
-/// and what can be done with all of them at once.
-pub(super) fn render_selection_bar(
+/// What select mode puts in place of the conversation's header: how many are
+/// chosen, and what can be done with all of them at once. The same bar as the
+/// header, so the timeline under it does not move.
+pub(crate) fn render_selection_header(
     app: Entity<WhatsAppApp>,
     count: usize,
+    layout: crate::responsive::ResponsiveLayout,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let metrics = cx.product().metrics;
+    let metrics = *layout.metrics();
     let forward = app.clone();
     let copy = app.clone();
     let delete = app.clone();
     let cancel = app.clone();
     div()
+        .debug_selector(|| "selection-header".into())
+        .h(layout.header_height())
+        .flex_shrink_0()
         .flex()
         .items_center()
-        .gap(metrics.space_md())
-        .px(metrics.space_lg())
-        .py(metrics.space_sm())
-        .rounded_full()
-        .bg(cx.theme().popover)
-        .border_1()
-        .border_color(cx.theme().border)
-        .shadow_md()
-        .child(div().child(crate::tr!(messages_selected, count)))
+        .gap(metrics.space_xs())
+        .pl(layout.padding())
+        .pr(metrics.space_lg())
+        .bg(crate::theme::material::panel(cx, cx.theme().sidebar))
+        .mx(metrics.space_sm())
+        .my(metrics.space_xs())
+        .rounded(metrics.radius_xl())
+        .shadow_sm()
+        .child(
+            crate::components::parts::one_line()
+                .flex_1()
+                .min_w_0()
+                .text_size(metrics.text_strong())
+                .text_color(cx.theme().foreground)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(crate::tr!(messages_selected, count)),
+        )
         .child(
             Button::new("selection-forward")
                 .label(crate::tr!(Forward))
@@ -863,6 +876,42 @@ mod tests {
         message.timestamp = chrono::Utc.timestamp_millis_opt(now_ms).unwrap();
         message.status = MessageStatus::Sent;
         message
+    }
+
+    #[gpui::test]
+    fn choosing_messages_takes_the_place_of_the_header(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = delete_fixture(cx);
+        assert!(cx.debug_bounds("selection-header").is_none());
+        cx.update(|_window, cx| {
+            app.update(cx, |app, cx| {
+                app.find_chat_mut("peer@example.invalid")
+                    .unwrap()
+                    .add_message(ChatMessage::new_incoming(
+                        "RECEIVED-1".into(),
+                        "peer@example.invalid".into(),
+                        "hi".into(),
+                    ));
+                app.begin_selection("peer@example.invalid", "SENT-1", cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let header = cx.debug_bounds("selection-header").unwrap();
+        let first = cx.debug_bounds("row-SENT-1").unwrap();
+        assert!(header.left() > gpui::px(0.));
+        assert!(header.bottom() <= first.top());
+        // Each side of the conversation keeps its own edge.
+        let sent = cx.debug_bounds("msg-SENT-1").unwrap();
+        let received = cx.debug_bounds("msg-RECEIVED-1").unwrap();
+        assert!(sent.left() > first.center().x);
+        assert!(received.left() > first.left());
+        assert!(received.right() < first.center().x);
+        cx.update(|_window, cx| {
+            app.update(cx, |app, cx| assert!(app.cancel_selection(cx)));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("selection-header").is_none());
     }
 
     #[gpui::test]

@@ -158,6 +158,11 @@ pub fn render_message_bubble(
     layout: ResponsiveLayout,
     cx: &App,
 ) -> impl IntoElement + use<> {
+    let layout = if props.selecting {
+        layout.with_selection_marks()
+    } else {
+        layout
+    };
     let metrics = *layout.metrics();
     let ids = props.ids;
     let message = props.message;
@@ -299,6 +304,48 @@ pub fn render_message_bubble(
                 el.justify_start()
             }
         })
+        .when(props.selecting, |el| {
+            let toggle = menu_entity.clone();
+            // The circle speaks for the row, so for every photo in an album.
+            let toggle_ids = props
+                .album
+                .as_ref()
+                .map_or_else(|| vec![message_id.clone()], Album::ids);
+            let toggle_jid = props.chat_jid.clone();
+            el.child(
+                div()
+                    .id(SharedString::from(format!("select-check-{message_id}")))
+                    .flex_shrink_0()
+                    .size(metrics.selection_mark())
+                    // One column down the left edge for both sides of the
+                    // conversation: in a sent row the free space goes after
+                    // the circle, and a received bubble stays beside it.
+                    .self_center()
+                    .when(is_from_me, |el| el.mr_auto())
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .map(|el| {
+                        if props.selected {
+                            el.bg(cx.theme().primary).child(
+                                Icon::new(IconName::Check)
+                                    .size(metrics.icon_small())
+                                    .text_color(cx.theme().background),
+                            )
+                        } else {
+                            el.border_1().border_color(cx.theme().muted_foreground)
+                        }
+                    })
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        toggle.update(cx, |app, cx| {
+                            app.toggle_selections(&toggle_jid, &toggle_ids, cx)
+                        });
+                    }),
+            )
+        })
         .when(group_avatar, |el| {
             el.child(if props.starts_run {
                 Avatar::new(
@@ -328,7 +375,9 @@ pub fn render_message_bubble(
         .gap(metrics.space_md())
         // The action bar sits outside the bubble on the side the reader's eye
         // is not already on, so it never covers the message it acts upon.
-        .when(is_from_me, |el| {
+        // While messages are being chosen a click anywhere on the row chooses
+        // it, so the bar gives its room to the circles.
+        .when(is_from_me && !selecting, |el| {
             el.child(
                 div()
                     .flex_shrink_0()
@@ -342,43 +391,6 @@ pub fn render_message_bubble(
                         metrics,
                         cx,
                     )),
-            )
-        })
-        .when(props.selecting, |el| {
-            let toggle = menu_entity.clone();
-            // The circle speaks for the row, so for every photo in an album.
-            let toggle_ids = props
-                .album
-                .as_ref()
-                .map_or_else(|| vec![message_id.clone()], Album::ids);
-            let toggle_jid = props.chat_jid.clone();
-            el.child(
-                div()
-                    .id(SharedString::from(format!("select-check-{message_id}")))
-                    .flex_shrink_0()
-                    .size(metrics.touch_target())
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .map(|el| {
-                        if props.selected {
-                            el.bg(cx.theme().primary).child(
-                                Icon::new(IconName::Check)
-                                    .size(metrics.icon_small())
-                                    .text_color(cx.theme().background),
-                            )
-                        } else {
-                            el.border_1().border_color(cx.theme().border)
-                        }
-                    })
-                    .cursor_pointer()
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        toggle.update(cx, |app, cx| {
-                            app.toggle_selections(&toggle_jid, &toggle_ids, cx)
-                        });
-                    }),
             )
         })
         .child(
@@ -809,7 +821,7 @@ pub fn render_message_bubble(
                     }
                 }),
         )
-        .when(!is_from_me, |el| {
+        .when(!is_from_me && !selecting, |el| {
             el.child(
                 div()
                     .flex_shrink_0()
