@@ -413,6 +413,12 @@ impl AvatarManager {
                 }
                 return;
             }
+            // The read may have ended since the cache was asked. It puts the
+            // picture there, and asks whether it is still the newest, before
+            // it lets go of its place here.
+            if get_avatar_image(key).is_some() {
+                return;
+            }
             if p_flight.len() >= MAX_PERSISTENT_READS {
                 return;
             }
@@ -1335,6 +1341,32 @@ mod tests {
             cache_key: None,
         });
         assert_eq!(manager.take_demands().len(), 1);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_picture_that_arrives_while_it_is_asked_for_is_not_read_again() {
+        let chat = ChatDemand {
+            jid: "arriving@example.invalid".into(),
+            picture_id: None,
+            cache_key: Some("arriving-while-asked".into()),
+        };
+        let manager = AvatarManager::new();
+        std::thread::scope(|scope| {
+            // As the end of a read holds it, with the picture on its way.
+            let pending = manager.persistent_in_flight.lock().unwrap();
+            let asking = scope.spawn(|| manager.demand_one(&chat, DemandPriority::High));
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let frame = image::Frame::new(image::RgbaImage::new(1, 1));
+            put_avatar_image(
+                "arriving-while-asked".into(),
+                Arc::new(gpui::RenderImage::new(vec![frame])),
+                4,
+            );
+            drop(pending);
+            asking.join().unwrap();
+        });
+        assert!(manager.persistent_in_flight.lock().unwrap().is_empty());
     }
 
     #[test]
