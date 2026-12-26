@@ -2103,6 +2103,7 @@ impl Bridge {
                 local_id,
                 quoted,
                 mentions,
+                preview,
             }) => {
                 let Some(permit) = self.permit() else {
                     return too_busy();
@@ -2120,6 +2121,7 @@ impl Bridge {
                         local_id.unwrap_or_else(next_local_id),
                         quoted,
                         mentions,
+                        preview,
                     )],
                 );
                 CommandOutcome::Accepted
@@ -3104,9 +3106,9 @@ fn group_details_to_dto(group: velo_session::GroupDetails) -> GroupDto {
     }
 }
 
-/// A stored poll as the protocol's poll. Tallies are not decrypted here —
-/// see the session's note — so every option starts at zero.
+/// A stored poll as the protocol's poll, counting the votes this device has.
 fn poll_view_to_dto(poll: velo_session::PollView) -> PollDto {
+    let votes = poll.votes;
     PollDto {
         id: poll.id,
         chat_jid: poll.chat_jid,
@@ -3115,11 +3117,19 @@ fn poll_view_to_dto(poll: velo_session::PollView) -> PollDto {
             .options
             .into_iter()
             .enumerate()
-            .map(|(index, name)| PollOptionDto {
-                index: index as u32,
-                name,
-                vote_count: 0,
-                voters: Vec::new(),
+            .map(|(index, name)| {
+                let index = index as u32;
+                // Our own vote has no address to name; the count has it.
+                let chosen_by = votes.iter().filter(|vote| vote.options.contains(&index));
+                PollOptionDto {
+                    index,
+                    name,
+                    vote_count: chosen_by.clone().count() as u32,
+                    voters: chosen_by
+                        .filter(|vote| !vote.from_me)
+                        .map(|vote| vote.voter.clone())
+                        .collect(),
+                }
             })
             .collect(),
         selectable_count: poll.selectable_count,
@@ -3347,6 +3357,7 @@ mod tests {
             local_id: None,
             quoted: None,
             mentions: Default::default(),
+            preview: None,
         })
     }
 

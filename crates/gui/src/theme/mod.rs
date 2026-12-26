@@ -24,11 +24,13 @@
 pub mod accent;
 mod apply;
 pub mod config;
+pub mod doodle;
 pub mod liquid_glass;
 pub mod material;
 pub mod metrics;
 pub mod palette;
 pub mod wallpaper;
+pub mod window_material;
 
 use gpui::{App, Global, Hsla, Pixels, Size, rgb};
 
@@ -52,6 +54,16 @@ pub struct Ticks {
     pub background: TickInks,
     pub sidebar: TickInks,
     pub list_active: TickInks,
+}
+
+impl TickInks {
+    /// The same ticks once their ground has become `ground`.
+    fn on(self, palette: Palette, ground: Rgb) -> Self {
+        Self {
+            read: palette.read_tick(ground, self.delivered),
+            ..self
+        }
+    }
 }
 
 impl Ticks {
@@ -112,9 +124,17 @@ pub struct ProductTheme {
     dark_theme: Preset,
     /// What the conversation is drawn on.
     pub wallpaper: wallpaper::Wallpaper,
+    pub doodle_size: doodle::DoodleSize,
     /// How much the interface moves.
     pub motion: crate::motion::MotionLevel,
     pub reduce_transparency: bool,
+    /// The material chosen for ordinary themes, and how far it shows.
+    pub window_material: window_material::WindowMaterial,
+    pub see_through: window_material::SeeThrough,
+    /// That material in force, or `None` while the window is opaque.
+    pub window: Option<material::Window>,
+    /// The system's own answer to see-through windows, as last asked.
+    pub system_effects: bool,
     /// The side rail's saved width, carried so a Settings save keeps it.
     rail_expanded: bool,
     /// Whatever the config file asked for that could not be honoured. Empty
@@ -169,8 +189,13 @@ impl ProductTheme {
             light_theme: settings.light_theme,
             dark_theme: settings.dark_theme,
             wallpaper: settings.wallpaper,
+            doodle_size: settings.doodle_size,
             motion: settings.motion,
             reduce_transparency: settings.reduce_transparency,
+            window_material: settings.window_material,
+            see_through: settings.see_through,
+            window: None,
+            system_effects: false,
             rail_expanded: settings.rail_expanded,
             problems: settings.problems,
             location,
@@ -195,8 +220,11 @@ impl ProductTheme {
             message_scale: self.metrics.message_scale,
             language: self.language,
             wallpaper: self.wallpaper,
+            doodle_size: self.doodle_size,
             motion: self.motion,
             reduce_transparency: self.reduce_transparency,
+            window_material: self.window_material,
+            see_through: self.see_through,
             rail_expanded: self.rail_expanded,
             problems: self.problems.clone(),
         }
@@ -325,6 +353,9 @@ fn install_resolved(
     });
     let metrics = Metrics::new(settings.font_size * fit, settings.density)
         .with_message_scale(settings.message_scale);
+    if settings.wallpaper.doodle().is_none() {
+        doodle::release(cx);
+    }
     let system_dark = system_is_dark(cx);
     let system_accent = cx
         .try_global::<ProductTheme>()

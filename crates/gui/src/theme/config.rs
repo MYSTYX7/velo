@@ -18,8 +18,10 @@ pub use prefs::Revision;
 use serde::{Deserialize, Serialize};
 
 use super::accent::Accent;
+use super::doodle::{DoodleSize, UnknownDoodleSizeError};
 use super::metrics::Density;
 use super::palette::{Palette, Preset, Rgb};
+use super::window_material::{SeeThrough, WindowMaterial};
 
 /// Base font size in logical pixels, which `Root` turns into the window's
 /// `rem` — so this is the application's zoom control, not just body type.
@@ -66,10 +68,20 @@ pub struct ThemeFile {
     pub language: Option<String>,
     /// The chat wallpaper, by the ids in [`super::wallpaper::Wallpaper`].
     pub wallpaper: Option<String>,
+    /// `small`, `medium` or `large`: the drawings of a doodle wallpaper.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doodle_size: Option<String>,
     /// `off`, `minimal`, `balanced` or `expressive`.
     pub motion: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reduce_transparency: Option<bool>,
+    /// What an ordinary theme's window is made of, by the ids in
+    /// [`super::window_material::WindowMaterial`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_material: Option<String>,
+    /// How far it shows: `frame`, `lists` or `everything`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub see_through: Option<String>,
     /// `compact` (icons) or `expanded` (icons and labels).
     pub rail: Option<String>,
     pub favourites: Vec<String>,
@@ -102,8 +114,11 @@ pub struct ThemeSettings {
     pub message_scale: u16,
     pub language: crate::i18n::Language,
     pub wallpaper: super::wallpaper::Wallpaper,
+    pub doodle_size: DoodleSize,
     pub motion: crate::motion::MotionLevel,
     pub reduce_transparency: bool,
+    pub window_material: WindowMaterial,
+    pub see_through: SeeThrough,
     /// The side rail shows labels beside its icons.
     pub rail_expanded: bool,
     pub favourites: Vec<Preset>,
@@ -130,8 +145,11 @@ impl Default for ThemeSettings {
             message_scale: 100,
             language: crate::i18n::Language::default(),
             wallpaper: super::wallpaper::Wallpaper::default(),
+            doodle_size: DoodleSize::default(),
             motion: crate::motion::MotionLevel::default(),
             reduce_transparency: false,
+            window_material: WindowMaterial::default(),
+            see_through: SeeThrough::default(),
             rail_expanded: false,
             favourites: Vec::new(),
             recent: Vec::new(),
@@ -166,6 +184,21 @@ fn slot(name: Option<&str>, dark: bool, problems: &mut Vec<String>) -> Preset {
             fallback
         }
     }
+}
+
+/// One of a fixed set of choices by its id, or the default with a problem
+/// reported.
+fn choice<T: Default + std::str::FromStr<Err: std::fmt::Display>>(
+    id: Option<&str>,
+    problems: &mut Vec<String>,
+) -> T {
+    id.map(str::parse)
+        .transpose()
+        .unwrap_or_else(|err: T::Err| {
+            problems.push(err.to_string());
+            None
+        })
+        .unwrap_or_default()
 }
 
 fn known_presets(ids: &[String], limit: usize) -> Vec<Preset> {
@@ -274,6 +307,14 @@ impl ThemeSettings {
             },
         };
 
+        let doodle_size = match file.doodle_size.as_deref() {
+            None => DoodleSize::default(),
+            Some(name) => name.parse().unwrap_or_else(|err: UnknownDoodleSizeError| {
+                problems.push(err.to_string());
+                DoodleSize::default()
+            }),
+        };
+
         let motion = match file.motion.as_deref() {
             None => crate::motion::MotionLevel::default(),
             Some(name) => crate::motion::MotionLevel::parse(name).unwrap_or_else(|| {
@@ -291,6 +332,9 @@ impl ThemeSettings {
                 false
             }
         };
+
+        let window_material = choice(file.window_material.as_deref(), &mut problems);
+        let see_through = choice(file.see_through.as_deref(), &mut problems);
 
         let font_size = match file.font_size {
             None => DEFAULT_FONT_SIZE,
@@ -323,8 +367,11 @@ impl ThemeSettings {
                 .map(crate::i18n::Language::parse)
                 .unwrap_or_default(),
             wallpaper,
+            doodle_size,
             motion,
             reduce_transparency: file.reduce_transparency.unwrap_or_default(),
+            window_material,
+            see_through,
             rail_expanded,
             favourites: known_presets(&file.favourites, Preset::ALL.len()),
             recent: known_presets(&file.recent, 5),
@@ -414,8 +461,15 @@ impl ThemeSettings {
             message_scale: (self.message_scale != 100).then_some(self.message_scale),
             language: Some(self.language.code().to_string()),
             wallpaper: Some(self.wallpaper.id().to_string()),
+            // Older readers reject a document with a key they do not know.
+            doodle_size: (self.doodle_size != DoodleSize::default())
+                .then(|| self.doodle_size.id().to_string()),
             motion: Some(self.motion.id().to_string()),
             reduce_transparency: self.reduce_transparency.then_some(true),
+            window_material: (self.window_material != WindowMaterial::default())
+                .then(|| self.window_material.id().to_string()),
+            see_through: (self.see_through != SeeThrough::default())
+                .then(|| self.see_through.id().to_string()),
             follow_system: self.follow_system.then_some(true),
             light_theme: (self.light_theme != DEFAULT_LIGHT_THEME)
                 .then(|| self.light_theme.id().to_string()),
@@ -706,8 +760,11 @@ mod tests {
             message_scale: 125,
             language: crate::i18n::Language::Portuguese,
             wallpaper: crate::theme::wallpaper::Wallpaper::Ocean,
+            doodle_size: DoodleSize::Small,
             motion: crate::motion::MotionLevel::Expressive,
             reduce_transparency: true,
+            window_material: WindowMaterial::MicaAlt,
+            see_through: SeeThrough::Everything,
             rail_expanded: true,
             favourites: vec![Preset::ClassicDark],
             recent: vec![Preset::TokyoNightStorm],
@@ -721,6 +778,8 @@ mod tests {
         let json = serde_json::to_string(&settings.to_file()).unwrap();
         let reloaded = parse(&json);
         assert!(reloaded.reduce_transparency);
+        assert_eq!(reloaded.window_material, settings.window_material);
+        assert_eq!(reloaded.see_through, settings.see_through);
 
         assert!(reloaded.problems.is_empty(), "{:?}", reloaded.problems);
         assert_eq!(reloaded.favourites, settings.favourites);
@@ -732,6 +791,27 @@ mod tests {
         assert_eq!(reloaded.message_scale, settings.message_scale);
         assert_eq!(reloaded.language, settings.language);
         assert_eq!(reloaded.wallpaper, settings.wallpaper);
+        assert_eq!(reloaded.doodle_size, settings.doodle_size);
+    }
+
+    /// Older versions refuse a file with a key they do not know, so an opaque
+    /// window must not mention materials at all.
+    #[test]
+    fn an_opaque_window_leaves_the_file_as_it_was() {
+        let json = serde_json::to_string(&ThemeSettings::default().to_file()).unwrap();
+        assert!(!json.contains("window_material") && !json.contains("see_through"));
+        let old = resolve(r#"{"extends":"classic-light"}"#);
+        assert!(old.problems.is_empty());
+        assert_eq!(old.window_material, WindowMaterial::Off);
+        assert_eq!(old.see_through, SeeThrough::Lists);
+    }
+
+    #[test]
+    fn an_unknown_material_is_reported_and_leaves_the_window_opaque() {
+        let settings = resolve(r#"{"window_material":"vibrancy","see_through":"half"}"#);
+        assert_eq!(settings.problems.len(), 2, "{:?}", settings.problems);
+        assert_eq!(settings.window_material, WindowMaterial::Off);
+        assert_eq!(settings.see_through, SeeThrough::Lists);
     }
 
     #[test]
@@ -961,6 +1041,37 @@ mod tests {
             assert_eq!(s.preset, Preset::Dracula);
             assert!(s.follow_system);
         }
+    }
+
+    #[test]
+    fn doodle_wallpapers_and_their_size_round_trip() {
+        use crate::theme::wallpaper::Wallpaper;
+        let settings = resolve(r#"{ "wallpaper": "felt-tip", "doodle_size": "large" }"#);
+        assert!(settings.problems.is_empty(), "{:?}", settings.problems);
+        assert_eq!(settings.wallpaper, Wallpaper::FeltTip);
+        assert_eq!(settings.doodle_size, DoodleSize::Large);
+        let again = parse(&preview(&settings));
+        assert_eq!(again.wallpaper, settings.wallpaper);
+        assert_eq!(again.doodle_size, settings.doodle_size);
+    }
+
+    /// A file from before the doodles must save back without a key that an
+    /// older Velo would refuse, and a bad value costs only itself.
+    #[test]
+    fn doodle_size_is_absent_by_default_and_falls_back_alone() {
+        let old = resolve(r#"{ "wallpaper": "ocean" }"#);
+        assert_eq!(old.doodle_size, DoodleSize::Medium);
+        assert!(!preview(&old).contains("doodle_size"));
+
+        let odd = resolve(r#"{ "wallpaper": "ballpoint", "doodle_size": "huge" }"#);
+        assert_eq!(odd.doodle_size, DoodleSize::Medium);
+        assert_eq!(odd.wallpaper.id(), "ballpoint");
+        assert_eq!(odd.problems.len(), 1);
+
+        let unknown = resolve(r#"{ "wallpaper": "crayon", "doodle_size": "small" }"#);
+        assert_eq!(unknown.wallpaper, Default::default());
+        assert_eq!(unknown.doodle_size, DoodleSize::Small);
+        assert_eq!(unknown.problems.len(), 1);
     }
 
     #[test]

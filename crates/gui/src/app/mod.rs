@@ -44,6 +44,8 @@ mod paging;
 pub(crate) mod people;
 mod plugins_ctl;
 pub(crate) mod poll_composer;
+pub(crate) mod poll_votes;
+pub(crate) mod reactors;
 mod recording;
 mod recovery;
 pub(crate) mod reminders;
@@ -816,6 +818,9 @@ pub enum OfflineRecovery {
 /// How many sends with mentions a retry can still reproduce exactly.
 const MAX_SENT_MENTIONS: usize = 64;
 
+/// A card's encoded picture, and what is drawn from it.
+type CardImage = (Arc<Vec<u8>>, RetainedImage);
+
 /// Main application struct
 pub struct WhatsAppApp {
     pub(crate) calls_open: bool,
@@ -833,7 +838,8 @@ pub struct WhatsAppApp {
     /// The side rail shows labels as well as icons. Read from the theme
     /// file at start; Ctrl+B and the rail's own button change it.
     pub(crate) rail_expanded: bool,
-    glass_appearance: gpui::WindowBackgroundAppearance,
+    /// What the window was last told to be made of.
+    backdrop: crate::platform::backdrop::Backdrop,
     pub(crate) arrivals: crate::motion::Arrivals,
     pub(crate) reaction_arrivals: crate::motion::Arrivals,
     pub(crate) rail_motion: crate::motion::LayoutSpring,
@@ -1040,10 +1046,11 @@ pub struct WhatsAppApp {
     /// every row is a row without messages, so two of them can be opened
     /// before either load lands.
     owed_reads: std::collections::HashSet<String>,
-    /// The last option this window attempted to vote for. An attempted vote
-    /// is not a confirmed one: legacy IPC does not report async completion.
-    /// Kept only to display honest feedback and allow retry.
-    attempted_poll_votes: std::collections::HashMap<(String, String), u32>,
+    /// The ballot this window last asked for in a poll, by chat and message,
+    /// until the poll's own votes say the same. A request is not a vote: the
+    /// daemon may refuse it, so the bubble marks it as requested and a tap
+    /// asks again.
+    pending_ballots: std::collections::HashMap<(String, String), Vec<u32>>,
     /// Where both paged lists continue, and whether either is asking. See
     /// [`paging`].
     pages: Entity<paging::Pages>,
@@ -1213,6 +1220,9 @@ pub struct WhatsAppApp {
     /// Uses RefCell for interior mutability since we need to cache during immutable render.
     /// Uses IndexMap to maintain insertion order for deterministic FIFO eviction.
     decoded_images: RefCell<IndexMap<String, (Cached, RetainedImage)>>,
+    /// The small pictures on location and link cards, by message, with the
+    /// bytes each was made from.
+    card_images: RefCell<IndexMap<String, CardImage>>,
     sticker_validation: RefCell<IndexMap<String, StickerValidation>>,
     /// Stickers whose validation is running off the UI thread, and the
     /// verdicts those runs left for the next frame to pick up. Validating
@@ -1268,6 +1278,10 @@ pub struct WhatsAppApp {
     /// The "Message info" panel, while it is up.
     news: whats_new::State,
     message_info: Option<message_info::MessageInfoPanel>,
+    /// The list of everybody who reacted to one message, while it is up.
+    reactors: Option<reactors::ShowReactors>,
+    /// Who voted for what in one poll, while that panel is up.
+    poll_votes: Option<poll_votes::PollVotesPanel>,
     /// A poll being written, while its composer is open.
     poll_composer: Option<poll_composer::PollComposer>,
     /// The size photos were last sent at, offered again next time.
@@ -1842,7 +1856,7 @@ impl WhatsAppApp {
             phones: std::collections::HashMap::new(),
             sidebar_preference_rem: None,
             rail_expanded: crate::theme::config::load().rail_expanded,
-            glass_appearance: gpui::WindowBackgroundAppearance::Opaque,
+            backdrop: Default::default(),
             rail_motion: Default::default(),
             arrivals: Default::default(),
             reaction_arrivals: Default::default(),
@@ -1900,7 +1914,7 @@ impl WhatsAppApp {
             departed_chats: std::collections::HashSet::new(),
             archived_scan: std::collections::HashSet::new(),
             owed_reads: std::collections::HashSet::new(),
-            attempted_poll_votes: std::collections::HashMap::new(),
+            pending_ballots: std::collections::HashMap::new(),
             pages: cx.new(|_| paging::Pages::new()),
             watched_status: std::collections::HashSet::new(),
             viewer: cx.new(viewer::Viewer::new),
@@ -1987,6 +2001,7 @@ impl WhatsAppApp {
             video_players: HashMap::new(),
             video_update_task: None,
             decoded_images: RefCell::new(IndexMap::new()),
+            card_images: RefCell::new(IndexMap::new()),
             sticker_validation: RefCell::new(IndexMap::new()),
             sticker_checks_running: RefCell::new(std::collections::HashSet::new()),
             sticker_checks_done: Arc::new(std::sync::Mutex::new(Vec::new())),
@@ -2016,6 +2031,8 @@ impl WhatsAppApp {
             message_menu: None,
             news: whats_new::State::initial(),
             message_info: None,
+            reactors: None,
+            poll_votes: None,
             poll_composer: None,
             photo_quality: Default::default(),
             camera_capture: None,
@@ -2741,6 +2758,7 @@ impl WhatsAppApp {
         layout: ResponsiveLayout,
         cx: &mut App,
     ) -> MessageListCache {
+        let mut poll_voters = Vec::new();
         let rows = {
             let Some(chat) = self.find_chat(chat_jid) else {
                 return MessageListCache::new(&[], false, typing);
@@ -2766,9 +2784,15 @@ impl WhatsAppApp {
                 let mut cache = self.message_list_cache.borrow_mut();
                 cache.insert(chat_jid.to_string(), built.clone());
                 evict_stale_timelines(&mut cache, chat_jid);
+                poll_voters = timeline_ctl::drawn_poll_voters(messages);
                 built
             })
         };
+        // Once per build of the rows: the people drawn on a poll may be far
+        // down the chat list, whose own rows are what ask for pictures.
+        if !poll_voters.is_empty() {
+            self.demand_people(poll_voters);
+        }
 
         // Asked before the rows are handed over, because the question is
         // about the frame that was drawn: a splice replaces measurements with
@@ -3112,7 +3136,13 @@ impl WhatsAppApp {
         if self.system_appearance.is_some() {
             return;
         }
-        self.system_appearance = Some(cx.observe_window_appearance(window, |_, _, cx| {
+        self.system_appearance = Some(cx.observe_window_appearance(window, |app, _, cx| {
+            if app.backdrop.dark.is_some() {
+                // GPUI is about to put the window's own light or dark back in
+                // step with the system. The next frame returns the theme's.
+                app.backdrop = Default::default();
+                cx.notify();
+            }
             if crate::theme::follow_appearance(cx) {
                 // Theme tokens are global. Refresh every window, the same way
                 // a `theme.json` reload does, so a second window is not left
@@ -3314,7 +3344,7 @@ impl WhatsAppApp {
         // account's rows are not behind them.
         self.forget_paging(cx);
         self.owed_reads.clear();
-        self.attempted_poll_votes.clear();
+        self.pending_ballots.clear();
         // The reader is a selection too, and a JID-keyed one. Left alone, it
         // pointed the new account at the old account's contact: at their
         // updates if that contact exists there — watched by nobody in this
@@ -3327,6 +3357,7 @@ impl WhatsAppApp {
         self.chat_list_cache.borrow_mut().take();
         self.status_feed_cache.borrow_mut().take();
         self.decoded_images.borrow_mut().clear();
+        self.card_images.borrow_mut().clear();
         self.avatar_manager.clear();
         self.people_pictures = Default::default();
         self.avatar_manager.set_session(None);
@@ -3358,6 +3389,8 @@ impl WhatsAppApp {
         self.contact_info_open = false;
         self.shared_files_open = false;
         self.message_info = None;
+        self.reactors = None;
+        self.poll_votes = None;
         self.group_rosters.clear();
         self.channel_details.clear();
         self.channel_details_in_flight.clear();
@@ -3881,6 +3914,8 @@ impl WhatsAppApp {
             self.contact_info_open = false;
             self.shared_files_open = false;
             self.message_info = None;
+            self.reactors = None;
+            self.poll_votes = None;
         }
     }
 
@@ -4123,6 +4158,8 @@ impl WhatsAppApp {
             self.contact_info_open = false;
             self.shared_files_open = false;
             self.message_info = None;
+            self.reactors = None;
+            self.poll_votes = None;
             self.cancel_message_delete(cx);
             // A selection and an open reaction picker both belong to the
             // conversation being left: their rows are not on screen here, so
@@ -4550,7 +4587,7 @@ impl WhatsAppApp {
         cx: &mut Context<Self>,
     ) {
         match event {
-            InputAreaEvent::SendMessage(text, mentions, display) => {
+            InputAreaEvent::SendMessage(text, mentions, display, preview) => {
                 if self.edit_draft.is_some() {
                     self.save_message_edit(text, window, cx);
                 } else {
@@ -4558,9 +4595,10 @@ impl WhatsAppApp {
                     // draft in place quoted the same message from every
                     // message that followed.
                     let quoted = self.reply_to.take().map(QuotedMessage::from);
-                    self.send_quoted(text, quoted, mentions.clone(), display, cx);
+                    self.send_quoted(text, quoted, mentions.clone(), display, preview.clone(), cx);
                 }
             }
+            InputAreaEvent::PreviewLink(target) => self.preview_link(target.clone(), cx),
             InputAreaEvent::AttachFiles(category) => {
                 self.attach_category(*category, cx);
             }
@@ -4645,6 +4683,25 @@ impl WhatsAppApp {
         )
     }
 
+    /// Ask what the site behind a link being written says about itself.
+    fn preview_link(&mut self, target: String, cx: &mut Context<Self>) {
+        let Some(client) = self.client.as_ref().filter(|_| self.is_connected()) else {
+            return;
+        };
+        let answer = client.preview_link(target.clone());
+        cx.spawn(async move |app, cx| {
+            let Ok(Some(preview)) = answer.await else {
+                return;
+            };
+            let _ = app.update(cx, |app, cx| {
+                if let Some(input) = app.input_area.clone() {
+                    input.update(cx, |view, cx| view.set_link_preview(&target, *preview, cx));
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Send `text` to the open chat, quoting whatever the caller says it
     /// quotes. `display` is the same message as people read it, with names
     /// where `text` carries the addresses WhatsApp needs.
@@ -4654,6 +4711,7 @@ impl WhatsAppApp {
         quoted: Option<QuotedMessage>,
         mentions: velo_core::OutgoingMentions,
         display: &str,
+        preview: Option<velo_core::LinkPreview>,
         cx: &mut Context<Self>,
     ) {
         // Check if connected before attempting to send
@@ -4678,7 +4736,14 @@ impl WhatsAppApp {
                 self.sent_mentions.pop_front();
             }
         }
-        client.send_message(&jid, text, local_id.clone(), quoted.clone(), mentions);
+        client.send_message(
+            &jid,
+            text,
+            local_id.clone(),
+            quoted.clone(),
+            mentions,
+            preview.clone(),
+        );
         // Ghost mode with "blue ticks once you reply": replying is the
         // moment the sender learns you read, so the ticks go now.
         if crate::labs::current().receipts_after_reply() {
@@ -4695,6 +4760,7 @@ impl WhatsAppApp {
         // The bubble shows its own quote from the moment it is drawn, the way
         // the reply will look once it comes back from the store.
         msg.quoted = quoted;
+        msg.link_preview = preview;
         if self.add_message_to_chat(&jid, msg, cx) {
             self.scroll_to_last_message();
         }
@@ -5541,6 +5607,27 @@ impl WhatsAppApp {
             }
         }
     }
+
+    /// Take a poll's votes as they stand now.
+    fn handle_poll_votes_changed(
+        &mut self,
+        chat_jid: &str,
+        message_id: &str,
+        votes: Vec<velo_core::PollVote>,
+        cx: &mut App,
+    ) {
+        let Some(poll) = self.find_chat_mut(chat_jid).and_then(|chat| {
+            chat.messages
+                .iter_mut()
+                .filter(|message| message.id == message_id)
+                .find_map(|message| message.poll.as_mut())
+        }) else {
+            return;
+        };
+        poll.votes = votes;
+        self.settle_ballots(chat_jid);
+        self.invalidate_message_cache(chat_jid, cx);
+    }
 }
 
 /// The delivery state carried by one receipt, when it says anything the
@@ -5825,10 +5912,11 @@ impl Render for WhatsAppApp {
             // including the rem gpui-component's own controls resolve from.
             window.refresh();
         }
-        let appearance = crate::theme::material::appearance(cx);
-        if self.glass_appearance != appearance {
-            window.set_background_appearance(appearance);
-            self.glass_appearance = appearance;
+        let backdrop = crate::theme::material::window_backdrop(cx);
+        if self.backdrop != backdrop {
+            let system_dark = crate::theme::system_is_dark(cx);
+            crate::platform::backdrop::apply(window, backdrop, system_dark);
+            self.backdrop = backdrop;
             window.refresh();
         }
         let entity = cx.entity();
@@ -5961,6 +6049,11 @@ impl Render for WhatsAppApp {
                     app.open_message_info(&show.jid, &show.id, cx);
                 }),
             )
+            .on_action(
+                cx.listener(|app, show: &reactors::ShowReactors, _window, cx| {
+                    app.open_reactors(show, cx);
+                }),
+            )
             .on_action(cx.listener(|app, delete: &DeleteSentMessage, _window, cx| {
                 app.begin_message_delete(&delete.jid, &delete.id, delete.for_everyone, cx);
             }))
@@ -6062,6 +6155,30 @@ impl Render for WhatsAppApp {
             .or_else(|| {
                 self.message_info.as_ref().map(|panel| {
                     message_info::render_message_info(
+                        panel,
+                        self,
+                        cx.entity().clone(),
+                        &self.message_delete_focus,
+                        cx,
+                    )
+                    .into_any_element()
+                })
+            })
+            .or_else(|| {
+                self.reactors.as_ref().map(|shown| {
+                    reactors::render_reactors(
+                        shown,
+                        self,
+                        cx.entity().clone(),
+                        &self.message_delete_focus,
+                        cx,
+                    )
+                    .into_any_element()
+                })
+            })
+            .or_else(|| {
+                self.poll_votes.as_ref().map(|panel| {
+                    poll_votes::render_poll_votes(
                         panel,
                         self,
                         cx.entity().clone(),
@@ -6229,7 +6346,7 @@ impl Render for WhatsAppApp {
             let theme = cx.product();
             theme
                 .wallpaper
-                .paint(&theme.palette, theme.preset)
+                .paint(&theme.palette, theme.preset, theme.doodle_size)
                 .debug_selector(|| "window-wallpaper".into())
                 .absolute()
                 .inset_0()

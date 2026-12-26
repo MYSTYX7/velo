@@ -2,6 +2,8 @@
 //! Compare fixed-size captures with VELO_REVIEW_FONT set to an installed
 //! family. Leave it unset for the production default. VELO_REVIEW_MIXED=1
 //! exercises script fallback; VELO_REVIEW_MESSAGE_SCALE uses percentages.
+//! VELO_REVIEW_CARDS ends the first chat with "place", "link", or that many
+//! photos of an album.
 //! VELO_REVIEW_DEVICES marks what messages were sent from: `group`, `direct`,
 //! `info` for Message info, or with VELO_REVIEW_LABS the switch itself.
 use super::*;
@@ -77,6 +79,11 @@ fn review_settings() -> ThemeSettings {
             |v| v.parse().unwrap(),
         ),
         reduce_transparency: std::env::var_os("VELO_REVIEW_OPAQUE").is_some(),
+        // VELO_REVIEW_MATERIAL and VELO_REVIEW_SEE_THROUGH take theme.json's ids.
+        window_material: std::env::var("VELO_REVIEW_MATERIAL")
+            .map_or_else(|_| Default::default(), |id| id.parse().unwrap()),
+        see_through: std::env::var("VELO_REVIEW_SEE_THROUGH")
+            .map_or_else(|_| Default::default(), |id| id.parse().unwrap()),
         motion: if std::env::var_os("VELO_REVIEW_STILL").is_some() {
             crate::motion::MotionLevel::Off
         } else {
@@ -85,6 +92,10 @@ fn review_settings() -> ThemeSettings {
         wallpaper: std::env::var("VELO_REVIEW_WALLPAPER").map_or_else(
             |_| Default::default(),
             |id| id.parse().expect("review wallpaper"),
+        ),
+        doodle_size: std::env::var("VELO_REVIEW_DOODLE_SIZE").map_or_else(
+            |_| Default::default(),
+            |id| id.parse().expect("review doodle size"),
         ),
         ..Default::default()
     }
@@ -282,6 +293,13 @@ fn seed_chats(app: &mut WhatsAppApp) {
             }
             chat.add_message(msg);
         }
+        if i == 0
+            && let Ok(mode) = std::env::var("VELO_REVIEW_CARDS")
+        {
+            for msg in card_messages(&mode, &jid) {
+                chat.add_message(msg);
+            }
+        }
         if long {
             assert_eq!(chat.messages.len(), mixed_size.unwrap_or(10_000));
             assert_eq!(
@@ -297,6 +315,82 @@ fn seed_chats(app: &mut WhatsAppApp) {
         }
         chat.unread_count = if i == 1 || i == 4 { 2 } else { 0 };
         app.chats.push(Arc::new(chat));
+    }
+}
+
+/// The last messages of the first chat, by what is being looked at: "place",
+/// "link", or a number of photos for an album.
+fn card_messages(mode: &str, jid: &str) -> Vec<ChatMessage> {
+    const PICTURES: [&[u8]; 4] = [
+        include_bytes!("../../assets/wallpapers/lagoon-fold.jpg"),
+        include_bytes!("../../assets/wallpapers/sunset-coast.jpg"),
+        include_bytes!("../../assets/wallpapers/alpine-dawn.jpg"),
+        include_bytes!("../../assets/wallpapers/golden-coast.jpg"),
+    ];
+    let small = || {
+        let picture = image::load_from_memory(PICTURES[1])
+            .unwrap()
+            .thumbnail(320, 320);
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        picture
+            .to_rgb8()
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        jpeg.into_inner()
+    };
+    let now = wacore::time::now_utc();
+    let incoming = |id: &str, text: &str| {
+        let mut msg = ChatMessage::new_incoming(id.into(), jid.into(), text.into());
+        msg.timestamp = now;
+        msg
+    };
+    match mode {
+        "place" => {
+            let mut plain = incoming("place-0", "West Gallery\n12 Example Street");
+            plain.location = velo_core::LocationContent::new(12.345678, -45.678901);
+            let mut live = incoming("place-1", "Live location");
+            live.location = velo_core::LocationContent::new(12.5, 45.25).map(|mut place| {
+                place.live = true;
+                place.with_thumbnail(Some(&small()))
+            });
+            vec![plain, live]
+        }
+        "link" => {
+            let url = "https://www.example.com/exhibition";
+            let preview = |description: &str| {
+                velo_core::LinkPreview::new(url, "Winter exhibition opens Saturday", description)
+            };
+            let mut bare = incoming("link-0", &format!("Have you seen {url}"));
+            bare.link_preview = preview("");
+            let mut full = ChatMessage::new_outgoing("link-1".into(), format!("Yes! {url}"));
+            full.timestamp = now;
+            full.link_preview = preview("Forty prints from the west coast, with a talk at five and drinks after. Free entry for members.")
+                .map(|preview| preview.with_thumbnail(Some(&small())));
+            vec![bare, full]
+        }
+        count => (0..count.parse().expect("a number of photos"))
+            .map(|n: usize| {
+                let mut msg = incoming(
+                    &format!("album-{n}"),
+                    if n == 0 { "The hanging" } else { "" },
+                );
+                let mut photo = velo_core::MediaContent::image(
+                    Arc::new(PICTURES[n % PICTURES.len()].to_vec()),
+                    "image/jpeg".into(),
+                    false,
+                );
+                (photo.width, photo.height) = (Some(1600), Some(1000));
+                msg.media = Some(photo);
+                msg.album = Some(velo_core::AlbumPart::Item {
+                    album_id: "SET".into(),
+                });
+                if n == 1 {
+                    msg.reactions
+                        .insert("❤️".into(), vec!["a".into(), "b".into()]);
+                }
+                msg
+            })
+            .collect(),
     }
 }
 
@@ -562,6 +656,17 @@ fn review_chat_polish(
                 cx,
             );
         }
+        "reactions" | "reactions-hover" | "reactions-list" => {
+            seed_reactions_review_chat(app);
+            app.select_chat(REACTIONS_CHAT.into(), ChatOpen::ToCompose, window, cx);
+            if mode == "reactions-list" {
+                let show = reactors::ShowReactors {
+                    jid: REACTIONS_CHAT.into(),
+                    id: "review-reactions-0".into(),
+                };
+                app.open_reactors(&show, cx);
+            }
+        }
         "group" | "reaction" | "mention" => {
             seed_group_review_chat(app);
             app.select_chat("review-chat@g.us".into(), ChatOpen::ToCompose, window, cx);
@@ -578,12 +683,118 @@ fn review_chat_polish(
                 }
             }
         }
+        "poll" | "poll-votes" => {
+            seed_poll_review_chat(app);
+            app.select_chat("review-poll@g.us".into(), ChatOpen::ToCompose, window, cx);
+            if mode == "poll-votes" {
+                app.open_poll_votes("review-poll@g.us", "review-poll-several", cx);
+            }
+        }
         "runs" | "runs-media" => {
             seed_runs_review_chat(app, mode == "runs-media");
             app.select_chat("review-runs@g.us".into(), ChatOpen::ToCompose, window, cx);
         }
         _ => {}
     }
+}
+
+/// Three polls: one choice with our vote in it, several choices with enough
+/// voters to need "+N", and one nobody is known to have voted in.
+fn seed_poll_review_chat(app: &mut WhatsAppApp) {
+    let jid = "review-poll@g.us";
+    let mut group = Chat::new(jid.into());
+    group.is_group = true;
+    group.name = "Weekend walks".into();
+    let now = wacore::time::now_utc();
+    let ago = |minutes| now - chrono::TimeDelta::minutes(minutes);
+    let people = [
+        "Mira",
+        "Kai",
+        "Arun",
+        "Noor",
+        "Jonas",
+        "Priya",
+        "Leela Raman",
+    ];
+    let vote = |person: usize, options: &[u32]| velo_core::PollVote {
+        voter: format!("sample{}@example.invalid", person + 1),
+        name: Some(people[person].into()),
+        from_me: false,
+        options: options.to_vec(),
+        at: Some(ago(5 + person as i64)),
+    };
+    let own = |options: &[u32]| velo_core::PollVote {
+        voter: String::new(),
+        name: None,
+        from_me: true,
+        options: options.to_vec(),
+        at: Some(ago(4)),
+    };
+    let polls = [
+        (
+            "review-poll-one",
+            false,
+            "Which day suits you?",
+            &["Saturday", "Sunday"][..],
+            1,
+            vec![own(&[0]), vote(0, &[0]), vote(1, &[1])],
+        ),
+        (
+            "review-poll-several",
+            true,
+            "Where should we go?",
+            &[
+                "The lake",
+                "The old railway path, if the bridge by the mill is open again",
+                "The hills",
+                "The coast",
+            ][..],
+            0,
+            vec![
+                own(&[0, 2]),
+                vote(0, &[0]),
+                vote(1, &[0, 1]),
+                vote(2, &[0, 2]),
+                vote(3, &[0]),
+                vote(4, &[0, 1]),
+                vote(5, &[2]),
+                vote(6, &[0]),
+            ],
+        ),
+        (
+            "review-poll-none",
+            false,
+            "Who brings lunch?",
+            &["I can", "Next time"][..],
+            1,
+            Vec::new(),
+        ),
+    ];
+    for (place, (id, from_me, question, options, selectable_count, votes)) in
+        polls.into_iter().enumerate()
+    {
+        let mut message = if from_me {
+            ChatMessage::new_outgoing(id.into(), String::new())
+        } else {
+            let mut message = ChatMessage::new_incoming(
+                id.into(),
+                "sample1@example.invalid".into(),
+                String::new(),
+            );
+            message.sender_name = Some("Mira".into());
+            message
+        };
+        message.timestamp = ago(30 - place as i64);
+        message.poll = Some(velo_core::PollContent {
+            question: question.into(),
+            options: options.iter().map(|option| option.to_string()).collect(),
+            selectable_count,
+            votes,
+        });
+        group.messages.push(message);
+    }
+    app.chats.push(Arc::new(group));
+    app.invalidate_chat_cache();
 }
 
 /// Runs of three and more on both sides. The rows carry the addresses real
@@ -714,6 +925,139 @@ fn seed_unread_review_chat(app: &mut WhatsAppApp) {
     }
     chat.unread_count = 2;
     app.invalidate_chat_cache();
+}
+
+/// Each emoji with who gave it.
+type Reacted = Vec<(&'static str, Vec<String>)>;
+
+const REACTIONS_CHAT: &str = "review-reactions@g.us";
+
+/// One, several and many people on a reaction, with and without pictures and
+/// with our own, then more emoji than fit in a line.
+fn seed_reactions_review_chat(app: &mut WhatsAppApp) {
+    const ME: &str = "1@lid";
+    const MIRA: &str = "fixture0@example.invalid";
+    const KAI: &str = "fixture3@example.invalid";
+    const ARUN: &str = "fixture5@example.invalid";
+    const EMOJI: [&str; 16] = [
+        "👍", "❤️", "😂", "😮", "😢", "🙏", "🎉", "🔥", "👏", "💯", "😍", "🤔", "😅", "🥳", "😎",
+        "🤝",
+    ];
+    app.account_lid = Some(ME.into());
+    let mut own = Chat::new(ME.into());
+    own.name = "My notes".into();
+    app.chats.push(Arc::new(own));
+    for (seed, jid) in [ME, MIRA, KAI].into_iter().enumerate() {
+        let key = format!("review-picture-{seed}");
+        let pixels = image::RgbaImage::from_fn(96, 96, |x, y| {
+            let face = (x as f32 - 48.).hypot(y as f32 - 42.) < 22.;
+            let shade = if face { 235 } else { 60 + y as u8 };
+            let mut pixel = [70, 90, 110, 255];
+            pixel[seed] = shade;
+            image::Rgba(pixel)
+        });
+        let picture = gpui::RenderImage::new(smallvec::smallvec![image::Frame::new(pixels)]);
+        crate::session::put_avatar_image(key.clone(), Arc::new(picture), 96 * 96 * 4);
+        app.find_chat_mut(jid)
+            .expect("review person")
+            .avatar_cache_key = Some(key);
+    }
+    let guest = |n: usize| format!("guest{n}@example.invalid");
+    for (n, name) in [
+        "Noor",
+        "Jonas",
+        "Priya",
+        "Leela Raman",
+        "Tomás Oliveira",
+        "Studio Eight front desk and deliveries",
+        "Ines",
+        "Omar",
+        "Yuki",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        app.name_cache.insert(guest(n), name.into());
+    }
+    let of = |people: &[&str]| {
+        people
+            .iter()
+            .map(|jid| (*jid).to_owned())
+            .collect::<Vec<_>>()
+    };
+    let crowd = || {
+        (0..9)
+            .map(guest)
+            .chain(of(&[ARUN, KAI, MIRA, ME]))
+            .collect::<Vec<_>>()
+    };
+    let rows: Vec<(&str, &str, Reacted)> = vec![
+        (
+            MIRA,
+            "We finished hanging the prints this morning.",
+            vec![
+                ("👍", crowd()),
+                ("❤️", vec![guest(20), guest(21)]),
+                ("🎉", of(&[KAI])),
+            ],
+        ),
+        (MIRA, "Lunch?", vec![("😂", of(&[ME]))]),
+        (MIRA, "The side door is open.", vec![]),
+        (ME, "On my way", vec![("🙏", of(&[MIRA, KAI]))]),
+        (ME, "Ok", vec![("👍", of(&[ARUN]))]),
+        (ME, "Ten minutes", vec![]),
+        (
+            KAI,
+            "Vote for the poster with an emoji",
+            EMOJI
+                .into_iter()
+                .enumerate()
+                .map(|(n, emoji)| (emoji, (0..=n % 4).map(|k| guest(n * 4 + k)).collect()))
+                .collect(),
+        ),
+        (KAI, "Thanks all", vec![]),
+    ];
+    let mut group = Chat::new(REACTIONS_CHAT.into());
+    group.is_group = true;
+    group.name = "Studio collective".into();
+    let now = wacore::time::now_utc();
+    for (i, (sender, body, reactions)) in rows.into_iter().enumerate() {
+        let id = format!("review-reactions-{i}");
+        let mut msg = if sender == ME {
+            ChatMessage::new_outgoing(id, body.into())
+        } else {
+            ChatMessage::new_incoming(id, sender.into(), body.into())
+        };
+        if sender != ME {
+            msg.sender_name = Some(if sender == KAI { "Kai" } else { "Mira" }.into());
+        }
+        msg.is_read = true;
+        msg.timestamp = now - chrono::TimeDelta::minutes(10 - i as i64);
+        for (emoji, people) in reactions {
+            msg.reactions.insert(emoji.into(), people);
+        }
+        group.messages.push(msg);
+    }
+    app.chats.push(Arc::new(group));
+    app.invalidate_chat_cache();
+}
+
+/// The window with the card of one reaction on it, as under a pointer.
+struct ReactorsHover {
+    app: Entity<WhatsAppApp>,
+    card: gpui::AnyView,
+}
+
+impl Render for ReactorsHover {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().relative().size_full().child(self.app.clone()).child(
+            div()
+                .absolute()
+                .right(px(80.))
+                .top(px(120.))
+                .child(self.card.clone()),
+        )
+    }
 }
 
 fn seed_group_review_chat(app: &mut WhatsAppApp) {
@@ -1101,6 +1445,17 @@ fn synthetic_desktop() {
             }
             if !passive {
                 window.activate_window();
+            }
+            if std::env::var("VELO_REVIEW_CHAT").as_deref() == Ok("reactions-hover") {
+                let card = reactors::ReactorsCard::build(
+                    app.clone(),
+                    REACTIONS_CHAT.into(),
+                    "review-reactions-0".into(),
+                    "👍".into(),
+                    cx,
+                );
+                let hover = cx.new(|_| ReactorsHover { app, card });
+                return cx.new(|cx| gpui_component::Root::new(hover, window, cx));
             }
             cx.new(|cx| gpui_component::Root::new(app, window, cx))
         })

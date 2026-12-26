@@ -93,6 +93,7 @@ impl WhatsAppApp {
             refresh_queued: false,
             answer: None,
         });
+        self.poll_votes = None;
         // Who is still waiting is the roster less everyone who answered.
         self.request_group_members(jid);
         self.ask_message_info(cx);
