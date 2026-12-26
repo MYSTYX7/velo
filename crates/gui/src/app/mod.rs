@@ -5880,8 +5880,10 @@ impl Render for WhatsAppApp {
         {
             window.toggle_fullscreen();
         }
-        self.search
-            .update(cx, |search, cx| search.refresh_language(window, cx));
+        let destination = self.destination;
+        self.search.update(cx, |search, cx| {
+            search.refresh_hints(destination, window, cx)
+        });
         self.reconcile_media_owner(cx);
         self.observe_window_activation(window, cx);
         self.observe_system_appearance(window, cx);

@@ -424,6 +424,7 @@ catalog! {
     NothingHereUnderTheCurrentFilter => ("Nothing here under the current filter.", "Nenhum item para o filtro atual.");
     ShowAllChats => ("Show all chats", "Mostrar todas as conversas");
     NoChannelsYet => ("No channels yet", "Ainda não há canais");
+    ChannelsYouFollowAppearHere => ("Channels you follow appear here.", "Os canais que você segue aparecem aqui.");
     NoCommunitiesYet => ("No communities yet", "Ainda não há comunidades");
     NoChatsYet => ("No chats yet", "Ainda não há conversas");
     ConversationsAppearHereOnceYourPhoneFinishesSyncing => ("Conversations appear here once your phone finishes syncing.", "As conversas aparecerão aqui quando o celular terminar de sincronizar.");
@@ -629,6 +630,7 @@ catalog! {
     Sat => ("Sat", "sáb");
     Sun => ("Sun", "dom");
     SearchChats => ("Search chats", "Buscar conversas");
+    SearchChannels => ("Search channels", "Buscar canais");
     NotificationsGuidance => ("When system permissions allow, eligible incoming messages may raise desktop notifications while this window is running. Muted, archived, policy-blocked, self-sent, and currently visible messages are suppressed; an explicit group mention may still alert. Clicking a notification opens that conversation.", "Se o sistema permitir, mensagens recebidas podem gerar notificações enquanto esta janela estiver aberta. Mensagens silenciadas, arquivadas, bloqueadas por políticas, enviadas por você ou visíveis na conversa não geram notificações. Uma menção explícita em grupo ainda pode notificar. Clicar na notificação abre a conversa.");
     PrivacyGuidance => ("Messages are end-to-end encrypted. Keys live in this device's store and never leave it.", "As mensagens são protegidas com criptografia de ponta a ponta. As chaves ficam armazenadas neste dispositivo e nunca saem dele.");
     UnlinkGuidance => ("Unlinking clears this device's local data — messages, contacts, keys and downloaded media — and starts a new link from the QR code.", "Desvincular apaga os dados locais deste dispositivo, incluindo mensagens, contatos, chaves e mídias baixadas, e inicia uma nova vinculação por código QR.");

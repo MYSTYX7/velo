@@ -13,7 +13,7 @@ use gpui::{
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
-use gpui_component::{Icon, IconName, Sizable as _, VirtualListScrollHandle};
+use gpui_component::{Icon, IconName, VirtualListScrollHandle};
 use gpui_component::{scroll::Scrollbar, v_virtual_list};
 
 use crate::app::{
@@ -141,12 +141,13 @@ pub fn render_chat_list(
                     .px(metrics.space_lg())
                     .pb(metrics.space_md())
                     .flex()
+                    .items_center()
                     .gap(metrics.space_sm())
                     .child(div().flex_1().child(Input::new(&input).rounded_full()))
                     .child(
                         Button::new("channel-follow")
                             .outline()
-                            .small()
+                            .rounded_full()
                             .label(crate::tr!(FollowChannel))
                             .tab_stop(true)
                             .on_click(move |_, _window, cx| {
@@ -427,9 +428,10 @@ fn render_empty(
             _ => crate::tr!(NoChatsYet),
         })
         .icon(IconName::Inbox)
-        .description(crate::tr!(
-            ConversationsAppearHereOnceYourPhoneFinishesSyncing
-        ))
+        .description(match props.destination {
+            Destination::Channels => crate::tr!(ChannelsYouFollowAppearHere),
+            _ => crate::tr!(ConversationsAppearHereOnceYourPhoneFinishesSyncing),
+        })
     };
 
     div()
