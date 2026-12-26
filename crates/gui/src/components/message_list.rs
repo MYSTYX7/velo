@@ -21,6 +21,7 @@ use gpui_component::ActiveTheme as _;
 use gpui_component::scroll::Scrollbar;
 
 use crate::app::BubbleIds;
+use crate::app::people::ask_for_people;
 use crate::app::{MessageListCache, TimelineItem, WhatsAppApp};
 use crate::components::message_bubble::render_encryption_notice;
 use crate::components::message_bubble::{AudioProgress, BubbleProps};
@@ -45,6 +46,42 @@ pub fn new_timeline_state(item_count: usize, metrics: Metrics) -> ListState {
         ListAlignment::Bottom,
         metrics.timeline_overdraw(),
     )
+}
+
+/// The chat's wallpaper, as a layer under the timeline and the message box.
+///
+/// Both stand on one sheet of it: the box grows with a reply, a long draft or
+/// the emoji tray, and what shows around it has to stay the conversation.
+pub fn render_chat_backdrop(empty: bool, cx: &App) -> gpui::Div {
+    let theme = cx.product();
+    if liquid_glass::active(cx) {
+        // The same scene spans both the header and timeline.
+        return div().absolute().inset_0();
+    }
+    // Classic can share the window backdrop. Explicit artwork keeps its
+    // original paint, and Plain always opts out of transparency.
+    if crate::theme::material::native_enabled(cx)
+        && theme.wallpaper == crate::theme::wallpaper::Wallpaper::Classic
+    {
+        return div()
+            .absolute()
+            .inset_0()
+            .bg(theme.hsla(theme.palette.background).opacity(0.025));
+    }
+    theme
+        .wallpaper
+        .paint(&theme.palette, theme.preset)
+        .absolute()
+        .inset_0()
+        // An empty conversation has a sentence to read over the artwork.
+        .when(empty && theme.wallpaper.image().is_some(), |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(cx.theme().background.opacity(0.86)),
+            )
+        })
 }
 
 /// The conversation, as one frame draws it.
@@ -72,29 +109,6 @@ pub fn render_message_list(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let metrics = *layout.metrics();
-    let theme = cx.product();
-    // The chat's wallpaper, as a layer under everything the list draws.
-    let wallpaper = || {
-        if liquid_glass::active(cx) {
-            // The same scene spans both the header and timeline.
-            return div().absolute().inset_0();
-        }
-        // Classic can share the window backdrop. Explicit artwork keeps its
-        // original paint, and Plain always opts out of transparency.
-        if crate::theme::material::native_enabled(cx)
-            && theme.wallpaper == crate::theme::wallpaper::Wallpaper::Classic
-        {
-            return div()
-                .absolute()
-                .inset_0()
-                .bg(theme.hsla(theme.palette.background).opacity(0.025));
-        }
-        theme
-            .wallpaper
-            .paint(&theme.palette, theme.preset)
-            .absolute()
-            .inset_0()
-    };
 
     // What the list holds, not what the chat holds. In a conversation with no
     // history the other side may still be typing, and that row is the only
@@ -102,12 +116,7 @@ pub fn render_message_list(
     // the window said "No messages yet" over a live indicator, and the list
     // had already been synchronized to one row.
     if cache.items.is_empty() && awaiting {
-        return div()
-            .flex_1()
-            .min_h_0()
-            .relative()
-            .child(wallpaper())
-            .into_any_element();
+        return div().flex_1().min_h_0().relative().into_any_element();
     }
     if cache.items.is_empty() {
         return div()
@@ -118,18 +127,6 @@ pub fn render_message_list(
             .items_center()
             .p(metrics.space_xxxl())
             .relative()
-            .child(wallpaper())
-            .when(
-                !liquid_glass::active(cx) && theme.wallpaper.image().is_some(),
-                |el| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .bg(cx.theme().background.opacity(0.86)),
-                    )
-                },
-            )
             .child({
                 let empty = EmptyState::new(crate::tr!(NoMessagesYet))
                     .icon(ProductIcon::MessageSquare)
@@ -167,7 +164,6 @@ pub fn render_message_list(
         .flex_1()
         .min_h_0()
         .relative()
-        .child(wallpaper())
         .overflow_hidden()
         .on_children_prepainted(move |_, _, cx| {
             if !media_entity
@@ -348,7 +344,15 @@ fn render_row(
             render_unread_divider(*count, metrics, cx).into_any_element()
         }
         TimelineItem::Typing(summary) => {
-            render_typing(summary, is_group, metrics, cx).into_any_element()
+            let pictures = if is_group {
+                let typists = summary.typists.iter().map(|typist| &typist.jid);
+                ask_for_people(entity, typists.clone(), cx);
+                let app = entity.read(cx);
+                typists.map(|jid| app.person_picture(jid)).collect()
+            } else {
+                Vec::new()
+            };
+            render_typing(summary, pictures, is_group, metrics, cx).into_any_element()
         }
         TimelineItem::Encryption => div()
             .w_full()
@@ -415,6 +419,12 @@ fn render_row(
                 });
             }
 
+            // The rows that draw an avatar: see `render_message_bubble`.
+            let shows_sender = is_group && *starts_run && !msg.is_from_me && msg.system.is_none();
+            if shows_sender {
+                ask_for_people(entity, [&msg.sender], cx);
+            }
+
             let app = entity.read(cx);
             // Decoded once and reused: stickers additionally need the stable
             // Arc for animation state.
@@ -443,6 +453,10 @@ fn render_row(
                 total_secs: app.audio_total_secs(),
             });
             let props = BubbleProps {
+                // How a channel's posts come by their ids is not known.
+                sender_device: (!chat_jid.ends_with("@newsletter"))
+                    .then(|| crate::labs::sender_device_shown(msg))
+                    .flatten(),
                 reaction_at: app.reaction_arrivals.start(chat_jid, message_id),
                 pinned: app.selected_chat_data().is_some_and(|chat| {
                     chat.pinned_messages.iter().any(|(id, _, expires)| {
@@ -463,6 +477,9 @@ fn render_row(
                     .as_ref()
                     .is_some_and(|quote| quote.sender == "Me" || app.is_own_number(&quote.sender)),
                 starts_run: *starts_run,
+                sender_picture: shows_sender
+                    .then(|| app.person_picture(&msg.sender))
+                    .flatten(),
                 ends_run: *ends_run,
                 video_player_state: app.video_player_state(message_id),
                 video_frame: app.video_current_frame(message_id),
@@ -591,6 +608,7 @@ fn render_date_divider(
 /// is typing" in a busy group is not useful on its own.
 fn render_typing(
     summary: &TypingSummary,
+    pictures: Vec<Option<String>>,
     is_group: bool,
     metrics: Metrics,
     cx: &App,
@@ -634,6 +652,7 @@ fn render_typing(
                                     &typist.name,
                                     metrics.avatar_inline(),
                                 )
+                                .picture(pictures.get(ix).cloned().flatten(), None)
                                 .on(cx.theme().background),
                             )
                     }))

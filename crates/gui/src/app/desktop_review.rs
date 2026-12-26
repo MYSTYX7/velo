@@ -3,6 +3,8 @@
 //! family. Leave it unset for the production default. VELO_REVIEW_MIXED=1
 //! exercises script fallback; VELO_REVIEW_MESSAGE_SCALE uses percentages.
 //! VELO_REVIEW_ACCOUNTS shows two accounts, or =all, settings, rename or remove.
+//! VELO_REVIEW_DEVICES marks what messages were sent from: `group`, `direct`,
+//! `info` for Message info, or with VELO_REVIEW_LABS the switch itself.
 use super::*;
 use crate::theme::{self, Preset, ThemeSettings};
 use gpui::{Bounds, WindowBounds, WindowOptions, px, size};
@@ -292,8 +294,23 @@ fn seed_chats(app: &mut WhatsAppApp) {
     }
 }
 
+/// A made-up picture for somebody there is no chat with, as if WhatsApp had
+/// answered. The other members keep the silhouette.
+fn review_member_picture(app: &mut WhatsAppApp, jid: &str) {
+    let key = format!("review-member-{jid}");
+    let pixels = image::RgbaImage::from_fn(96, 96, |x, y| {
+        let face = (x as f32 - 48.).hypot(y as f32 - 42.) < 22.;
+        let shade = if face { 235 } else { 60 + y as u8 };
+        image::Rgba([110, 90, shade, 255])
+    });
+    let picture = gpui::RenderImage::new(smallvec::smallvec![image::Frame::new(pixels)]);
+    crate::session::put_avatar_image(key.clone(), Arc::new(picture), 96 * 96 * 4);
+    app.people_pictures.keep(jid, key);
+}
+
 fn review_group(app: &mut WhatsAppApp, window: &mut Window, cx: &mut Context<WhatsAppApp>) {
     let jid = "review@g.us";
+    review_member_picture(app, "sample1@example.invalid");
     let mut group = Chat::new(jid.into());
     group.is_group = true;
     group.name = "Studio collective".into();
@@ -416,6 +433,112 @@ fn review_message_info(app: &mut WhatsAppApp, mode: &str, cx: &mut Context<Whats
     });
 }
 
+/// One message of every kind that can carry a device mark, or go without.
+/// The ids only have the shapes of real ones.
+fn review_sender_devices(
+    app: &mut WhatsAppApp,
+    mode: &str,
+    window: &mut Window,
+    cx: &mut Context<WhatsAppApp>,
+) {
+    let group = mode == "group";
+    let jid = if group {
+        "review-devices@g.us"
+    } else {
+        "review-devices@example.invalid"
+    };
+    let mut chat = Chat::new(jid.into());
+    chat.is_group = group;
+    chat.name = if group { "Studio collective" } else { "Mira" }.into();
+    let picture =
+        || Arc::new(include_bytes!("../../assets/wallpapers/previews/sunset-coast.jpg").to_vec());
+    // A plain disc: a sticker has to be a WebP to be drawn.
+    let sticker = || {
+        let disc = image::RgbaImage::from_fn(128, 128, |x, y| {
+            let (x, y) = (x as i32 - 64, y as i32 - 64);
+            let inside = x * x + y * y < 60 * 60;
+            image::Rgba([240, 180, 60, if inside { 255 } else { 0 }])
+        });
+        let mut bytes = Vec::new();
+        image::codecs::webp::WebPEncoder::new_lossless(&mut bytes)
+            .encode(disc.as_raw(), 128, 128, image::ExtendedColorType::Rgba8)
+            .expect("fixture WebP");
+        Arc::new(bytes)
+    };
+    let now = wacore::time::now_utc();
+    let long = "Around four would be perfect. The sun comes through the west windows just before five, so we can try the lamps in the dark as well.";
+    let rows = [
+        ("AC000000000000000000000000000001", "Mira", "ok"),
+        ("AC000000000000000000000000000002", "Mira", long),
+        (
+            "3A000000000000000003",
+            "Kai",
+            "I can help with the lighting.",
+        ),
+        ("3A000000000000000004", "Kai", "[photo]"),
+        ("3EB0000000000000000005", "Arun", "Sent the guest list"),
+        ("AC000000000000000000000000000006", "Arun", "[sticker]"),
+        ("unknown-7", "Noor", "Nobody can tell where this is from."),
+        ("3A000000000000000008", "", "From my phone"),
+        ("3EB0000000000000000009", "", "👍 from here"),
+        ("3EB000000000000000000A", "", "[photo]"),
+    ];
+    for (index, (id, name, body)) in rows.into_iter().enumerate() {
+        let from_me = name.is_empty();
+        let mut message = if from_me {
+            ChatMessage::new_outgoing(id.into(), body.into())
+        } else {
+            let sender = if group {
+                format!("{}@example.invalid", name.to_lowercase())
+            } else {
+                jid.to_owned()
+            };
+            ChatMessage::new_incoming(id.into(), sender, body.into())
+        };
+        if from_me {
+            message.status = velo_core::MessageStatus::Read;
+        } else if group {
+            message.sender_name = Some(name.into());
+        }
+        let media = match body {
+            "[photo]" => {
+                let mut photo =
+                    velo_core::MediaContent::image(picture(), "image/jpeg".into(), false);
+                photo.width = Some(1600);
+                photo.height = Some(1000);
+                Some(photo)
+            }
+            "[sticker]" => Some(velo_core::MediaContent::sticker(
+                sticker(),
+                "image/webp".into(),
+                false,
+                false,
+            )),
+            _ => None,
+        };
+        if media.is_some() {
+            message.content.clear();
+            message.is_text = false;
+            message.media = media;
+        }
+        message.edited = index == 1;
+        message.timestamp = now - chrono::TimeDelta::minutes(12 - index as i64);
+        chat.messages.push(message);
+    }
+    app.chats.push(Arc::new(chat));
+    app.invalidate_chat_cache();
+    app.select_chat(jid.into(), ChatOpen::ToCompose, window, cx);
+    if mode == "info" {
+        let id = "3A000000000000000008";
+        app.open_message_info(jid, id, cx);
+        app.review_message_info_answer(velo_core::MessageInfo {
+            chat_jid: jid.into(),
+            message_id: id.into(),
+            recipients: Vec::new(),
+        });
+    }
+}
+
 /// Isolated chat-path fixtures for unread, group avatars, reactions and `@`.
 fn review_chat_polish(
     app: &mut WhatsAppApp,
@@ -449,8 +572,113 @@ fn review_chat_polish(
                 }
             }
         }
+        "runs" | "runs-media" => {
+            seed_runs_review_chat(app, mode == "runs-media");
+            app.select_chat("review-runs@g.us".into(), ChatOpen::ToCompose, window, cx);
+        }
         _ => {}
     }
+}
+
+/// Runs of three and more on both sides. The rows carry the addresses real
+/// ones do: ours before and after the store has them, and a member writing
+/// from two devices.
+fn seed_runs_review_chat(app: &mut WhatsAppApp, media: bool) {
+    use velo_core::{CallOutcome, CallRecord, MediaContent, SystemNotice};
+    let jid = "review-runs@g.us";
+    let mut group = Chat::new(jid.into());
+    group.is_group = true;
+    group.name = "Studio collective".into();
+    let picture = review_images().swap_remove(3);
+    let photo = || {
+        MediaContent::image(picture.clone(), "image/jpeg".into(), false)
+            .with_size(Some(320), Some(180))
+    };
+    let sticker = || MediaContent::sticker(picture.clone(), "image/jpeg".into(), false, false);
+    let file = || MediaContent::document("application/pdf".into(), Some("Floor plan.pdf".into()));
+    let voice = || {
+        let bars = (0..64u8).map(|i| 20 + i % 9 * 8).collect();
+        MediaContent::audio(
+            Arc::new(vec![0; 64]),
+            "audio/ogg".into(),
+            Some(14),
+            Some(Arc::new(bars)),
+        )
+    };
+    const MIRA: &str = "sample1@example.invalid";
+    const MIRA_LAPTOP: &str = "sample1:7@example.invalid";
+    const KAI: &str = "sample2@example.invalid";
+    const ME: &str = "Me";
+    const ME_STORED: &str = "sample0:3@example.invalid";
+    let rows: Vec<(&str, &str, Option<MediaContent>)> = if media {
+        vec![
+            (MIRA, "", Some(photo())),
+            (MIRA_LAPTOP, "The west wall", Some(photo())),
+            (MIRA, "", Some(file())),
+            (ME_STORED, "", Some(voice())),
+            (ME, "", Some(photo())),
+            (ME, "", Some(file())),
+            (ME, "", Some(sticker())),
+            (ME, "Done", None),
+        ]
+    } else {
+        vec![
+            (MIRA, "How is it going?", None),
+            (
+                MIRA_LAPTOP,
+                "We finished hanging the prints this morning.",
+                None,
+            ),
+            (MIRA, "deleted", None),
+            (MIRA, "Lunch?", None),
+            (KAI, "I can help with the lighting.", None),
+            (ME_STORED, "Around four would be perfect.", None),
+            (ME, "reply", None),
+            (ME, "I'll bring the tripod", None),
+            (ME, "Ok", None),
+            (KAI, "call", None),
+            (KAI, "Sorry, wrong button", None),
+            (KAI, "See you at four", None),
+        ]
+    };
+    let now = wacore::time::now_utc();
+    for (i, (sender, body, media)) in rows.into_iter().enumerate() {
+        let id = format!("review-runs-{i}");
+        let mut msg = ChatMessage::new_incoming(id, sender.into(), body.into());
+        msg.is_from_me = sender == ME || sender == ME_STORED;
+        msg.is_read = true;
+        msg.status = velo_core::MessageStatus::Read;
+        msg.sender_name = Some(if sender == KAI { "Kai" } else { "Mira" }.into());
+        msg.timestamp = now - chrono::TimeDelta::minutes(20 - i as i64);
+        msg.media = media;
+        match body {
+            "deleted" => msg.mark_revoked(),
+            "call" => {
+                msg.system = Some(SystemNotice::Call(CallRecord {
+                    is_video: false,
+                    is_outgoing: false,
+                    outcome: CallOutcome::Missed,
+                }))
+            }
+            "reply" => {
+                msg.content = "Yes, right after the light check".into();
+                msg.quoted = Some(velo_core::QuotedMessage {
+                    message_id: "review-runs-3".into(),
+                    sender: MIRA.into(),
+                    sender_name: "Mira".into(),
+                    preview: "Lunch?".into(),
+                    kind: None,
+                });
+            }
+            "I'll bring the tripod" => {
+                msg.reactions.insert("👍".into(), vec![MIRA.into()]);
+            }
+            _ => {}
+        }
+        group.messages.push(msg);
+    }
+    app.chats.push(Arc::new(group));
+    app.invalidate_chat_cache();
 }
 
 fn seed_unread_review_chat(app: &mut WhatsAppApp) {
@@ -483,6 +711,7 @@ fn seed_unread_review_chat(app: &mut WhatsAppApp) {
 }
 
 fn seed_group_review_chat(app: &mut WhatsAppApp) {
+    review_member_picture(app, "sample1@example.invalid");
     let jid = "review-chat@g.us";
     let mut group = Chat::new(jid.into());
     group.is_group = true;
@@ -672,6 +901,13 @@ fn synthetic_desktop() {
                 app.destination = Destination::Chats;
                 app.set_modal_window(window.window_handle());
                 seed_chats(app);
+                let devices = std::env::var("VELO_REVIEW_DEVICES").ok();
+                if devices.is_some() {
+                    crate::labs::review(|labs| {
+                        labs.enabled = true;
+                        labs.show_sender_device = true;
+                    });
+                }
                 let appearance = std::env::var_os("VELO_REVIEW_APPEARANCE").is_some();
                 let account = std::env::var("VELO_REVIEW_ACCOUNTS").unwrap_or_default();
                 if account == "all" {
@@ -720,6 +956,15 @@ fn synthetic_desktop() {
                     };
                     app.settings
                         .update(cx, |settings, cx| settings.show(state, cx));
+                    if devices.is_some() && !appearance {
+                        // Only this experiment, or it is below the fold.
+                        app.ensure_labs_inputs(window, cx);
+                        if let Some(search) = &app.labs_search {
+                            search.update(cx, |search, cx| {
+                                search.set_value(crate::tr!(LabsDevice), window, cx)
+                            });
+                        }
+                    }
                     return;
                 }
                 if std::env::var_os("VELO_REVIEW_NEWS").is_some() {
@@ -739,6 +984,9 @@ fn synthetic_desktop() {
                 }
                 if let Ok(mode) = std::env::var("VELO_REVIEW_MESSAGE_INFO") {
                     review_message_info(app, &mode, cx);
+                }
+                if let Some(mode) = &devices {
+                    review_sender_devices(app, mode, window, cx);
                 }
                 if std::env::var_os("VELO_REVIEW_GALLERY").is_some() {
                     app.files_open = std::env::var_os("VELO_REVIEW_VIEWER").is_none();

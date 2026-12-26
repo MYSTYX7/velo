@@ -19,6 +19,8 @@ mod auth;
 /// The inbound commit hook that makes the chat store the ack durability point.
 mod durability;
 
+/// A group's member list, for the ticks of our messages in it.
+mod group_ticks;
 /// Who is in a group, for the surfaces that name them.
 mod groups;
 mod membership;
@@ -538,6 +540,17 @@ impl AvatarRecorder {
             return false;
         };
         let store = &live.chat_store;
+        // Most group members asked about never had a picture here. Nothing is
+        // written for them: the store keeps few removals, and past that limit
+        // it retires every older picture along with them.
+        if store.flush().await.is_ok()
+            && store
+                .avatar_descriptors_for(&[jid.to_string()])
+                .await
+                .is_ok_and(|descriptors| descriptors.is_empty())
+        {
+            return true;
+        }
         if let Err(e) = store.clear_avatar(&jid, seq) {
             warn!("could not drop the avatar descriptor: {e}");
             return false;
@@ -2272,6 +2285,10 @@ impl WhatsAppClient {
                     receipt.message_ids.len(),
                     receipt.source.chat.observe()
                 );
+
+                if receipt.source.chat.is_group() && !receipt.source.is_from_me {
+                    group_ticks::ensure_members(&client, &names, &receipt.source.chat);
+                }
 
                 // A receipt marks rows a front end already has. Published
                 // under a key nobody could confirm, it lands on a second,

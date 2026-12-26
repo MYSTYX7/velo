@@ -541,7 +541,7 @@ fn format_count(count: u32) -> String {
     }
 }
 
-fn icon_for(glyph: PreviewGlyph) -> ProductIcon {
+pub(super) fn icon_for(glyph: PreviewGlyph) -> ProductIcon {
     match glyph {
         PreviewGlyph::Image => ProductIcon::Image,
         PreviewGlyph::Video => ProductIcon::Film,

@@ -12,6 +12,7 @@ mod media;
 mod poll;
 mod quote;
 mod reactions;
+mod sender_device;
 mod system;
 
 use crate::retained_image::RetainedImage;
@@ -20,14 +21,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, RenderImage,
-    SharedString, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _,
+    App, Corners, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
+    RenderImage, SharedString, StatefulInteractiveElement as _, Styled, div,
+    prelude::FluentBuilder as _,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
 pub use audio::SPEEDS;
+pub(crate) use sender_device::sender_device_label;
 pub use system::render_encryption_notice;
 
 use media::{MediaProps, render_media_content};
@@ -39,6 +42,8 @@ use reactions::{
     render_full_reaction_picker, render_hover_actions, render_reaction_picker,
     render_reactions_with_total,
 };
+
+use sender_device::render_sender_device;
 
 use crate::app::{
     BubbleIds, CopyMessage, DeleteMessage, DownloadMessage, EditMessage, OpenMessageLink,
@@ -83,6 +88,8 @@ pub struct BubbleProps {
     /// First message of a run by this author, which is what earns the sender
     /// name and the wider gap above.
     pub starts_run: bool,
+    /// The sender's picture, by its avatar cache key.
+    pub sender_picture: Option<String>,
     /// Last message of a run by this author, which is the bubble that keeps
     /// the tight authored corner.
     pub ends_run: bool,
@@ -121,6 +128,8 @@ pub struct BubbleProps {
     pub is_preparing: bool,
     /// Names this window already knows for reaction senders, keyed by JID.
     pub reaction_names: std::collections::HashMap<String, String>,
+    /// What it was sent from, when that is known and to be shown.
+    pub sender_device: Option<velo_core::SenderDevice>,
 }
 
 /// How far into the voice note the player is.
@@ -175,6 +184,8 @@ pub fn render_message_bubble(
     // after it, and everyone unknown would stay a number for the session.
     let sender_name: Option<SharedString> = (props.is_group && !is_from_me && props.starts_run)
         .then(|| SharedString::from(message.author_label().into_owned()));
+    let text_over_media = sender_name.is_some() || message.business.is_some();
+    let corners = bubble_corners(is_from_me, props.starts_run, props.ends_run, metrics);
     let group_avatar = props.is_group && !is_from_me;
     let visible_media = message
         .media
@@ -191,14 +202,6 @@ pub fn render_message_bubble(
                 media.media_type,
                 velo_core::MediaType::Image | velo_core::MediaType::Video
             )
-        });
-    let media_caption = media_flush
-        && visible_media.is_some_and(|media| {
-            media
-                .caption
-                .as_deref()
-                .is_some_and(|caption| !caption.is_empty())
-                || !message.content.is_empty()
         });
     let can_double_click_reply = !props.selecting
         && !crate::labs::hidden_by_delete(&message)
@@ -573,6 +576,7 @@ pub fn render_message_bubble(
                     message.author_label().as_ref(),
                     metrics.avatar_inline(),
                 )
+                .picture(props.sender_picture, None)
                 .into_any_element()
             } else {
                 div()
@@ -712,9 +716,7 @@ pub fn render_message_bubble(
                                         el.debug_selector(move || text_wrap_selector.to_string())
                                     })
                                     .flex_1()
-                                    .when(media_flush, |el| {
-                                        el.px(metrics.bubble_padding_x()).pt(metrics.space_sm())
-                                    })
+                                    .when(media_flush, |el| el.pt(metrics.space_sm()))
                                     // A flex item's minimum is
                                     // its *min-content* width
                                     // unless told otherwise,
@@ -788,11 +790,13 @@ pub fn render_message_bubble(
                             )
                         })
                         .child(render_meta(
+                            props
+                                .sender_device
+                                .map(|device| (device, message_id.as_str())),
                             time,
                             status,
                             is_from_me,
-                            edited,
-                            ids.edited.clone(),
+                            edited.then(|| ids.edited.clone()),
                             metrics,
                             cx,
                         ))
@@ -839,29 +843,9 @@ pub fn render_message_bubble(
                                     el.px(metrics.bubble_padding_x())
                                         .py(metrics.bubble_padding_y())
                                 })
-                                .when(media_flush && media_caption, |el| {
-                                    el.pb(metrics.bubble_padding_y())
-                                })
-                                // Asymmetric corners: the tight one marks the side the
-                                // message came from, so authorship survives even when
-                                // the two bubble colours are close. Only the last
-                                // bubble in a run keeps that tail.
-                                .rounded(metrics.radius_bubble())
-                                .when(!props.starts_run, |el| {
-                                    if is_from_me {
-                                        el.rounded_tr(metrics.radius_bubble_tail())
-                                    } else {
-                                        el.rounded_tl(metrics.radius_bubble_tail())
-                                    }
-                                })
-                                .when(props.ends_run, |el| {
-                                    if is_from_me {
-                                        el.rounded_br(metrics.radius_bubble_tail())
-                                    } else {
-                                        el.rounded_bl(metrics.radius_bubble_tail())
-                                    }
-                                })
+                                .when(media_flush, |el| el.pb(metrics.bubble_padding_y()))
                                 .map(|el| {
+                                    let el = rounded_corners(el, corners);
                                     style_bubble_surface(
                                         el,
                                         bubble_bg,
@@ -887,14 +871,13 @@ pub fn render_message_bubble(
                                             sticker_header_selector.clone();
                                         el.child(
                                             style_bubble_surface(
-                                                div()
+                                                rounded_corners(div(), corners)
                                                     .when(cfg!(test), move |el| {
                                                         el.debug_selector(move || {
                                                             sticker_header_selector.to_string()
                                                         })
                                                     })
                                                     .max_w(layout.max_bubble_width())
-                                                    .rounded(metrics.radius_bubble())
                                                     .px(metrics.bubble_padding_x())
                                                     .py(metrics.bubble_padding_y()),
                                                 bubble_bg,
@@ -957,10 +940,21 @@ pub fn render_message_bubble(
                                             max_media_size: layout.max_media_size(),
                                             max_video_size: layout.max_video_size(),
                                             sticker_size: layout.sticker_size(),
-                                            flush_radius: media_flush
-                                                .then_some(metrics.radius_bubble()),
-                                            flush_tail: (media_flush && props.ends_run)
-                                                .then_some(is_from_me),
+                                            // The time is always under it, and
+                                            // a name can be over it. An edge
+                                            // inside the bubble is cut straight.
+                                            flush_corners: media_flush.then(|| {
+                                                let square = Pixels::ZERO;
+                                                Corners {
+                                                    bottom_left: square,
+                                                    bottom_right: square,
+                                                    ..if text_over_media {
+                                                        Corners::all(square)
+                                                    } else {
+                                                        corners
+                                                    }
+                                                }
+                                            }),
                                         },
                                         cx,
                                     )
@@ -1103,6 +1097,47 @@ pub fn render_message_bubble(
         .into_any_element()
 }
 
+/// The corners of one bubble in its run.
+///
+/// Only the side the message came from changes, so authorship survives even
+/// when the two bubble colours are close. There a bubble is tight where it
+/// meets its neighbour, and the last one keeps the tail.
+fn bubble_corners(
+    is_from_me: bool,
+    starts_run: bool,
+    ends_run: bool,
+    metrics: Metrics,
+) -> Corners<Pixels> {
+    let round = metrics.radius_bubble();
+    let joint = metrics.radius_bubble_joint();
+    let top = if starts_run { round } else { joint };
+    let bottom = if ends_run {
+        metrics.radius_bubble_tail()
+    } else {
+        joint
+    };
+    if is_from_me {
+        Corners {
+            top_right: top,
+            bottom_right: bottom,
+            ..Corners::all(round)
+        }
+    } else {
+        Corners {
+            top_left: top,
+            bottom_left: bottom,
+            ..Corners::all(round)
+        }
+    }
+}
+
+fn rounded_corners<E: Styled>(el: E, corners: Corners<Pixels>) -> E {
+    el.rounded_tl(corners.top_left)
+        .rounded_tr(corners.top_right)
+        .rounded_bl(corners.bottom_left)
+        .rounded_br(corners.bottom_right)
+}
+
 /// Apply the theme's bubble fill and border to a bubble, sticker header, or pill.
 fn style_bubble_surface<E: Styled>(
     el: E,
@@ -1135,13 +1170,14 @@ fn style_bubble_surface<E: Styled>(
     }
 }
 
-/// The time and, on our own messages, its tick.
+/// The time and, on our own messages, its tick; what it was sent from before
+/// them, where that is shown.
 fn render_meta(
+    device: Option<(velo_core::SenderDevice, &str)>,
     time: SharedString,
     status: Option<velo_core::MessageStatus>,
     is_from_me: bool,
-    edited: bool,
-    edited_id: SharedString,
+    edited: Option<SharedString>,
     metrics: Metrics,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -1159,7 +1195,8 @@ fn render_meta(
         .flex_shrink_0()
         .items_center()
         .gap(metrics.space_xs())
-        .children(edited.then(|| {
+        .children(device.map(|(device, id)| render_sender_device(device, id, colour, metrics)))
+        .children(edited.map(|edited_id| {
             let selector = edited_id.clone();
             div()
                 .id(edited_id)
@@ -1176,4 +1213,34 @@ fn render_meta(
                 .child(time),
         )
         .children(status.map(|status| bubble_status_ticks(status, metrics.icon_small(), cx)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::metrics::Density;
+
+    #[test]
+    fn a_run_is_tight_only_where_its_bubbles_meet() {
+        let metrics = Metrics::new(16.0, Density::Comfortable);
+        let round = metrics.radius_bubble();
+        let joint = metrics.radius_bubble_joint();
+        let tail = metrics.radius_bubble_tail();
+        assert!(joint < tail && tail < round);
+
+        for (starts_run, ends_run, top, bottom) in [
+            (true, true, round, tail),
+            (true, false, round, joint),
+            (false, false, joint, joint),
+            (false, true, joint, tail),
+        ] {
+            let sent = bubble_corners(true, starts_run, ends_run, metrics);
+            assert_eq!((sent.top_right, sent.bottom_right), (top, bottom));
+            assert_eq!((sent.top_left, sent.bottom_left), (round, round));
+
+            let received = bubble_corners(false, starts_run, ends_run, metrics);
+            assert_eq!((received.top_left, received.bottom_left), (top, bottom));
+            assert_eq!((received.top_right, received.bottom_right), (round, round));
+        }
+    }
 }

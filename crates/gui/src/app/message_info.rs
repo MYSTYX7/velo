@@ -44,6 +44,8 @@ pub(super) struct MessageInfoPanel {
     is_group: bool,
     preview: String,
     sent_at: DateTime<Utc>,
+    /// What it was sent from, when that is known and to be shown.
+    device: Option<velo_core::SenderDevice>,
     /// The tab the reader chose. Until they do, the panel opens on the first
     /// one with anybody in it.
     tab: Option<Tab>,
@@ -86,13 +88,13 @@ impl WhatsAppApp {
             is_group: chat.is_group,
             preview: message.preview_text().chars().take(240).collect(),
             sent_at: message.timestamp,
+            device: crate::labs::sender_device_shown(message),
             tab: None,
             refresh_queued: false,
             answer: None,
         });
         // Who is still waiting is the roster less everyone who answered.
         self.request_group_members(jid);
-        self.demand_member_avatars();
         self.ask_message_info(cx);
         cx.notify();
     }
@@ -356,7 +358,7 @@ fn render_preview(
         || product.hsla(product.palette.message_sent).into(),
         |glass| glass.bubble(true),
     );
-    div().flex().flex_shrink_0().justify_end().child(
+    let bubble = div().flex().flex_shrink_0().justify_end().child(
         div()
             .max_w_full()
             .min_w_0()
@@ -391,7 +393,21 @@ fn render_preview(
                         cx,
                     )),
             ),
-    )
+    );
+    div()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .gap(metrics.space_xs())
+        .child(bubble)
+        .children(panel.device.map(|device| {
+            note(
+                crate::components::message_bubble::sender_device_label(device),
+                metrics,
+                cx,
+            )
+            .text_right()
+        }))
 }
 
 fn headline(text: impl Into<SharedString>, metrics: Metrics) -> gpui::Stateful<gpui::Div> {
@@ -654,13 +670,13 @@ fn render_group(
                 },
                 rows.len(),
                 move |range, _, cx| {
+                    let in_sight = range.clone().filter_map(|index| rows.get(index));
+                    people::ask_for_people(&entity, in_sight.map(|person| &person.jid), cx);
                     let state = entity.read(cx);
                     range
                         .filter_map(|index| {
                             let person = rows.get(index)?;
-                            let picture = state
-                                .find_chat(&person.jid)
-                                .and_then(|chat| chat.avatar_cache_key.clone());
+                            let picture = state.person_picture(&person.jid);
                             let media = state.media_cache();
                             Some(render_person(person, current, picture, media, metrics, cx))
                         })

@@ -338,13 +338,13 @@ fn build_items(
             items.push(TimelineItem::UnreadDivider { count: mark.count });
         }
 
-        // A run is broken by a different author, a change of side, or a
-        // divider — after a date heading the next message reads as a first.
+        // A run is broken by a different author, a change of side, a divider
+        // — after a date heading the next message reads as a first — or a row
+        // nobody typed, which is drawn between the two sides whoever it names.
         let starts_run = needs_divider
             || unread_here
-            || previous
-                .map(|prev| prev.sender != message.sender || prev.is_from_me != message.is_from_me)
-                .unwrap_or(true);
+            || message.system.is_some()
+            || previous.is_none_or(|prev| prev.system.is_some() || !prev.same_author(message));
 
         items.push(TimelineItem::Message {
             ix,
@@ -410,6 +410,7 @@ mod tests {
                 .children(self.rows.iter().cloned().map(|(jid, is_group, message)| {
                     let props = BubbleProps {
                         reaction_at: None,
+                        sender_device: velo_core::SenderDevice::of(&message),
                         chat_jid: jid.into(),
                         ids: BubbleIds::of(&message),
                         selection_order: 0,
@@ -421,6 +422,7 @@ mod tests {
                         is_own_number: false,
                         quoted_sender_is_self: false,
                         starts_run: true,
+                        sender_picture: None,
                         ends_run: true,
                         video_player_state: None,
                         video_frame: None,
@@ -705,6 +707,60 @@ mod tests {
         assert!(starts_run, "our own reply is not a continuation of theirs");
     }
 
+    /// `(starts_run, ends_run)` of every message row.
+    fn runs(messages: &[ChatMessage]) -> Vec<(bool, bool)> {
+        build_items(messages, None, None)
+            .iter()
+            .filter_map(|item| match item {
+                TimelineItem::Message {
+                    starts_run,
+                    ends_run,
+                    ..
+                } => Some((*starts_run, *ends_run)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What we just sent is still by `"Me"`, and what the store gave back is
+    /// by this account's address. Both are ours.
+    #[test]
+    fn a_run_survives_one_person_under_several_addresses() {
+        let whole = vec![(true, false), (false, false), (false, true)];
+        assert_eq!(
+            runs(&[
+                message("sample0:3@example.invalid", true, at(14, 9)),
+                message("Me", true, at(14, 10)),
+                message("sample0@example.invalid", true, at(14, 11)),
+            ]),
+            whole
+        );
+        assert_eq!(
+            runs(&[
+                message("sample1@example.invalid", false, at(14, 9)),
+                message("sample1:7@example.invalid", false, at(14, 10)),
+                message("sample1@example.invalid", false, at(14, 11)),
+            ]),
+            whole
+        );
+    }
+
+    /// A call is stored under whoever placed it, so the author alone carried
+    /// the run across the row and the next message lost its sender name.
+    #[test]
+    fn a_run_breaks_around_a_row_nobody_typed() {
+        let mut call = message("a", false, at(14, 10));
+        call.system = Some(velo_core::SystemNotice::GroupChanged("Renamed".into()));
+        assert_eq!(
+            runs(&[
+                message("a", false, at(14, 9)),
+                call,
+                message("a", false, at(14, 11)),
+            ]),
+            vec![(true, true); 3]
+        );
+    }
+
     #[test]
     fn an_unread_divider_sits_above_the_first_unread_message() {
         let mut first = message("a", false, at(14, 9));
@@ -839,6 +895,43 @@ mod tests {
         ] {
             assert!(cx.debug_bounds(unmarked).is_none(), "{unmarked}");
         }
+    }
+
+    #[gpui::test]
+    fn a_known_device_is_marked_and_an_unknown_one_is_not(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::theme::init(cx);
+        });
+        let ids = [
+            "AC00112233445566778899AABBCCDDEE",
+            "3A00112233445566778A",
+            "3EB000112233445566AABB",
+            "UNKNOWN",
+        ];
+        let rows = ids
+            .into_iter()
+            .map(|id| {
+                let message = fixtures::message(id, fixtures::PEER, "ok");
+                (fixtures::PEER.into(), false, message)
+            })
+            .collect();
+        let window = cx.open_window(gpui::size(gpui::px(1000.), gpui::px(800.)), |window, cx| {
+            let app = cx.new(WhatsAppApp::new);
+            let fixture = cx.new(|_| EditedBubbleFixture { app, rows });
+            gpui_component::Root::new(fixture, window, cx)
+        });
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        for known in [
+            "device-AC00112233445566778899AABBCCDDEE",
+            "device-3A00112233445566778A",
+            "device-3EB000112233445566AABB",
+        ] {
+            assert!(cx.debug_bounds(known).is_some(), "{known}");
+        }
+        assert!(cx.debug_bounds("device-UNKNOWN").is_none());
     }
 
     fn typing(names: &[&str]) -> TypingSummary {
