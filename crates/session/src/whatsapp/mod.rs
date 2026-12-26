@@ -1701,6 +1701,8 @@ impl WhatsAppClient {
             stopping.clone(),
         );
 
+        Self::spawn_archive_replay(bot.client(), chat_store.clone(), stopping.clone());
+
         Self::spawn_chat_name_resolver(
             bot.client(),
             chat_store.clone(),

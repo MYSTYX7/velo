@@ -450,7 +450,17 @@ impl Bridge {
                 }
 
                 let mut reads = self.reads();
-                changes.extend(chats.iter().map(|chat| chat_updated(chat, &mut reads)));
+                changes.extend(chats.iter().map(|chat| {
+                    if chat.archived {
+                        // Here to tell the windows it moved. The snapshot
+                        // holds the active list, so there it leaves.
+                        Change::from_store(DaemonEvent::ChatRemoved {
+                            jid: chat.jid.clone(),
+                        })
+                    } else {
+                        chat_updated(chat, &mut reads)
+                    }
+                }));
                 changes
             }
             _ => Vec::new(),

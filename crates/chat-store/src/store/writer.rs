@@ -826,9 +826,12 @@ fn apply_writer_msg(
             cs.removed_chats.remove(&jid);
             crate::store::chat_rows::ensure_preference_chat(conn, device_id, &jid)?;
             let row = crate::store::chat_rows::chat_row(device_id, &jid);
-            diesel::update(row.filter(dsl::last_message_ts.le(*at_ms)))
-                .set((dsl::last_message_ts.eq(*at_ms), dsl::archived.eq(false)))
+            let joined = diesel::update(row.filter(dsl::last_message_ts.le(*at_ms)))
+                .set(dsl::last_message_ts.eq(*at_ms))
                 .execute(conn)?;
+            if joined > 0 {
+                crate::store::archive::decide(conn, device_id, &jid, false, *at_ms, cs)?;
+            }
             cs.message_chats.insert(jid);
             Ok(())
         }

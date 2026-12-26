@@ -8,6 +8,7 @@
 //! does per event, split by the kind of event each one materializes.
 
 mod ack;
+pub(crate) mod archive;
 mod audio_played;
 mod avatar;
 mod call_history;
@@ -392,6 +393,7 @@ impl EventHandler for ChatStoreHandler {
             EventKind::MuteUpdate,
             EventKind::UserStatusMuteUpdate,
             EventKind::ArchiveUpdate,
+            EventKind::UnarchiveChatsSettingUpdate,
             EventKind::StarUpdate,
             EventKind::MarkChatAsReadUpdate,
             EventKind::DeleteChatUpdate,

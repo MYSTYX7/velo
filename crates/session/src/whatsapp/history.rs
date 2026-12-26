@@ -235,8 +235,7 @@ impl WhatsAppClient {
                 // An empty COMPLETE load still goes out: the UI prunes
                 // against the loaded set, so deleting/archiving the last chat
                 // elsewhere must clear the list here too. An empty narrowed
-                // one names nothing the list shows (an archived chat, or one
-                // past the window) and has nothing to say.
+                // one names no chat the store holds and has nothing to say.
                 let (chat_limit, message_limit) = history_budget.limits();
                 match Self::load_history_for_scope(
                     &chat_store,
@@ -419,6 +418,79 @@ impl WhatsAppClient {
         });
     }
 
+    /// Read the archive from the server again, once per account.
+    ///
+    /// The "Keep chats archived" setting and the time of each archiving were
+    /// not kept before, and the server sends neither a second time by itself:
+    /// an account paired back then would never learn them, and the chats a
+    /// message took out of the archive on the phone would stay archived here.
+    /// Both live in the RegularLow collection, so its snapshot is replayed
+    /// and the store settles every chat from it. Decisions carry their time,
+    /// so an old one in the snapshot cannot undo a newer one.
+    ///
+    /// Marked done only when the whole collection has arrived and is stored.
+    /// Until then it is tried again, less often each time.
+    pub(super) fn spawn_archive_replay(
+        client: Arc<Client>,
+        chat_store: Arc<ChatStore>,
+        mut stopping: tokio::sync::watch::Receiver<()>,
+    ) {
+        crate::exec::spawn_owned(async move {
+            match chat_store.archive_replayed().await {
+                Ok(false) => {}
+                Ok(true) => return,
+                Err(error) => {
+                    warn!("could not tell whether the archive was read again: {error}");
+                    return;
+                }
+            }
+            let mut wait = Self::ARCHIVE_REPLAY_RETRY;
+            loop {
+                let replay = Self::replay_archive(&client, &chat_store);
+                let result = tokio::select! {
+                    _ = stopping.changed() => return,
+                    result = replay => result,
+                };
+                match result {
+                    Ok(()) => return,
+                    Err(error) => warn!("could not read the archive again, retrying: {error}"),
+                }
+                tokio::select! {
+                    _ = stopping.changed() => return,
+                    () = crate::exec::sleep(wait) => {}
+                }
+                wait = (wait * 2).min(Self::ARCHIVE_REPLAY_RETRY_MAX);
+            }
+        });
+    }
+
+    async fn replay_archive(client: &Arc<Client>, chat_store: &ChatStore) -> Result<(), String> {
+        client
+            .wait_for_session_ready(std::time::Duration::from_secs(600))
+            .await
+            .map_err(|error| error.to_string())?;
+        let report = client
+            .resync_app_state_collection(whatsapp_rust::WAPatchName::RegularLow)
+            .await
+            .map_err(|error| error.to_string())?;
+        if !report.all_synced() {
+            return Err(format!("{} still unsynced", report.unsynced().count()));
+        }
+        // The replay's events were dispatched ahead of its answer, so they are
+        // queued by now: done means they are stored.
+        chat_store
+            .flush()
+            .await
+            .map_err(|error| error.to_string())?;
+        chat_store
+            .mark_archive_replayed()
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    const ARCHIVE_REPLAY_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+    const ARCHIVE_REPLAY_RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(3600);
+
     /// Spacing between two nudge-driven muted-status replays. One replay
     /// answers every removal seen up to it, so the wait is what keeps a stream
     /// of them from becoming one fetch each.
@@ -591,6 +663,11 @@ impl WhatsAppClient {
     /// Answer one debounced window of invalidations: the whole list when it
     /// widened, plus the named chats the first page missed.
     ///
+    /// Named chats that are in the archive come along too, marked as such. The
+    /// list itself leaves them out, and on an account with more chats than one
+    /// page an absence proves nothing, so a chat archived on the phone would
+    /// otherwise stay in the open list of every window.
+    ///
     /// One caller — the reloader above — plus the regression test that feeds
     /// it a coalesced window. A narrowed load already looks its chats up by
     /// JID past the page; a widened one did not, so a quiet chat that
@@ -639,7 +716,55 @@ impl WhatsAppClient {
                 }
             }
         }
+        match Self::load_named_archived(
+            chat_store,
+            client,
+            scope.named(),
+            names,
+            &loaded.chats,
+            message_limit,
+        )
+        .await
+        {
+            Ok(archived) => loaded.chats.extend(archived),
+            Err(e) => warn!("failed to reload the archived chats an invalidation named: {e}"),
+        }
         Ok(loaded)
+    }
+
+    /// The chats among `named` that are in the archive and not in `loaded`.
+    async fn load_named_archived(
+        chat_store: &Arc<ChatStore>,
+        client: &Arc<Client>,
+        named: &HashSet<String>,
+        names: &NameBook,
+        loaded: &[Chat],
+        message_limit: usize,
+    ) -> Result<Vec<Chat>, velo_chat_store::ChatStoreError> {
+        let have: HashSet<&str> = loaded.iter().map(|chat| chat.jid.as_str()).collect();
+        let missing: Vec<Jid> = named
+            .iter()
+            .filter(|jid| !have.contains(jid.as_str()))
+            .filter_map(|jid| jid.parse().ok())
+            .collect();
+        if missing.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut entries = chat_store.chats_by_jids(missing).await?;
+        entries.retain(|entry| entry.archived);
+        if entries.is_empty() {
+            return Ok(Vec::new());
+        }
+        // The other half of a split pair decides with it: a person is archived
+        // only when both rows are.
+        let entries = Self::with_alias_rows(chat_store, client, names, entries).await;
+        let mut chats = Self::hydrate_entries(chat_store, client, names, entries, |entry| {
+            Self::attach_page_with_ceiling(entry, message_limit as i64)
+        })
+        .await?;
+        chats.retain(|chat| chat.archived && !have.contains(chat.jid.as_str()));
+        Self::attach_avatar_descriptors(chat_store, &mut chats).await;
+        Ok(chats)
     }
 
     pub(super) async fn load_history_scoped_with_limits(

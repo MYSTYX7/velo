@@ -729,6 +729,8 @@ pub(crate) fn merge_split_chat(
         .execute(conn)?;
 
     crate::store::merge_chat_metadata(conn, device_id, src, dest)?;
+    // One side can hold the archiving and the other the message after it.
+    crate::store::archive::bring_back_answered(conn, device_id, Some(dest), cs)?;
 
     cs.chats = true;
     cs.message_chats.insert(src.to_string());
