@@ -10,7 +10,7 @@ mod mentions;
 pub(crate) use dictation::{language_choices, megabytes, save_language, voice};
 
 use crate::theme::liquid_glass::{self, Surface};
-use std::time::Duration;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use wacore::time::Instant;
 
@@ -230,6 +230,8 @@ pub struct InputAreaView {
     height: Option<gpui::Pixels>,
     /// Pointer target size for this breakpoint — bigger on touch.
     touch_target: Option<gpui::Pixels>,
+    /// What the box measured when it was last drawn.
+    drawn_height: Rc<Cell<gpui::Pixels>>,
     /// Typing indicator state
     typing_state: TypingState,
     /// Task that monitors typing state
@@ -307,6 +309,7 @@ impl InputAreaView {
             link: Default::default(),
             height: None,
             touch_target: None,
+            drawn_height: Rc::default(),
             typing_state: TypingState::default(),
             typing_monitor_task: None,
             // Whether the browser has an Opus encoder, which is the one
@@ -596,6 +599,12 @@ impl InputAreaView {
         }
     }
 
+    /// How tall the box was last drawn: a reply, more lines or the emoji tray
+    /// make it taller than its slot.
+    pub fn drawn_height(&self) -> gpui::Pixels {
+        self.drawn_height.get()
+    }
+
     pub fn set_recording(&mut self, is_recording: bool, cx: &mut Context<Self>) {
         if self.is_recording == is_recording {
             return;
@@ -688,7 +697,17 @@ impl Render for InputAreaView {
                 .child(self.render_recording(control, metrics, cx))
                 .into_any_element();
         }
+        let drawn_height = self.drawn_height.clone();
         div()
+            .relative()
+            .child(
+                gpui::canvas(
+                    move |bounds, _, _| drawn_height.set(bounds.size.height),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
             // A floor, not a ceiling: the layout's slot is what an empty
             // composer occupies, and the field grows the strip from there.
             .min_h(height)

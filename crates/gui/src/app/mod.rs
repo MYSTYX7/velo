@@ -6324,6 +6324,12 @@ impl Render for WhatsAppApp {
             && self.destination.has_conversations()
             && self.responsive_layout(window, cx).show_chat_area()
             && self.selected_destination_jid().is_some();
+        // The message box keeps its corner: its buttons are there, and a
+        // notice over them blocks sending for as long as it is up.
+        let notice_lift = self
+            .input_area()
+            .filter(|_| conversation_strip)
+            .map_or(gpui::Pixels::ZERO, |input| input.read(cx).drawn_height());
         let offline_banner =
             self.offline_recovery()
                 .filter(|_| !conversation_strip)
@@ -6388,7 +6394,17 @@ impl Render for WhatsAppApp {
             crate::motion::fade_in(div().absolute().inset_0().child(card), "call-card-in")
         }))
         .children(news)
-        .child(self.notices().clone())
+        .child(
+            div()
+                .absolute()
+                .bottom(notice_lift)
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_end()
+                .p(cx.product().metrics.space_lg())
+                .child(self.notices().clone()),
+        )
         // Cached views report their surfaces in prepaint. Move focus after
         // drawing, when focus can schedule the frame that delivers blur/focus.
         .child(

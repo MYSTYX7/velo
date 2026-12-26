@@ -1143,6 +1143,28 @@ pub(super) mod tests {
     }
 
     #[gpui::test]
+    fn a_long_notice_wraps_and_stays_clear_of_the_message_box(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = connected_app_fixture(cx);
+        let mut raise = |text: String| {
+            cx.update(|_, cx| {
+                app.update(cx, |app, cx| {
+                    app.notify_user(text, notices::Tone::Problem, cx);
+                })
+            });
+            cx.run_until_parked();
+            cx.debug_bounds("notice").expect("notice")
+        };
+        let short = raise("Saved".into());
+        let long = raise("The file could not be saved. ".repeat(6));
+        assert!(
+            long.size.height > short.size.height * 2.,
+            "the sentence has to wrap, not run out of the card"
+        );
+        let attach = cx.debug_bounds("attach-trigger").expect("message box");
+        assert!(long.bottom() <= attach.top());
+    }
+
+    #[gpui::test]
     fn unread_badges_fit_the_row_and_label_at_narrow_widths(cx: &mut gpui::TestAppContext) {
         let (mut cx, app) = connected_app_fixture(cx);
         cx.update(|window, cx| {
