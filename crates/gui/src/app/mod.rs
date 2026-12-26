@@ -6138,25 +6138,7 @@ impl Render for WhatsAppApp {
                     .into_any_element()
                 })
             })
-            .or_else(|| {
-                self.accounts.confirming.map(|what| {
-                    let (title, body, confirm) = accounts::confirmation_text(self, what, cx);
-                    chat_actions::render_confirmation(
-                        title,
-                        body,
-                        confirm,
-                        &self.message_delete_focus,
-                        cx.listener(|app, _, _, cx| {
-                            app.cancel_account_confirmation(cx);
-                        }),
-                        cx.listener(|app, _, window, cx| {
-                            app.accept_account_confirmation(window, cx);
-                        }),
-                        cx,
-                    )
-                    .into_any_element()
-                })
-            })
+            .or_else(|| self.render_account_confirmation(cx))
             .or_else(|| {
                 // Same modal surface and focus rules as the confirmations
                 // above; an invite prompt never shows beside them.

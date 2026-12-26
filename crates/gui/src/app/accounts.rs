@@ -695,11 +695,25 @@ impl WhatsAppApp {
         open
     }
 
-    pub(super) fn accept_account_confirmation(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn render_account_confirmation(
+        &self,
+        cx: &Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let (title, body, confirm) = confirmation_text(self, self.accounts.confirming?, cx);
+        Some(chat_actions::render_confirmation(
+            title,
+            body,
+            confirm,
+            &self.message_delete_focus,
+            cx.listener(|app, _, _, cx| {
+                app.cancel_account_confirmation(cx);
+            }),
+            cx.listener(|app, _, window, cx| app.accept_account_confirmation(window, cx)),
+            cx,
+        ))
+    }
+
+    fn accept_account_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.accounts.confirming.take() {
             Some(AccountConfirmation::Switch { to, alone }) => {
                 self.switch_account(to, window, cx);
@@ -1056,7 +1070,7 @@ fn set_aside(chat: &mut Arc<Chat>) {
 }
 
 /// Title, body and button.
-pub(super) fn confirmation_text(
+fn confirmation_text(
     app: &WhatsAppApp,
     what: AccountConfirmation,
     cx: &App,
