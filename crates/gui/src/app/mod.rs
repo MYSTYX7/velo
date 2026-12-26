@@ -816,6 +816,9 @@ pub enum OfflineRecovery {
 /// How many sends with mentions a retry can still reproduce exactly.
 const MAX_SENT_MENTIONS: usize = 64;
 
+/// A card's encoded picture, and what is drawn from it.
+type CardImage = (Arc<Vec<u8>>, RetainedImage);
+
 /// Main application struct
 pub struct WhatsAppApp {
     pub(crate) calls_open: bool,
@@ -1213,6 +1216,9 @@ pub struct WhatsAppApp {
     /// Uses RefCell for interior mutability since we need to cache during immutable render.
     /// Uses IndexMap to maintain insertion order for deterministic FIFO eviction.
     decoded_images: RefCell<IndexMap<String, (Cached, RetainedImage)>>,
+    /// The small pictures on location and link cards, by message, with the
+    /// bytes each was made from.
+    card_images: RefCell<IndexMap<String, CardImage>>,
     sticker_validation: RefCell<IndexMap<String, StickerValidation>>,
     /// Stickers whose validation is running off the UI thread, and the
     /// verdicts those runs left for the next frame to pick up. Validating
@@ -1987,6 +1993,7 @@ impl WhatsAppApp {
             video_players: HashMap::new(),
             video_update_task: None,
             decoded_images: RefCell::new(IndexMap::new()),
+            card_images: RefCell::new(IndexMap::new()),
             sticker_validation: RefCell::new(IndexMap::new()),
             sticker_checks_running: RefCell::new(std::collections::HashSet::new()),
             sticker_checks_done: Arc::new(std::sync::Mutex::new(Vec::new())),
@@ -3327,6 +3334,7 @@ impl WhatsAppApp {
         self.chat_list_cache.borrow_mut().take();
         self.status_feed_cache.borrow_mut().take();
         self.decoded_images.borrow_mut().clear();
+        self.card_images.borrow_mut().clear();
         self.avatar_manager.clear();
         self.people_pictures = Default::default();
         self.avatar_manager.set_session(None);
@@ -4550,7 +4558,7 @@ impl WhatsAppApp {
         cx: &mut Context<Self>,
     ) {
         match event {
-            InputAreaEvent::SendMessage(text, mentions, display) => {
+            InputAreaEvent::SendMessage(text, mentions, display, preview) => {
                 if self.edit_draft.is_some() {
                     self.save_message_edit(text, window, cx);
                 } else {
@@ -4558,9 +4566,10 @@ impl WhatsAppApp {
                     // draft in place quoted the same message from every
                     // message that followed.
                     let quoted = self.reply_to.take().map(QuotedMessage::from);
-                    self.send_quoted(text, quoted, mentions.clone(), display, cx);
+                    self.send_quoted(text, quoted, mentions.clone(), display, preview.clone(), cx);
                 }
             }
+            InputAreaEvent::PreviewLink(target) => self.preview_link(target.clone(), cx),
             InputAreaEvent::AttachFiles(category) => {
                 self.attach_category(*category, cx);
             }
@@ -4645,6 +4654,25 @@ impl WhatsAppApp {
         )
     }
 
+    /// Ask what the site behind a link being written says about itself.
+    fn preview_link(&mut self, target: String, cx: &mut Context<Self>) {
+        let Some(client) = self.client.as_ref().filter(|_| self.is_connected()) else {
+            return;
+        };
+        let answer = client.preview_link(target.clone());
+        cx.spawn(async move |app, cx| {
+            let Ok(Some(preview)) = answer.await else {
+                return;
+            };
+            let _ = app.update(cx, |app, cx| {
+                if let Some(input) = app.input_area.clone() {
+                    input.update(cx, |view, cx| view.set_link_preview(&target, *preview, cx));
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Send `text` to the open chat, quoting whatever the caller says it
     /// quotes. `display` is the same message as people read it, with names
     /// where `text` carries the addresses WhatsApp needs.
@@ -4654,6 +4682,7 @@ impl WhatsAppApp {
         quoted: Option<QuotedMessage>,
         mentions: velo_core::OutgoingMentions,
         display: &str,
+        preview: Option<velo_core::LinkPreview>,
         cx: &mut Context<Self>,
     ) {
         // Check if connected before attempting to send
@@ -4678,7 +4707,14 @@ impl WhatsAppApp {
                 self.sent_mentions.pop_front();
             }
         }
-        client.send_message(&jid, text, local_id.clone(), quoted.clone(), mentions);
+        client.send_message(
+            &jid,
+            text,
+            local_id.clone(),
+            quoted.clone(),
+            mentions,
+            preview.clone(),
+        );
         // Ghost mode with "blue ticks once you reply": replying is the
         // moment the sender learns you read, so the ticks go now.
         if crate::labs::current().receipts_after_reply() {
@@ -4695,6 +4731,7 @@ impl WhatsAppApp {
         // The bubble shows its own quote from the moment it is drawn, the way
         // the reply will look once it comes back from the store.
         msg.quoted = quoted;
+        msg.link_preview = preview;
         if self.add_message_to_chat(&jid, msg, cx) {
             self.scroll_to_last_message();
         }
