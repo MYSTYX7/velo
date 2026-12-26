@@ -77,8 +77,6 @@ fn choices(
             .flex_col()
             .rounded(m.radius_lg())
             .overflow_hidden()
-            .border_1()
-            .border_color(cx.theme().border)
             .glass_card(cx.theme().secondary, cx)
             .children(options.into_iter().enumerate().map(|(index, (id, text))| {
                 let entity = entity.clone();
@@ -94,7 +92,7 @@ fn choices(
                     .ghost()
                     .w_full()
                     .h_auto()
-                    .px(m.space_lg())
+                    .px(m.space_xl())
                     .py(m.space_md())
                     .rounded_none()
                     .disabled(busy)
@@ -254,6 +252,12 @@ fn voice_typing(entity: Entity<WhatsAppApp>, m: Metrics, cx: &App) -> impl IntoE
     )
 }
 
+/// One part of the page: its parts sit closer together than it does to the
+/// next, so a test button reads as belonging to the device above it.
+fn section(m: Metrics) -> gpui::Div {
+    div().flex().flex_col().gap(m.space_lg())
+}
+
 pub fn render(
     app: &WhatsAppApp,
     entity: Entity<WhatsAppApp>,
@@ -290,42 +294,47 @@ pub fn render(
     let custom = !Preset::ALL
         .iter()
         .any(|preset| preset.pick(&modes) == Some(preferences.camera_mode));
-    let mut content = div().flex().flex_col().gap(m.space_xl())
-        .child(div().text_size(m.text_small()).text_color(cx.theme().muted_foreground).child(crate::tr!(PreferencesApplyToYourNextCallTestEachDeviceBeforeCallingDeviceTestsAccessOnlyTheDeviceYou)))
-        .child(div().flex().child(Button::new("refresh-call-devices").label(crate::tr!(RefreshDevices)).outline().disabled(busy || active).on_click(move |_, _, cx| refresh.update(cx, |app, cx| app.refresh_call_devices(cx)))))
-        .child(choices(crate::tr!(Microphone), Kind::Microphone, &inventory.microphones, &preferences, entity.clone(), edits_disabled, m, cx))
-        .child(div().flex().child(Button::new("test-call-microphone").label(crate::tr!(TestMicrophone)).outline().disabled(busy).on_click(move |_, _, cx| mic_test.update(cx, |app, cx| app.test_call_microphone(cx)))))
-        .child(choices(crate::tr!(Speaker), Kind::Speaker, &inventory.speakers, &preferences, entity.clone(), edits_disabled, m, cx))
-        .child(div().flex().child(Button::new("test-call-speaker").label(crate::tr!(TestSpeaker)).outline().disabled(busy).on_click(move |_, _, cx| speaker_test.update(cx, |app, cx| app.test_call_speaker(cx)))))
+    let mut content = div().flex().flex_col().gap(m.space_xxl())
+        .child(section(m)
+            .child(div().text_size(m.text_small()).text_color(cx.theme().muted_foreground).child(crate::tr!(PreferencesApplyToYourNextCallTestEachDeviceBeforeCallingDeviceTestsAccessOnlyTheDeviceYou)))
+            .child(div().flex().child(Button::new("refresh-call-devices").label(crate::tr!(RefreshDevices)).outline().disabled(busy || active).on_click(move |_, _, cx| refresh.update(cx, |app, cx| app.refresh_call_devices(cx))))))
+        .child(section(m)
+            .child(choices(crate::tr!(Microphone), Kind::Microphone, &inventory.microphones, &preferences, entity.clone(), edits_disabled, m, cx))
+            .child(div().flex().child(Button::new("test-call-microphone").label(crate::tr!(TestMicrophone)).outline().disabled(busy).on_click(move |_, _, cx| mic_test.update(cx, |app, cx| app.test_call_microphone(cx))))))
+        .child(section(m)
+            .child(choices(crate::tr!(Speaker), Kind::Speaker, &inventory.speakers, &preferences, entity.clone(), edits_disabled, m, cx))
+            .child(div().flex().child(Button::new("test-call-speaker").label(crate::tr!(TestSpeaker)).outline().disabled(busy).on_click(move |_, _, cx| speaker_test.update(cx, |app, cx| app.test_call_speaker(cx))))))
         .child(choices(crate::tr!(RingtoneOutput), Kind::RingtoneOutput, &inventory.speakers, &preferences, entity.clone(), edits_disabled, m, cx))
-        .child(group(label(crate::tr!(Ringtone), m, cx), div().flex().flex_wrap().gap(m.space_sm()).children([(Ringtone::Signature, crate::tr!(VeloSignature)), (Ringtone::GlassChime, crate::tr!(GlassChime)), (Ringtone::Classic, crate::tr!(Classic)), (Ringtone::Gentle, crate::tr!(Gentle)), (Ringtone::Silent, crate::tr!(Silent))].into_iter().map(|(tone, label)| {
-            let entity = entity.clone(); let mut p = preferences.clone(); p.ringtone = tone;
-            Button::new(gpui::SharedString::from(format!("ringtone-{label}"))).label(label).small().map(|b| chosen(b, preferences.ringtone == tone)).disabled(edits_disabled).on_click(move |_, _, cx| { let p = p.clone(); entity.update(cx, |app, cx| app.save_call_devices(p, cx)); })
-        })), m))
-        .child(div().flex().child(Button::new("test-call-ringtone").label(crate::tr!(TestRingtone)).outline().disabled(busy).on_click(move |_, _, cx| ringtone_test.update(cx, |app, cx| app.test_call_ringtone(cx)))))
+        .child(section(m)
+            .child(group(label(crate::tr!(Ringtone), m, cx), div().flex().flex_wrap().gap(m.space_sm()).children([(Ringtone::Signature, crate::tr!(VeloSignature)), (Ringtone::GlassChime, crate::tr!(GlassChime)), (Ringtone::Classic, crate::tr!(Classic)), (Ringtone::Gentle, crate::tr!(Gentle)), (Ringtone::Silent, crate::tr!(Silent))].into_iter().map(|(tone, label)| {
+                let entity = entity.clone(); let mut p = preferences.clone(); p.ringtone = tone;
+                Button::new(gpui::SharedString::from(format!("ringtone-{label}"))).label(label).small().map(|b| chosen(b, preferences.ringtone == tone)).disabled(edits_disabled).on_click(move |_, _, cx| { let p = p.clone(); entity.update(cx, |app, cx| app.save_call_devices(p, cx)); })
+            })), m))
+            .child(div().flex().child(Button::new("test-call-ringtone").label(crate::tr!(TestRingtone)).outline().disabled(busy).on_click(move |_, _, cx| ringtone_test.update(cx, |app, cx| app.test_call_ringtone(cx))))))
         .child(choices(crate::tr!(Camera), Kind::Camera, &inventory.cameras, &preferences, entity.clone(), edits_disabled, m, cx))
-        .child(group(label(crate::tr!(VideoQuality), m, cx), div().flex().flex_col().gap(m.space_sm())
-            .child(div().flex().flex_wrap().gap(m.space_sm()).children(Preset::ALL.into_iter().map(|preset| {
-                let picked = preset.pick(&modes);
-                let entity = entity.clone();
-                let mut p = preferences.clone();
-                if let Some(mode) = picked { p.camera_mode = mode; }
-                Button::new(gpui::SharedString::from(format!("camera-preset-{}", preset.id())))
-                    .label(preset.label())
-                    .small()
-                    .map(|b| chosen(b, picked.is_some() && picked == Some(preferences.camera_mode)))
-                    .disabled(edits_disabled || picked.is_none())
-                    .on_click(move |_, _, cx| { let p = p.clone(); entity.update(cx, |app, cx| app.save_call_devices(p, cx)); })
-            })).when(custom, |row| row.child(
-                Button::new("camera-preset-custom")
-                    .label(crate::tr!(custom_camera, preferences.camera_mode.width, preferences.camera_mode.height, preferences.camera_mode.fps))
-                    .small()
-                    .map(|b| chosen(b, true))
-                    .disabled(true),
-            )))
-            .child(div().text_size(m.text_small()).text_color(cx.theme().muted_foreground).child(crate::tr!(VideoQualityNote))), m))
-        .child(div().text_size(m.text_small()).child(crate::tr!(requested_camera, preferences.camera_mode.width, preferences.camera_mode.height, preferences.camera_mode.fps)))
-        .child(div().flex().child(Button::new("camera-preview").label(if active { crate::tr!(StopCameraPreview) } else { crate::tr!(PreviewCamera) }).outline().disabled((busy || !ready) && !active).on_click(move |_, _, cx| preview.update(cx, |app, cx| if active { app.cancel_camera_preview(cx); } else { app.start_camera_preview(cx); }))));
+        .child(section(m)
+            .child(group(label(crate::tr!(VideoQuality), m, cx), div().flex().flex_col().gap(m.space_sm())
+                .child(div().flex().flex_wrap().gap(m.space_sm()).children(Preset::ALL.into_iter().map(|preset| {
+                    let picked = preset.pick(&modes);
+                    let entity = entity.clone();
+                    let mut p = preferences.clone();
+                    if let Some(mode) = picked { p.camera_mode = mode; }
+                    Button::new(gpui::SharedString::from(format!("camera-preset-{}", preset.id())))
+                        .label(preset.label())
+                        .small()
+                        .map(|b| chosen(b, picked.is_some() && picked == Some(preferences.camera_mode)))
+                        .disabled(edits_disabled || picked.is_none())
+                        .on_click(move |_, _, cx| { let p = p.clone(); entity.update(cx, |app, cx| app.save_call_devices(p, cx)); })
+                })).when(custom, |row| row.child(
+                    Button::new("camera-preset-custom")
+                        .label(crate::tr!(custom_camera, preferences.camera_mode.width, preferences.camera_mode.height, preferences.camera_mode.fps))
+                        .small()
+                        .map(|b| chosen(b, true))
+                        .disabled(true),
+                )))
+                .child(div().text_size(m.text_small()).text_color(cx.theme().muted_foreground).child(crate::tr!(VideoQualityNote))), m))
+            .child(div().text_size(m.text_small()).child(crate::tr!(requested_camera, preferences.camera_mode.width, preferences.camera_mode.height, preferences.camera_mode.fps)))
+            .child(div().flex().child(Button::new("camera-preview").label(if active { crate::tr!(StopCameraPreview) } else { crate::tr!(PreviewCamera) }).outline().disabled((busy || !ready) && !active).on_click(move |_, _, cx| preview.update(cx, |app, cx| if active { app.cancel_camera_preview(cx); } else { app.start_camera_preview(cx); })))));
     if let Some(image) = app.camera_preview_image(cx) {
         content = content.child(
             img(crate::video::video_image(image))
@@ -342,12 +351,15 @@ pub fn render(
             mode.fps
         )));
     }
-    content = content.child(
-        div()
-            .text_size(m.text_small())
-            .text_color(cx.theme().muted_foreground)
-            .child(app.call_device_status(cx)),
-    );
+    let status = app.call_device_status(cx);
+    if !status.is_empty() {
+        content = content.child(
+            div()
+                .text_size(m.text_small())
+                .text_color(cx.theme().muted_foreground)
+                .child(status),
+        );
+    }
     if velo_speech::supported() && !app.preparing_call(cx) {
         content = content.child(voice_typing(entity.clone(), m, cx));
     }

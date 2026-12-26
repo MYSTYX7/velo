@@ -7,7 +7,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _};
 
-use super::panes::{group, label, setting_card, setting_row};
+use super::panes::{setting_card, setting_row};
 use crate::app::WhatsAppApp;
 use crate::components::ProductIcon;
 use crate::labs::Labs;
@@ -793,8 +793,9 @@ fn experimental_notice(metrics: Metrics, cx: &App) -> AnyElement {
     div()
         .flex()
         .items_start()
-        .gap(metrics.space_md())
-        .p(metrics.space_lg())
+        .gap(metrics.space_lg())
+        .px(metrics.space_xl())
+        .py(metrics.space_lg())
         .rounded(metrics.radius_lg())
         .border_1()
         .border_color(warning.opacity(0.5))
@@ -802,6 +803,9 @@ fn experimental_notice(metrics: Metrics, cx: &App) -> AnyElement {
         .child(
             Icon::new(IconName::TriangleAlert)
                 .size(metrics.icon_small())
+                .flex_shrink_0()
+                // Down to the middle of the title beside it.
+                .mt(metrics.scaled(5.))
                 .text_color(warning),
         )
         .child(
@@ -982,7 +986,6 @@ fn ghost_timer(labs: &Labs, entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &
         .flex_wrap()
         .items_center()
         .gap(metrics.space_md())
-        .px(metrics.space_xl())
         .child(
             div()
                 .text_size(metrics.text_small())
@@ -1170,12 +1173,7 @@ fn messaging(
                 .into_any_element(),
         );
     }
-    group(
-        label(crate::tr!(LabsMessaging), metrics, cx),
-        setting_card(rows, metrics, cx),
-        metrics,
-    )
-    .into_any_element()
+    setting_card(rows, metrics, cx).into_any_element()
 }
 
 /// Automation: every scheduled message, in every chat.
@@ -1240,10 +1238,5 @@ fn automation(
                 .into_any_element(),
         );
     }
-    group(
-        label(crate::tr!(LabsAuto), metrics, cx),
-        setting_card(rows, metrics, cx),
-        metrics,
-    )
-    .into_any_element()
+    setting_card(rows, metrics, cx).into_any_element()
 }
