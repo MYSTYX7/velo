@@ -427,6 +427,8 @@ fn render_row(
                     .any(|(chat, picked)| chat == chat_jid && picked == id)
             };
             let photos = || album.iter().filter_map(|ix| messages.get(*ix));
+            let reaction_faces = app.reaction_faces(chat_jid, msg);
+            let unasked = app.unasked_reactors(&reaction_faces);
             let props = BubbleProps {
                 // How a channel's posts come by their ids is not known.
                 sender_device: (!chat_jid.ends_with("@newsletter"))
@@ -497,15 +499,7 @@ fn render_row(
                     photos().all(|photo| is_selected(&photo.id))
                 },
                 is_preparing: app.is_audio_preparing(message_id),
-                reaction_names: msg
-                    .reactions
-                    .values()
-                    .flatten()
-                    .filter_map(|jid| {
-                        app.reaction_sender_label(jid)
-                            .map(|name| (jid.clone(), name))
-                    })
-                    .collect(),
+                reaction_faces,
             };
 
             let bubble = render_message_bubble(props, entity.clone(), layout, cx);
@@ -526,6 +520,14 @@ fn render_row(
             } else {
                 bubble.into_any_element()
             };
+            if !unasked.is_empty() {
+                let entity = entity.clone();
+                // Deferred until the list releases its read of the app.
+                cx.defer(move |cx| {
+                    entity.update(cx, |app, _| app.demand_reactor_avatars(unasked));
+                });
+            }
+            let app = entity.read(cx);
             if !cx.reduce_motion()
                 && let Some(at) = app.arrivals.start(chat_jid, message_id)
             {

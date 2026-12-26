@@ -30,7 +30,7 @@ mod embedded;
 mod frames;
 mod media;
 pub use media::MediaCache;
-#[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
+#[cfg(test)]
 pub(crate) use media::put_avatar_image;
 pub(crate) use media::{clear_image_sources, get_avatar_image};
 #[cfg(not(target_family = "wasm"))]
