@@ -95,6 +95,37 @@ impl WhatsAppApp {
         }
     }
 
+    /// [`Self::jump_to_message`], and mark the message for a moment.
+    ///
+    /// For a jump the reader asked for. Typing in the search field moves the
+    /// view with every letter, and marking each stop would only flicker.
+    pub(crate) fn point_out_message(&mut self, message_id: &str, cx: &mut Context<Self>) {
+        self.jump_to_message(message_id, cx);
+        let Some(jid) = self.selected_chat_data().map(|chat| chat.jid.clone()) else {
+            return;
+        };
+        let at = wacore::time::Instant::now();
+        self.pointed_out = Some((jid, message_id.to_owned(), at));
+        cx.notify();
+        cx.spawn(async move |entity: WeakEntity<Self>, cx| {
+            cx.background_executor()
+                .timer(crate::motion::POINT_OUT)
+                .await;
+            let _ = entity.update(cx, |app, cx| {
+                // A later jump has its own mark and its own end.
+                if app
+                    .pointed_out
+                    .as_ref()
+                    .is_some_and(|(_, _, marked)| *marked == at)
+                {
+                    app.pointed_out = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Start composing a reply to `message_id`.
     pub fn begin_reply(&mut self, message_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.edit_is_pending() {
@@ -539,5 +570,67 @@ mod tests {
     fn tapping_an_unanswered_option_asks_again() {
         assert_eq!(ballot_after_tap(&[], Some(&[1]), 1, 1), Some(vec![1]));
         assert_eq!(ballot_after_tap(&[1], Some(&[]), 1, 1), Some(vec![]));
+    }
+}
+
+#[cfg(test)]
+mod point_out_tests {
+    use super::*;
+
+    const CHAT: &str = "fixture@example.invalid";
+
+    fn app_with_two_messages(cx: &mut gpui::TestAppContext) -> Entity<WhatsAppApp> {
+        let app = cx.update(|cx| cx.new(WhatsAppApp::new));
+        app.update(cx, |app, _| {
+            let mut chat = Chat::new(CHAT.into());
+            for id in ["first", "second"] {
+                chat.messages.push(ChatMessage::new_incoming(
+                    id.into(),
+                    CHAT.into(),
+                    "Hello".into(),
+                ));
+            }
+            app.chats.push(Arc::new(chat));
+            app.selected_chat = Some(CHAT.into());
+        });
+        app
+    }
+
+    fn marked(app: &Entity<WhatsAppApp>, cx: &gpui::TestAppContext) -> Option<String> {
+        cx.read(|cx| {
+            let (chat, id, _) = app.read(cx).pointed_out.clone()?;
+            assert_eq!(chat, CHAT);
+            Some(id)
+        })
+    }
+
+    #[gpui::test]
+    fn the_quoted_message_is_marked_for_a_moment(cx: &mut gpui::TestAppContext) {
+        let app = app_with_two_messages(cx);
+        app.update(cx, |app, cx| app.reveal_quoted_message("first", cx));
+        assert_eq!(marked(&app, cx).as_deref(), Some("first"));
+
+        cx.executor().advance_clock(crate::motion::POINT_OUT * 2);
+        cx.run_until_parked();
+        assert_eq!(marked(&app, cx), None);
+    }
+
+    #[gpui::test]
+    fn the_first_mark_does_not_end_the_second(cx: &mut gpui::TestAppContext) {
+        let app = app_with_two_messages(cx);
+        app.update(cx, |app, cx| app.point_out_message("first", cx));
+        cx.executor().advance_clock(crate::motion::POINT_OUT / 2);
+        app.update(cx, |app, cx| app.point_out_message("second", cx));
+        cx.executor()
+            .advance_clock(crate::motion::POINT_OUT * 3 / 4);
+        cx.run_until_parked();
+        assert_eq!(marked(&app, cx).as_deref(), Some("second"));
+    }
+
+    #[gpui::test]
+    fn a_quoted_message_that_is_not_here_marks_nothing(cx: &mut gpui::TestAppContext) {
+        let app = app_with_two_messages(cx);
+        app.update(cx, |app, cx| app.reveal_quoted_message("older", cx));
+        assert_eq!(marked(&app, cx), None);
     }
 }
