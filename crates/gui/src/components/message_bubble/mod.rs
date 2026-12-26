@@ -55,8 +55,8 @@ use crate::app::{
     ReplyToMessage, RetryMessage, SelectMessage, ToggleStarredMessage, WhatsAppApp,
     can_delete_sent,
 };
-use crate::components::parts;
 use crate::components::{Avatar, BubbleText, ProductIcon, bubble_status_ticks, render_rich_text};
+use crate::components::{emoji_only, parts};
 use crate::responsive::ResponsiveLayout;
 use crate::theme::{ActiveProductTheme as _, Metrics};
 use crate::utils::format_time_local;
@@ -91,13 +91,17 @@ pub struct BubbleProps {
     /// Resolved while the list holds the app, so rendering never re-enters it.
     pub quoted_sender_is_self: bool,
     /// First message of a run by this author, which is what earns the sender
-    /// name and the wider gap above.
+    /// name.
     pub starts_run: bool,
     /// The sender's picture, by its avatar cache key.
     pub sender_picture: Option<String>,
-    /// Last message of a run by this author, which is the bubble that keeps
-    /// the tight authored corner and, in a group, has the sender's picture.
+    /// Last message of a run by this author, which in a group has the sender's
+    /// picture.
     pub ends_run: bool,
+    /// Whether the bubble meets another of its run above or below. There the
+    /// gap is narrow and the corners are tight.
+    pub meets_above: bool,
+    pub meets_below: bool,
     pub video_player_state: Option<VideoPlayerState>,
     pub video_frame: Option<Arc<RenderImage>>,
     pub decoded_image: Option<RetainedImage>,
@@ -196,7 +200,7 @@ pub fn render_message_bubble(
     let sender_name: Option<SharedString> = (props.is_group && !is_from_me && props.starts_run)
         .then(|| SharedString::from(message.author_label().into_owned()));
     let has_sender_name = sender_name.is_some();
-    let corners = bubble_corners(is_from_me, props.starts_run, props.ends_run, metrics);
+    let corners = bubble_corners(is_from_me, !props.meets_above, !props.meets_below, metrics);
     let group_avatar = props.is_group && !is_from_me;
     let layout = if group_avatar {
         layout.with_sender_avatar()
@@ -208,11 +212,8 @@ pub fn render_message_bubble(
         .as_ref()
         .filter(|_| !crate::labs::hidden_by_delete(&message));
     let lone_media = visible_media.filter(|_| props.album.is_none()).cloned();
-    let sticker_chrome = visible_media
-        .is_some_and(|media| media.media_type == velo_core::MediaType::Sticker)
-        && message.business.is_none()
-        && message.poll.is_none()
-        && content.is_empty();
+    let only_emoji = content.is_only_emoji();
+    let bare = only_emoji || is_lone_sticker(&message);
     let media_flush = message.quoted.is_none()
         && message.business.is_none()
         && visible_media.is_some_and(|media| {
@@ -344,13 +345,13 @@ pub fn render_message_bubble(
                     .into_any_element()
             })
         })
-        .pt(if props.starts_run {
-            metrics.bubble_gap_authored()
-        } else {
+        .pt(if props.meets_above {
             metrics.bubble_gap_grouped()
+        } else {
+            metrics.bubble_gap_authored()
         })
         // What hangs under a bubble needs more air than the gap inside a run.
-        .when(!props.ends_run && (can_retry || has_reactions), |el| {
+        .when(props.meets_below && (can_retry || has_reactions), |el| {
             el.pb(metrics.space_sm())
         })
         .items_end()
@@ -462,8 +463,7 @@ pub fn render_message_bubble(
                             cx,
                         )
                     });
-                    let has_sticker_header =
-                        sticker_chrome && (sender_el.is_some() || quote_el.is_some());
+                    let has_bare_header = bare && (sender_el.is_some() || quote_el.is_some());
 
                     let text_el = (message.poll.is_none() && !content.is_empty()).then(|| {
                         let text_wrap_id: SharedString =
@@ -502,8 +502,9 @@ pub fn render_message_bubble(
                             ))
                     });
                     // A business card has a footer and buttons under its text,
-                    // and the time goes after all of it.
-                    let (card_text, line_text) = if message.business.is_some() {
+                    // and the time goes after all of it. Emoji without a bubble
+                    // have the time under them.
+                    let (own_text, line_text) = if message.business.is_some() || only_emoji {
                         (text_el, None)
                     } else {
                         (None, text_el)
@@ -516,7 +517,7 @@ pub fn render_message_bubble(
                         // With no text beside it the time still ends the row.
                         .justify_end()
                         .gap(metrics.space_md())
-                        .when(media_flush && !sticker_chrome, |el| {
+                        .when(media_flush && !bare, |el| {
                             el.px(metrics.bubble_padding_x()).pt(metrics.space_xs())
                         })
                         .when_some(line_text, |el, text| el.child(text.flex_1()))
@@ -570,7 +571,7 @@ pub fn render_message_bubble(
                             metrics,
                             cx,
                         ))
-                        .when(sticker_chrome, |el| {
+                        .when(bare, |el| {
                             let sticker_meta_selector = sticker_meta_selector.clone();
                             style_bubble_surface(
                                 el.when(cfg!(test), move |el| {
@@ -584,6 +585,10 @@ pub fn render_message_bubble(
                                 props.selected,
                                 cx,
                             )
+                            // A frame around the emoji would be a bubble again.
+                            .when(failed && only_emoji, |el| {
+                                el.border_1().border_color(cx.theme().danger)
+                            })
                         });
 
                     div()
@@ -592,19 +597,19 @@ pub fn render_message_bubble(
                             el.debug_selector(move || bubble_selector.to_string())
                         })
                         .max_w(layout.max_bubble_width())
-                        .when(sticker_chrome, |el| {
+                        .when(bare, |el| {
                             el.when(props.selected, |el| {
                                 el.rounded(metrics.radius_bubble())
                                     .p(metrics.space_xxs())
                                     .bg(cx.theme().primary.opacity(0.18))
                             })
-                            .when(failed, |el| {
+                            .when(failed && !only_emoji, |el| {
                                 el.rounded(metrics.radius_bubble())
                                     .border_1()
                                     .border_color(cx.theme().danger)
                             })
                         })
-                        .when(!sticker_chrome, |el| {
+                        .when(!bare, |el| {
                             // The guarantee, not the fix: whatever a child does
                             // with an unbreakable token, a URL, or a caption, it
                             // is painted inside the bubble or not at all.
@@ -629,28 +634,39 @@ pub fn render_message_bubble(
                         .child(
                             v_flex()
                                 .when_some(picture_width, |el, width| el.w(px(width)))
-                                .gap(if sticker_chrome {
+                                .gap(if bare {
                                     metrics.space_xs()
                                 } else {
                                     metrics.space_md()
                                 })
-                                .when(sticker_chrome && is_from_me, |el| el.items_end())
-                                .when(sticker_chrome && !is_from_me, |el| el.items_start())
+                                .when(bare && is_from_me, |el| el.items_end())
+                                .when(bare && !is_from_me, |el| el.items_start())
                                 .map(|el| {
-                                    if has_sticker_header {
+                                    if has_bare_header {
                                         let sticker_header_selector =
                                             sticker_header_selector.clone();
                                         el.child(
                                             style_bubble_surface(
-                                                rounded_corners(div(), corners)
+                                                div()
                                                     .when(cfg!(test), move |el| {
                                                         el.debug_selector(move || {
                                                             sticker_header_selector.to_string()
                                                         })
                                                     })
                                                     .max_w(layout.max_bubble_width())
-                                                    .px(metrics.bubble_padding_x())
-                                                    .py(metrics.bubble_padding_y()),
+                                                    .map(|el| {
+                                                        // Over emoji it is only the
+                                                        // name, a pill like the time's.
+                                                        if only_emoji {
+                                                            el.rounded_full()
+                                                                .px(metrics.space_md())
+                                                                .py(metrics.space_xxs())
+                                                        } else {
+                                                            rounded_corners(el, corners)
+                                                                .px(metrics.bubble_padding_x())
+                                                                .py(metrics.bubble_padding_y())
+                                                        }
+                                                    }),
                                                 bubble_bg,
                                                 is_from_me,
                                                 props.selected,
@@ -761,7 +777,7 @@ pub fn render_message_bubble(
                                         cx,
                                     )
                                 })
-                                .children(card_text)
+                                .children(own_text)
                                 .children(message.business.as_ref().map(|business| {
                                     business::render_footer(
                                         business,
@@ -831,6 +847,11 @@ pub fn render_message_bubble(
                         metrics,
                         cx,
                     ));
+                    // They overlap a bubble's edge. Without a bubble that is
+                    // where the time is, so they go below it.
+                    let chips = chips.when(bare, |el| {
+                        el.pt(metrics.reaction_overlap() + metrics.space_xs())
+                    });
                     if let Some(at) = props.reaction_at
                         && !cx.reduce_motion()
                     {
@@ -1211,6 +1232,23 @@ fn message_menu(
             menu
         }
     })
+}
+
+/// Whether a message is drawn straight on the conversation, its time in a small
+/// pill: a sticker, or nothing but a few emoji.
+pub(crate) fn is_drawn_without_bubble(message: &ChatMessage) -> bool {
+    is_lone_sticker(message) || emoji_only::of_message(message).is_some()
+}
+
+fn is_lone_sticker(message: &ChatMessage) -> bool {
+    !message.revoked
+        && message.content.is_empty()
+        && message.business.is_none()
+        && message.poll.is_none()
+        && message
+            .media
+            .as_ref()
+            .is_some_and(|media| media.media_type == velo_core::MediaType::Sticker)
 }
 
 /// The corners of one bubble in its run.

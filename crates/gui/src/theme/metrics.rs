@@ -210,6 +210,17 @@ impl Metrics {
         self.text_body() * (f32::from(self.message_scale) / 100.0)
     }
 
+    /// Emoji sent without words, which have no bubble: the more of them, the
+    /// smaller each one. They follow the message copy's zoom.
+    pub fn emoji_alone(&self, count: usize) -> Pixels {
+        let design_px = match count {
+            0 | 1 => 52.0,
+            2 => 44.0,
+            _ => 38.0,
+        };
+        self.scaled(design_px) * (f32::from(self.message_scale) / 100.0)
+    }
+
     /// The scale a window of this size can carry, from the base font the user
     /// asked for.
     ///

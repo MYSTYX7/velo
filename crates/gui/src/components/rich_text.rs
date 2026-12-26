@@ -20,6 +20,7 @@ use gpui::{
 };
 use gpui_component::ActiveTheme as _;
 
+use crate::components::emoji_only::{self, EmojiPicture};
 use crate::components::rich_text_selection::{MessageSelection, SelectableRichText};
 use crate::theme::ActiveProductTheme as _;
 
@@ -61,6 +62,8 @@ pub struct BubbleText {
     link_targets: Arc<[SharedString]>,
     /// `@Name` tokens left after mentions were formatted for display.
     mentions: Arc<[Range<usize>]>,
+    /// The pictures of a message that is only emoji and has no bubble.
+    emoji: Option<Arc<[EmojiPicture]>>,
     business: Option<Arc<super::message_bubble::business::BusinessText>>,
 }
 
@@ -87,6 +90,7 @@ impl BubbleText {
                 links,
                 link_targets,
                 mentions,
+                emoji: None,
                 business: None,
             };
         }
@@ -98,6 +102,7 @@ impl BubbleText {
             links,
             link_targets,
             mentions,
+            emoji: None,
             business: None,
         }
     }
@@ -119,6 +124,7 @@ impl BubbleText {
             });
         }
         let mut parsed = Self::of(&message.content);
+        parsed.emoji = emoji_only::of_message(message).map(Into::into);
         parsed.business = message.business.as_ref().map(|business| {
             Arc::new(super::message_bubble::business::BusinessText::new(
                 &message.id,
@@ -144,6 +150,11 @@ impl BubbleText {
     /// text box at all, because a media message routinely has no caption.
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
+    }
+
+    /// Whether the message is only emoji, drawn large and without a bubble.
+    pub(crate) fn is_only_emoji(&self) -> bool {
+        self.emoji.is_some()
     }
 
     /// The parsed text shown in the bubble, with formatting markers removed.
@@ -202,6 +213,14 @@ fn message_segment(
             .into_any_element();
     }
     if parsed.runs.is_empty() {
+        let metrics = cx.product().metrics;
+        // A single emoji that keeps its bubble, in a reply or a caption, is
+        // still larger than text.
+        let pictures = match &parsed.emoji {
+            Some(emoji) => Some((Arc::clone(emoji), metrics.emoji_alone(emoji.len()))),
+            None => EmojiPicture::bundled(&parsed.text)
+                .map(|emoji| (Arc::from([emoji]), metrics.text_title() * 1.65)),
+        };
         // Keep the cheap plain-text layout while registering the same visible
         // text with GPUI's window selection model.
         let content = SelectableRichText::new(
@@ -212,28 +231,29 @@ fn message_segment(
             Arc::default(),
             selection_key,
             document_order,
-        )
-        .into_any_element();
-        if let Some(index) = super::emoji_grid::glyph_index(&parsed.text) {
+        );
+        if let Some((emoji, size)) = pictures {
             use gpui::{ParentElement as _, Styled as _, div};
-            let size = cx.product().metrics.text_title() * 1.65;
-            // Keep the real grapheme and selection hit target over the artwork.
+            // Keep the real text and selection hit target over the artwork.
             return div()
                 .relative()
-                .size(size)
-                .child(super::emoji_art::glyph(index, size))
+                .flex()
+                .flex_shrink_0()
+                .gap(metrics.space_xs())
+                .children(emoji.iter().map(|emoji| emoji.draw(size)))
                 .child(
                     div()
                         .absolute()
                         .inset_0()
-                        .text_size(size * 0.85)
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_size(size * 0.75)
                         .line_height(size)
-                        .text_color(cx.theme().foreground.opacity(0.))
-                        .child(content),
+                        .child(content.drawn_elsewhere()),
                 )
                 .into_any_element();
         }
-        return content;
+        return content.into_any_element();
     }
 
     let runs = &parsed.runs;

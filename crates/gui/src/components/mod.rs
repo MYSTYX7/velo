@@ -10,6 +10,7 @@ mod command_button;
 mod conversation_search;
 mod emoji_art;
 pub(crate) mod emoji_grid;
+mod emoji_only;
 mod empty_state;
 pub mod file_badge;
 pub mod files_view;

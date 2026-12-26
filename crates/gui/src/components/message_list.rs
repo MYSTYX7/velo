@@ -367,6 +367,8 @@ fn render_row(
             starts_run,
             ends_run,
             album,
+            meets_above,
+            meets_below,
         } => {
             // `ids` is built from these same messages and indexed the same
             // way, so the two are asked for together: a row that cannot find
@@ -475,6 +477,8 @@ fn render_row(
                     .then(|| app.person_picture(&msg.sender))
                     .flatten(),
                 ends_run: *ends_run,
+                meets_above: *meets_above,
+                meets_below: *meets_below,
                 video_player_state: app.video_player_state(message_id),
                 video_frame: app.video_current_frame(message_id),
                 decoded_image,
