@@ -6,6 +6,7 @@
 //! panel's shelves pick the new pack up as soon as it lands.
 
 use super::*;
+use crate::components::parts;
 use crate::components::sticker_import;
 use crate::theme::Metrics;
 use gpui_component::ActiveTheme as _;
@@ -217,32 +218,13 @@ pub(super) fn render_sticker_hub(
     let files = app.clone();
     let link = app.clone();
     let remove = app;
-    div()
-        .id("sticker-hub-modal")
+    parts::dialog_cover("sticker-hub-modal", focus, cx)
         .debug_selector(|| "sticker-hub".into())
-        .track_focus(focus)
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(metrics.space_xxl())
-        .bg(crate::components::parts::scrim(cx).opacity(0.92))
-        .on_scroll(|_, _, cx| cx.stop_propagation())
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(crate::motion::rise_in(
-            div()
+            parts::dialog_card(cx)
                 .id("sticker-hub-card")
-                .w_full()
-                .max_w(metrics.bubble_max_width())
                 .max_h_full()
                 .overflow_y_scroll()
-                .p(metrics.space_xxl())
-                .rounded(metrics.radius_xl())
-                .bg(cx.theme().background)
-                .flex()
-                .flex_col()
-                .gap(metrics.space_lg())
                 .child(
                     div()
                         .flex()
@@ -255,12 +237,7 @@ pub(super) fn render_sticker_hub(
                             .size(metrics.scaled(22.))
                             .text_color(cx.theme().green),
                         )
-                        .child(
-                            div()
-                                .text_size(metrics.text_title())
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("Sticker Hub"),
-                        ),
+                        .child(parts::dialog_title("Sticker Hub", cx)),
                 )
                 .child(
                     div()
@@ -363,7 +340,7 @@ pub(super) fn render_sticker_hub(
                         )
                 }))
                 .child(
-                    div().flex().justify_end().child(
+                    parts::dialog_actions(cx).child(
                         Button::new("sticker-hub-done")
                             .label("Done")
                             .cursor_pointer()

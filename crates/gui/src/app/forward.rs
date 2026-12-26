@@ -7,6 +7,7 @@
 //! is the case people use.
 
 use super::*;
+use crate::components::parts;
 use gpui::{AnyElement, SharedString};
 use gpui_component::ActiveTheme as _;
 use gpui_component::FocusTrapElement as _;
@@ -1055,10 +1056,8 @@ impl WhatsAppApp {
         let showing_form = form.is_some();
 
         let keys = entity.clone();
-        div()
-            .id("forward-modal")
+        parts::dialog_cover("forward-modal", focus, cx)
             .debug_selector(|| "forward-modal".into())
-            .track_focus(focus)
             .capture_key_down(move |event, _, cx| {
                 let step = match event.keystroke.key.as_str() {
                     "down" => 1,
@@ -1068,27 +1067,13 @@ impl WhatsAppApp {
                 cx.stop_propagation();
                 keys.update(cx, |app, cx| app.move_picker_highlight(step, cx));
             })
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(metrics.space_xxl())
-            .bg(crate::components::parts::scrim(cx).opacity(0.6))
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
-                cx.stop_propagation();
-            })
             .child(crate::motion::pop_in(
-                div()
-                    .w_full()
-                    .max_w(metrics.bubble_max_width())
+                // The list runs to the card's edges, so each part keeps its
+                // own padding.
+                parts::dialog_card(cx)
+                    .p_0()
+                    .gap_0()
                     .max_h(gpui::relative(0.8))
-                    .rounded(metrics.radius_xl())
-                    .bg(theme.popover)
-                    .shadow_lg()
-                    .flex()
-                    .flex_col()
                     .overflow_hidden()
                     .child(
                         div()
@@ -1101,13 +1086,7 @@ impl WhatsAppApp {
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .child(
-                                        div()
-                                            .text_size(metrics.text_heading())
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(theme.foreground)
-                                            .child(title),
-                                    )
+                                    .child(parts::dialog_title(title, cx))
                                     .child(
                                         crate::components::parts::icon_button(
                                             "forward-close",

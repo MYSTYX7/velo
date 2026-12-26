@@ -6,6 +6,7 @@
 //! joins anything.
 
 use super::*;
+use crate::components::parts;
 use gpui_component::ActiveTheme as _;
 use gpui_component::Disableable as _;
 use gpui_component::FocusTrapElement as _;
@@ -440,37 +441,11 @@ pub(super) fn render_invite_prompt(
     let can_confirm = prompt.loaded() && !prompt.joining;
     let cancel = app.clone();
     let confirm_app = app.clone();
-    div()
-        .id("invite-prompt-modal")
+    parts::dialog_cover("invite-prompt-modal", focus, cx)
         .debug_selector(|| "invite-prompt-modal".into())
-        .track_focus(focus)
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(metrics.space_xxl())
-        .bg(crate::components::parts::scrim(cx).opacity(0.6))
-        .on_scroll(|_, _, cx| cx.stop_propagation())
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(crate::motion::pop_in(
-            div()
-                .w_full()
-                .max_w(metrics.bubble_max_width())
-                .p(metrics.space_xxl())
-                .rounded(metrics.radius_xl())
-                .bg(cx.theme().popover)
-                .shadow_lg()
-                .flex()
-                .flex_col()
-                .gap(metrics.space_lg())
-                .child(
-                    div()
-                        .text_size(metrics.text_heading())
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(cx.theme().foreground)
-                        .child(title),
-                )
+            parts::dialog_card(cx)
+                .child(parts::dialog_title(title, cx))
                 .child(
                     div()
                         .text_size(metrics.text_body())
@@ -478,11 +453,7 @@ pub(super) fn render_invite_prompt(
                         .child(body),
                 )
                 .child(
-                    div()
-                        .pt(metrics.space_md())
-                        .flex()
-                        .justify_end()
-                        .gap(metrics.space_md())
+                    parts::dialog_actions(cx)
                         .child(
                             Button::new("invite-prompt-cancel")
                                 .label(crate::tr!(Cancel))
