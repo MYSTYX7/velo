@@ -172,6 +172,10 @@ pub struct Chat {
     pub unread_count: u32,
     /// Manually marked unread (WA's `-1` sentinel): badge without a count.
     pub manually_unread: bool,
+    /// Whether one of the unread messages tags this account or answers it.
+    /// Only ever set on a group; the store owns it, like the count.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unread_for_me: bool,
     /// When this chat was pinned, if it is. Pinned chats sort above the rest
     /// of the list; the store owns the timestamp and hydration restores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -301,6 +305,7 @@ impl Chat {
             last_message_time: None,
             unread_count: 0,
             manually_unread: false,
+            unread_for_me: false,
             pinned_at: None,
             pinned_messages: Vec::new(),
             muted_until: None,

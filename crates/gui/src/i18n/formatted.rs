@@ -24,6 +24,8 @@ formatted_catalog! {
     messages_selected(count) => ("{count} selected", "{count} selecionadas");
     unread_chats(count) => ("{count} unread chats", "{count} conversas não lidas");
     unread_messages(count) => ("{count} unread messages", "{count} mensagens não lidas", "{count} अपठित संदेश");
+    mentioned_you(name, text) => ("{name} mentioned you: {text}", "{name} mencionou você: {text}", "{name} ने आपका ज़िक्र किया: {text}");
+    replied_to_you(name, text) => ("{name} replied to you: {text}", "{name} respondeu a você: {text}", "{name} ने आपको जवाब दिया: {text}");
     jump_new_messages(count) => ("{count} new messages", "{count} mensagens novas", "{count} नए संदेश");
     system_default_device(device) => ("{device} (system default)", "{device} (padrão do sistema)");
     requested_camera(width, height, fps) => ("Requested camera mode: {width} × {height} · {fps} FPS", "Modo de câmera solicitado: {width} × {height} · {fps} FPS");

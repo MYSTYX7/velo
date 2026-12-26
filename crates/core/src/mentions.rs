@@ -22,6 +22,19 @@ impl OutgoingMentions {
     }
 }
 
+/// Why a group message is addressed to this account in particular.
+///
+/// A message can be both; the mention is the one that is kept, because it is
+/// the more deliberate of the two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForMe {
+    /// It tags this account by name, or everyone in the group.
+    Mention,
+    /// It answers a message this account sent.
+    Reply,
+}
+
 /// Replace `@<user>` tokens in `text` with the display name for that user.
 ///
 /// `mentions` maps a JID user part to the name to draw, e.g. `("559900000002",

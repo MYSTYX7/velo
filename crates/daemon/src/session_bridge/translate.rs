@@ -95,7 +95,7 @@ impl Bridge {
                 .or(sender_name.as_ref())
                 .cloned()
                 .unwrap_or_else(|| "New WhatsApp message".into());
-            let body = message.preview_text();
+            let body = crate::tray::wording::body(message, sender_name.as_deref());
             crate::tray::deliver(std::sync::Arc::downgrade(&self.hub), chat_jid, title, body);
         }
 

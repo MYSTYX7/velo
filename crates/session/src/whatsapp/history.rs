@@ -849,6 +849,8 @@ impl WhatsAppClient {
         {
             pins.entry(jid).or_default().push((id, preview, expiry));
         }
+        let own_jids = own_jids(client);
+        let groups_waiting = crate::for_me::groups_waiting(chat_store, &entries, &own_jids).await;
         let mut chats: Vec<velo_core::Chat> = Vec::with_capacity(entries.len());
         // Updates whose stored ack says they were watched here. Gathered from
         // the rows as they are read and applied once at the end; see the call
@@ -941,6 +943,7 @@ impl WhatsAppClient {
             // -1 = manually marked unread (WA Web convention); .max(0) above
             // must not silently eat the flag.
             chat.manually_unread = entry.unread_count < 0;
+            chat.unread_for_me = groups_waiting.contains(&entry.jid.to_string());
             chat.last_message_time = entry.last_message_at;
 
             let mut page = pages.remove(&entry.jid.to_string()).unwrap_or_default();
@@ -951,7 +954,9 @@ impl WhatsAppClient {
             }
             let mention_lists = crate::mentions::mention_lists_of(&page);
             let quoted_lists = crate::mentions::quoted_mention_lists_of(&page);
+            let for_me = crate::for_me::for_me_of(&page, &own_jids);
             chat.messages = stored_with_unread_tail(page, chat.unread_count);
+            crate::for_me::mark(&mut chat.messages, for_me);
             crate::mentions::hydrate_mention_lists(
                 client,
                 names,

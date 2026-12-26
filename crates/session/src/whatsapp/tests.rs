@@ -1325,6 +1325,79 @@ async fn direct_group_mention_respects_mute_and_archive() {
     }
 }
 
+/// The mark in the chat list is the store's answer: it is there after a
+/// restart, survives newer messages on top, and goes when the phone reads.
+#[tokio::test]
+async fn a_group_waits_for_us_until_the_message_is_read() {
+    use whatsapp_rust::waproto::whatsapp::message;
+
+    const OWN_LID: &str = "123456789@lid";
+    let (chat_store, client) = test_session("unread-for-me").await;
+    client
+        .persistence_manager()
+        .modify_device(|device| device.lid = Some(OWN_LID.parse().expect("test JID")))
+        .await;
+    let mut context = wa::ContextInfo::default();
+    context.stanza_id = Some("OURS".into());
+    context.participant = Some(OWN_LID.into());
+    let mut body = message::ExtendedTextMessage::default();
+    body.text = Some("yes, at four".into());
+    body.context_info = MessageField::some(context);
+    let mut reply = wa::Message::default();
+    reply.extended_text_message = MessageField::some(body);
+
+    let waiting = async || {
+        let loaded = WhatsAppClient::load_history(&chat_store, &client, &book())
+            .await
+            .expect("history loads");
+        loaded.chats[0].clone()
+    };
+
+    feed(
+        &chat_store,
+        incoming_in(TEST_GROUP, wa::Message::text("a"), "A", 1_700_000_100),
+    )
+    .await;
+    assert!(!waiting().await.unread_for_me);
+
+    feed(
+        &chat_store,
+        incoming_in(TEST_GROUP, reply, "B", 1_700_000_101),
+    )
+    .await;
+    feed(
+        &chat_store,
+        incoming_in(TEST_GROUP, wa::Message::text("c"), "C", 1_700_000_102),
+    )
+    .await;
+    let chat = waiting().await;
+    assert!(chat.unread_for_me);
+    assert!(
+        chat.messages
+            .iter()
+            .all(|m| m.for_me == (m.id == "B").then_some(velo_core::ForMe::Reply))
+    );
+
+    feed(
+        &chat_store,
+        Event::MarkChatAsReadUpdate(
+            wacore::types::events::MarkChatAsReadUpdate::builder()
+                .jid(TEST_GROUP.parse().unwrap())
+                .timestamp(wacore::time::from_secs(1_700_000_110).unwrap())
+                .action(Box::new({
+                    let mut constructed: wa::sync_action_value::MarkChatAsReadAction =
+                        Default::default();
+                    constructed.read = Some(true);
+                    constructed
+                }))
+                .from_full_sync(false)
+                .build(),
+        ),
+    )
+    .await;
+    assert!(!waiting().await.unread_for_me);
+}
+
 /// One inbound message's envelope, spelled out: the same fields [`from`]
 /// builds, without the event around them, for driving the live path directly.
 fn live_info(
@@ -2194,6 +2267,7 @@ fn alias_history_unread_deduplicates_only_matching_messages() {
         location: None,
         link_preview: None,
         album: None,
+        for_me: None,
     };
     let mut chat = Chat::new("111222333444555@lid".to_string());
     chat.messages = vec![message("MSG-A"), message("MSG-B")];
@@ -2243,6 +2317,7 @@ fn watched_updates_come_back_watched() {
         location: None,
         link_preview: None,
         album: None,
+        for_me: None,
     };
     let mut broadcast = Chat::new(velo_core::STATUS_BROADCAST_JID.to_string());
     broadcast.messages = vec![

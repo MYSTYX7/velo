@@ -6,6 +6,8 @@
 //! photos of an album.
 //! VELO_REVIEW_DEVICES marks what messages were sent from: `group`, `direct`,
 //! `info` for Message info, or with VELO_REVIEW_LABS the switch itself.
+//! VELO_REVIEW_MENTIONS=1 puts the "@" mark on the two chats with unread
+//! messages, and in the open chat shows the "@" button once scrolled up.
 use super::*;
 use crate::theme::{self, Preset, ThemeSettings};
 use gpui::{Bounds, WindowBounds, WindowOptions, px, size};
@@ -314,6 +316,17 @@ fn seed_chats(app: &mut WhatsAppApp) {
             );
         }
         chat.unread_count = if i == 1 || i == 4 { 2 } else { 0 };
+        if std::env::var_os("VELO_REVIEW_MENTIONS").is_some() {
+            if chat.unread_count > 0 {
+                chat.is_group = true;
+                chat.unread_for_me = true;
+            }
+            if i == 0 {
+                for message in chat.messages.iter_mut().filter(|m| !m.is_from_me).take(2) {
+                    message.for_me = Some(velo_core::ForMe::Mention);
+                }
+            }
+        }
         app.chats.push(Arc::new(chat));
     }
 }
@@ -1287,6 +1300,15 @@ fn synthetic_desktop() {
                     window,
                     cx,
                 );
+                if std::env::var_os("VELO_REVIEW_MENTIONS").is_some() {
+                    app.for_me_waiting = app
+                        .selected_chat_data()
+                        .into_iter()
+                        .flat_map(|chat| chat.messages.iter())
+                        .filter(|message| message.for_me.is_some())
+                        .map(|message| message.id.clone())
+                        .collect();
+                }
                 if let Ok(mode) = std::env::var("VELO_REVIEW_CHAT") {
                     review_chat_polish(app, window, cx, &mode);
                 }

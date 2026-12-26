@@ -322,7 +322,11 @@ use std::path::PathBuf;
 /// `VotePoll` carry no option to take a vote back. A v56 daemon would refuse
 /// that ballot and never say who voted, and a v56 window would fail to read
 /// the event.
-pub const PROTOCOL_VERSION: u32 = 57;
+///
+/// 58 adds `ChatMessage.for_me` and `Chat.unread_for_me`, which say that a
+/// group message tags this account or answers it. A v57 daemon would never
+/// set either, so the window could not tell such a message from any other.
+pub const PROTOCOL_VERSION: u32 = 58;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

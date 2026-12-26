@@ -124,6 +124,8 @@ pub struct ChatRow {
     pub avatar_key: Option<String>,
     pub timestamp: Option<DateTime<Utc>>,
     pub unread: Unread,
+    /// One of the unread messages tags this account or answers it.
+    pub for_me: bool,
     pub preview: Preview,
     pub pinned: bool,
     pub muted_until: Option<DateTime<Utc>>,
@@ -225,6 +227,7 @@ impl ChatRow {
             } else {
                 Unread::None
             },
+            for_me: chat.unread_for_me && chat.unread_count > 0,
             preview: preview_for(chat, typing, draft, is_own_number),
             pinned: chat.pinned_at.is_some(),
             muted_until: chat.muted_until,
@@ -598,6 +601,24 @@ mod tests {
             Unread::Count(3),
             "a real count wins over the sentinel"
         );
+    }
+
+    #[test]
+    fn a_row_says_when_an_unread_message_is_for_this_account() {
+        let mut group = Chat::new("group@g.us".into());
+        let mut message = ChatMessage::new_incoming(
+            "TAG".into(),
+            "member@example.invalid".into(),
+            "hello".into(),
+        );
+        message.for_me = Some(velo_core::ForMe::Mention);
+        group.add_message(message);
+        assert!(ChatRow::new(&group, None, None, false).for_me);
+        // The mark makes no sound, so a muted group shows it too.
+        group.muted_until = Some(DateTime::<Utc>::MAX_UTC);
+        assert!(ChatRow::new(&group, None, None, false).for_me);
+        group.mark_as_read();
+        assert!(!ChatRow::new(&group, None, None, false).for_me);
     }
 
     #[test]

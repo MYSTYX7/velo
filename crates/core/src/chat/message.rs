@@ -82,6 +82,10 @@ pub struct ChatMessage {
     /// The set of photos this message opens or belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub album: Option<crate::AlbumPart>,
+    /// Set on a group message that tags this account or answers it. Never on
+    /// our own messages, and never in a direct chat, where every message is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub for_me: Option<crate::ForMe>,
 }
 
 /// What a failed message can be sent again as.
@@ -242,6 +246,7 @@ impl ChatMessage {
             location: None,
             link_preview: None,
             album: None,
+            for_me: None,
         }
     }
 
@@ -279,6 +284,7 @@ impl ChatMessage {
             location: None,
             link_preview: None,
             album: None,
+            for_me: None,
         }
     }
 

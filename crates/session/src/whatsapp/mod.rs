@@ -2696,6 +2696,9 @@ impl WhatsAppClient {
             location: velo_chat_store::location_content(base_msg),
             link_preview: velo_chat_store::link_preview(base_msg),
             album: velo_chat_store::album_part(msg),
+            for_me: (info.source.chat.is_group() && !info.source.is_from_me)
+                .then(|| crate::for_me::for_me(msg, &history::own_jids(client)))
+                .flatten(),
         };
 
         if let Some(media) = media_result {
@@ -2775,11 +2778,10 @@ impl WhatsAppClient {
         // message. GUI hydration is paged and can lag this event (or omit an
         // archived chat entirely); its in-memory Chat cannot decide mute or
         // archive policy. Offline drains are history, not new attention.
-        // Explicit mentions only affect the title. Muted conversations never
-        // alert, including when a message mentions this account.
-        let mentions_me = info.source.chat.is_group()
-            && !info.source.is_from_me
-            && crate::mentions::mentions_own_account(Some(msg), &history::own_jids(client));
+        // Muted conversations never alert, including when a message mentions
+        // this account or answers it. The message itself says which of the
+        // two it is, for the front end to word.
+        let mentions_me = chat_message.for_me == Some(velo_core::ForMe::Mention);
         let (
             mut notification_allowed,
             mut notification_title,
@@ -2815,20 +2817,7 @@ impl WhatsAppClient {
                         )
                         .await;
                     let chat_name = (priority > 0).then_some(resolved_name.clone());
-                    let title = if allowed {
-                        if mentions_me {
-                            let group = if priority > 0 {
-                                resolved_name.as_str()
-                            } else {
-                                "group"
-                            };
-                            Some(format!("Mentioned in {group}"))
-                        } else {
-                            (priority > 0).then_some(resolved_name)
-                        }
-                    } else {
-                        None
-                    };
+                    let title = (allowed && priority > 0).then_some(resolved_name);
                     (
                         allowed,
                         title,
@@ -2888,18 +2877,7 @@ impl WhatsAppClient {
                             metadata.archived,
                             mentions_me,
                         );
-                    notification_title = if notification_allowed {
-                        if mentions_me {
-                            Some(format!(
-                                "Mentioned in {}",
-                                chat_name.as_deref().unwrap_or("group")
-                            ))
-                        } else {
-                            chat_name.clone()
-                        }
-                    } else {
-                        None
-                    };
+                    notification_title = notification_allowed.then(|| chat_name.clone()).flatten();
                 }
                 Ok(None) | Err(_) => {
                     notification_allowed = false;

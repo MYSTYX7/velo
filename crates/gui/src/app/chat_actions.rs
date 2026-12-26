@@ -223,6 +223,7 @@ impl WhatsAppApp {
         if let Some(chat) = self.find_chat_mut(&jid) {
             chat.manually_unread = false;
             chat.unread_count = 0;
+            chat.unread_for_me = false;
         }
         self.invalidate_chat_cache();
         cx.notify();

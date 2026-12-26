@@ -115,8 +115,8 @@ pub(super) fn encode_read_ids(ids: &[String]) -> Option<String> {
 /// coverage that a scalar watermark cannot express (both directions of the
 /// same-second ambiguity are lossy without them).
 pub(crate) struct ReadState {
-    pub(super) watermark_ms: i64,
-    pub(super) extra_ids: Vec<String>,
+    pub(crate) watermark_ms: i64,
+    pub(crate) extra_ids: Vec<String>,
 }
 
 impl ReadState {

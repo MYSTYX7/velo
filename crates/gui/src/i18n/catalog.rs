@@ -407,6 +407,7 @@ catalog! {
     ClearSearch => ("Clear search", "Limpar busca");
     NothingUnread => ("Nothing unread", "Nenhuma conversa não lida");
     OneUnreadMessage => ("1 unread message", "1 mensagem não lida");
+    JumpToNextForMe => ("Go to the next message for you", "Ir para a próxima mensagem para você");
     JumpToLatest => ("Jump to the latest message", "Ir para a mensagem mais recente");
     Personal => ("Personal", "Pessoais");
     NoPersonalChats => ("No personal chats", "Nenhuma conversa pessoal");
