@@ -868,6 +868,36 @@ pub(super) mod tests {
         visual.update(|window, cx| window.draw(cx).clear(cx));
     }
 
+    /// A poll says its question in the bar above the message box and in the
+    /// quote that is sent, not an empty line.
+    #[gpui::test]
+    fn a_reply_to_a_poll_quotes_its_question(cx: &mut gpui::TestAppContext) {
+        let (mut visual, app) = connected_app_fixture(cx);
+        visual.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                let mut poll =
+                    velo_core::ChatMessage::new_outgoing("own-poll".into(), String::new());
+                poll.poll = Some(velo_core::PollContent {
+                    question: "Which day?".into(),
+                    options: vec!["Saturday".into(), "Sunday".into()],
+                    selectable_count: 1,
+                    votes: Vec::new(),
+                });
+                app.find_chat_mut("peer@example.invalid")
+                    .unwrap()
+                    .messages
+                    .push(poll);
+                app.begin_reply("own-poll", window, cx);
+                let quote: velo_core::QuotedMessage = app.reply_to.clone().unwrap().into();
+                assert_eq!(quote.preview, "Which day?");
+                assert_eq!(quote.kind, Some(velo_core::QuotedKind::Poll));
+                cx.notify();
+            });
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
     pub(crate) fn connected_app_fixture(
         cx: &mut gpui::TestAppContext,
     ) -> (gpui::VisualTestContext, Entity<WhatsAppApp>) {

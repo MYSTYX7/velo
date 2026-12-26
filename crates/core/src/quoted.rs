@@ -18,8 +18,8 @@ pub struct QuotedMessage {
     pub sender: String,
     /// Display name at the time of quoting.
     pub sender_name: String,
-    /// One line of the original. Empty for a media-only message, where
-    /// [`Self::kind`] is what there is to say.
+    /// One line of the original: its text, or a poll's question. Empty for a
+    /// media-only message, where [`Self::kind`] is what there is to say.
     pub preview: String,
     /// What the original was, when it was not text.
     pub kind: Option<QuotedKind>,
@@ -35,6 +35,7 @@ pub enum QuotedKind {
     Audio,
     Document,
     Sticker,
+    Poll,
 }
 
 impl QuotedKind {
@@ -60,6 +61,7 @@ impl QuotedKind {
             Self::Audio => "Voice message",
             Self::Document => "Document",
             Self::Sticker => "Sticker",
+            Self::Poll => "Poll",
         }
     }
 }
@@ -74,8 +76,15 @@ impl QuotedMessage {
         if !self.preview.is_empty() {
             &self.preview
         } else {
-            self.kind.map(QuotedKind::label).unwrap_or_default()
+            self.kind.map_or("Message", QuotedKind::label)
         }
+    }
+
+    /// Whether the envelope left out what the original said, so the original
+    /// itself has to be asked. A media kind says enough on its own; a poll
+    /// without its question does not.
+    pub fn lacks_original(&self) -> bool {
+        self.preview.trim().is_empty() && matches!(self.kind, None | Some(QuotedKind::Poll))
     }
 }
 
@@ -119,7 +128,15 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_original_summarises_to_nothing_rather_than_panicking() {
-        assert_eq!(quoted("", None).summary(), "");
+    fn an_unknown_original_is_still_called_a_message() {
+        assert_eq!(quoted("", None).summary(), "Message");
+    }
+
+    #[test]
+    fn only_a_quote_that_says_nothing_asks_for_its_original() {
+        assert!(quoted("", None).lacks_original());
+        assert!(quoted(" ", Some(QuotedKind::Poll)).lacks_original());
+        assert!(!quoted("Which day?", Some(QuotedKind::Poll)).lacks_original());
+        assert!(!quoted("", Some(QuotedKind::Image)).lacks_original());
     }
 }

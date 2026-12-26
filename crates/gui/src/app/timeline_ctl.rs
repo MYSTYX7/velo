@@ -139,7 +139,7 @@ impl WhatsAppApp {
                 .map(str::to_owned)
                 .unwrap_or_else(|| chat.name.clone())
         };
-        let preview = message.content.clone();
+        let (preview, kind) = message.quoted_body();
 
         // `sender` is sent as the quote's participant, so it has to be a JID.
         // A message this window composed carries the literal `"Me"` — that is
@@ -161,10 +161,7 @@ impl WhatsAppApp {
             sender_name,
             sender_is_self: message.is_from_me,
             preview,
-            kind: message
-                .media
-                .as_ref()
-                .and_then(|media| velo_core::QuotedKind::of(&media.media_type)),
+            kind,
         };
 
         self.reply_to = Some(draft.clone());

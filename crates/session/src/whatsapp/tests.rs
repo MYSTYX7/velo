@@ -2139,6 +2139,94 @@ async fn starred_and_pending_media_reads_project_rehydrated_quotes() {
     assert_eq!(quote.kind, Some(velo_core::QuotedKind::Image));
 }
 
+/// A reply that names a poll and leaves its question out reads the question
+/// after a restart, and says so once the poll is deleted.
+#[tokio::test]
+async fn a_reply_to_a_poll_quotes_the_stored_question_after_a_restart() {
+    let store = SqliteStore::open("file:velo-session-quoted-poll?mode=memory&cache=shared")
+        .await
+        .expect("in-memory store");
+    store
+        .database()
+        .provision_device(store.device_id())
+        .await
+        .expect("seed device parent");
+    let poll = |question: Option<&str>| {
+        let mut constructed: wa::Message = Default::default();
+        constructed.poll_creation_message_v3 = MessageField::some({
+            let mut constructed: wa::message::PollCreationMessage = Default::default();
+            constructed.name = question.map(str::to_owned);
+            constructed
+        });
+        constructed
+    };
+    let reply = {
+        let mut constructed: wa::Message = Default::default();
+        constructed.extended_text_message = MessageField::some({
+            let mut constructed: wa::message::ExtendedTextMessage = Default::default();
+            constructed.text = Some("Sunday".into());
+            constructed.context_info = MessageField::some({
+                let mut constructed: wa::ContextInfo = Default::default();
+                constructed.stanza_id = Some("P".into());
+                constructed.participant = Some(TEST_PEER.into());
+                constructed.quoted_message = MessageField::some(poll(None));
+                constructed
+            });
+            constructed
+        });
+        constructed
+    };
+    let revoke = {
+        let mut constructed: wa::Message = Default::default();
+        constructed.protocol_message = MessageField::some({
+            let mut constructed: wa::message::ProtocolMessage = Default::default();
+            constructed.r#type = Some(wa::message::protocol_message::Type::REVOKE);
+            constructed.key = MessageField::some({
+                let mut constructed: wa::MessageKey = Default::default();
+                constructed.id = Some("P".into());
+                constructed.from_me = Some(true);
+                constructed
+            });
+            constructed
+        });
+        constructed
+    };
+
+    let chat_store = ChatStore::new(&store).await.expect("chat store");
+    for (message, id, at) in [
+        (poll(Some("Which day?")), "P", 1_700_000_000),
+        (reply, "R", 1_700_000_060),
+    ] {
+        chat_store
+            .handler()
+            .handle_event(Arc::new(incoming(message, id, at)));
+    }
+    chat_store.flush().await.expect("store poll and reply");
+    drop(chat_store);
+
+    let chat: Jid = TEST_PEER.parse().expect("test JID");
+    let quote_of_reply = async |chat_store: &ChatStore| {
+        let row = chat_store.message(&chat, "R").await.expect("read");
+        super::convert::stored_to_chat_message(row.expect("reply"))
+            .quoted
+            .expect("projected quote")
+    };
+    let chat_store = ChatStore::new(&store).await.expect("reopened chat store");
+    let quote = quote_of_reply(&chat_store).await;
+    assert_eq!(quote.message_id, "P");
+    assert_eq!(quote.preview, "Which day?");
+    assert_eq!(quote.kind, Some(velo_core::QuotedKind::Poll));
+
+    chat_store
+        .handler()
+        .handle_event(Arc::new(incoming(revoke, "D", 1_700_000_120)));
+    chat_store.flush().await.expect("store deletion");
+    let quote = quote_of_reply(&chat_store).await;
+    assert_eq!(quote.message_id, "P");
+    assert_eq!(quote.preview, velo_core::DELETED_PLACEHOLDER);
+    assert_eq!(quote.kind, None);
+}
+
 async fn test_session(name: &str) -> (Arc<ChatStore>, Arc<Client>) {
     let (chat_store, bot) = test_bot(name).await;
     (chat_store, bot.client())

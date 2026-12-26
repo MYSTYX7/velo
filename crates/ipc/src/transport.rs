@@ -333,6 +333,7 @@ use std::path::PathBuf;
 /// 60 adds `CompletePollVotes`, and answers `VotePoll` once the vote is cast
 /// or has failed instead of when it is taken. A v59 daemon would refuse the
 /// first, and a v59 window would never learn that a vote did not go through.
+/// It also adds `QuotedKind::Poll`, which v59 cannot read.
 pub const PROTOCOL_VERSION: u32 = 60;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.

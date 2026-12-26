@@ -23,10 +23,11 @@ pub fn quoted_from(message: &wa::Message) -> Option<QuotedMessage> {
     // reply to something large, carries the linkage without the original.
     // Dropping the whole quote there left the reply drawn as an ordinary
     // message, with nothing to say it was a reply and nowhere to jump to.
-    let base = context
+    let (preview, kind) = context
         .quoted_message
         .as_option()
-        .map(velo_chat_store::normalized_message);
+        .map(quoted_body)
+        .unwrap_or_default();
 
     let sender = context.participant.clone().unwrap_or_default();
     Some(QuotedMessage {
@@ -37,20 +38,64 @@ pub fn quoted_from(message: &wa::Message) -> Option<QuotedMessage> {
         // know the current name rather than the one at quoting time.
         sender_name: String::new(),
         sender,
-        preview: base
-            .and_then(|base| {
-                velo_chat_store::business_content(base)
-                    .map(|b| b.summary())
-                    .or_else(|| velo_chat_store::sticker_pack_text(base))
-                    .or_else(|| {
-                        base.text_content()
-                            .or_else(|| base.get_caption())
-                            .map(str::to_owned)
-                    })
-            })
-            .unwrap_or_default(),
-        kind: base.and_then(quoted_kind),
+        preview,
+        kind,
     })
+}
+
+/// What a quote says about its original: one text and its kind.
+///
+/// The text is what the bubble and the chat list say of the same message. It
+/// is empty where the kind says it all, and where the envelope carries no
+/// original or a poll without its question, which the stored original
+/// answers.
+pub(crate) fn quoted_body(original: &wa::Message) -> (String, Option<QuotedKind>) {
+    use velo_chat_store::MessageKind;
+    use wa::message::protocol_message::Type as ProtocolType;
+
+    let base = velo_chat_store::normalized_message(original);
+    if base
+        .protocol_message
+        .as_option()
+        .is_some_and(|protocol| protocol.r#type == Some(ProtocolType::REVOKE))
+    {
+        return (velo_core::DELETED_PLACEHOLDER.to_owned(), None);
+    }
+
+    let kind = quoted_kind(base);
+    let written = |text: &String| !text.trim().is_empty();
+    let text = velo_chat_store::business_content(base)
+        .map(|b| b.summary())
+        .filter(written)
+        .or_else(|| velo_chat_store::sticker_pack_text(base))
+        .or_else(|| base.text_content().map(str::to_owned).filter(written))
+        .or_else(|| base.get_caption().map(str::to_owned).filter(written))
+        .or_else(|| velo_chat_store::shared_contacts_text(base).filter(written))
+        .or_else(|| velo_chat_store::location_text(base).filter(written))
+        .or_else(|| {
+            velo_chat_store::poll_creation_message(base)
+                .and_then(|poll| poll.name.clone())
+                .filter(written)
+        });
+    if let Some(text) = text {
+        return (text, kind);
+    }
+    if kind.is_some() || whatsapp_rust::waproto::codec::message_encoded_len(base) == 0 {
+        return (String::new(), kind);
+    }
+    // Unwrapping stops at a view-once envelope only when it came empty.
+    let view_once = base.view_once_message.is_set()
+        || base.view_once_message_v2.is_set()
+        || base.view_once_message_v2_extension.is_set();
+    let stored_as = if view_once {
+        MessageKind::ViewOnce
+    } else {
+        MessageKind::of(base)
+    };
+    (
+        velo_chat_store::message_fallback(&stored_as).to_owned(),
+        None,
+    )
 }
 
 /// The `ContextInfo` on whichever body carries it.
@@ -111,8 +156,10 @@ fn quoted_kind(message: &wa::Message) -> Option<QuotedKind> {
         Some(QuotedKind::Audio)
     } else if message.document_message.is_set() {
         Some(QuotedKind::Document)
-    } else if message.sticker_message.is_set() {
+    } else if message.sticker_message.is_set() || message.lottie_sticker_message.is_set() {
         Some(QuotedKind::Sticker)
+    } else if velo_chat_store::poll_creation_message(message).is_some() {
+        Some(QuotedKind::Poll)
     } else {
         None
     }
@@ -243,5 +290,205 @@ mod tests {
         let quoted = quoted_from(&message).unwrap();
         assert_eq!(quoted.kind, Some(QuotedKind::Image));
         assert_eq!(quoted.summary(), "Photo");
+    }
+
+    fn poll(question: Option<&str>) -> message::PollCreationMessage {
+        let mut poll = message::PollCreationMessage::default();
+        poll.name = question.map(str::to_owned);
+        poll
+    }
+
+    /// Every kind a quote can hold, with the line the quote bar draws.
+    #[test]
+    fn no_kind_of_original_leaves_the_quote_empty() {
+        fn quoting(fill: impl FnOnce(&mut wa::Message)) -> wa::Message {
+            let mut original = wa::Message::default();
+            fill(&mut original);
+            original
+        }
+        let inside = |original: wa::Message| {
+            let mut wrapper = message::FutureProofMessage::default();
+            wrapper.message = buffa::MessageField::some(original);
+            buffa::MessageField::some(wrapper)
+        };
+        let photo = || {
+            quoting(|m| {
+                m.image_message = buffa::MessageField::some(message::ImageMessage::default())
+            })
+        };
+
+        let cases: Vec<(&str, wa::Message, Option<QuotedKind>, &str)> = vec![
+            (
+                "text",
+                quoting(|m| m.conversation = Some("ping".into())),
+                None,
+                "ping",
+            ),
+            ("photo", photo(), Some(QuotedKind::Image), "Photo"),
+            (
+                "video",
+                quoting(|m| m.video_message = buffa::MessageField::some(Default::default())),
+                Some(QuotedKind::Video),
+                "Video",
+            ),
+            (
+                "video note",
+                quoting(|m| m.ptv_message = buffa::MessageField::some(Default::default())),
+                Some(QuotedKind::Video),
+                "Video",
+            ),
+            (
+                "voice",
+                quoting(|m| m.audio_message = buffa::MessageField::some(Default::default())),
+                Some(QuotedKind::Audio),
+                "Voice message",
+            ),
+            (
+                "document without a caption",
+                quoting(|m| m.document_message = buffa::MessageField::some(Default::default())),
+                Some(QuotedKind::Document),
+                "Document",
+            ),
+            (
+                "sticker",
+                quoting(|m| m.sticker_message = buffa::MessageField::some(Default::default())),
+                Some(QuotedKind::Sticker),
+                "Sticker",
+            ),
+            (
+                "poll",
+                quoting(|m| {
+                    m.poll_creation_message_v3 = buffa::MessageField::some(poll(Some("Which day?")))
+                }),
+                Some(QuotedKind::Poll),
+                "Which day?",
+            ),
+            (
+                "first poll format",
+                quoting(|m| {
+                    m.poll_creation_message = buffa::MessageField::some(poll(Some("Which day?")))
+                }),
+                Some(QuotedKind::Poll),
+                "Which day?",
+            ),
+            (
+                "poll without its question",
+                quoting(|m| m.poll_creation_message_v3 = buffa::MessageField::some(poll(None))),
+                Some(QuotedKind::Poll),
+                "Poll",
+            ),
+            (
+                "contact",
+                quoting(|m| {
+                    m.contact_message = buffa::MessageField::some({
+                        let mut contact = message::ContactMessage::default();
+                        contact.display_name = Some("Ana".into());
+                        contact
+                    })
+                }),
+                None,
+                "Ana",
+            ),
+            (
+                "location",
+                quoting(|m| m.location_message = buffa::MessageField::some(Default::default())),
+                None,
+                "Location",
+            ),
+            (
+                "live location",
+                quoting(|m| {
+                    m.live_location_message = buffa::MessageField::some(Default::default())
+                }),
+                None,
+                "Live location",
+            ),
+            (
+                "album",
+                quoting(|m| m.album_message = buffa::MessageField::some(Default::default())),
+                None,
+                "Photo album",
+            ),
+            (
+                "event",
+                quoting(|m| m.event_message = buffa::MessageField::some(Default::default())),
+                None,
+                "Event. Open it in WhatsApp on your phone.",
+            ),
+            (
+                "group invitation",
+                quoting(|m| m.group_invite_message = buffa::MessageField::some(Default::default())),
+                None,
+                "Group invitation. Open it in WhatsApp on your phone.",
+            ),
+            (
+                "product",
+                quoting(|m| m.product_message = buffa::MessageField::some(Default::default())),
+                None,
+                "Product. Open it in WhatsApp on your phone.",
+            ),
+            (
+                "view once",
+                quoting(|m| m.view_once_message_v2 = inside(photo())),
+                Some(QuotedKind::Image),
+                "Photo",
+            ),
+            (
+                "deleted",
+                quoting(|m| {
+                    m.protocol_message = buffa::MessageField::some({
+                        let mut revoke = message::ProtocolMessage::default();
+                        revoke.r#type = Some(message::protocol_message::Type::REVOKE);
+                        revoke
+                    })
+                }),
+                None,
+                velo_core::DELETED_PLACEHOLDER,
+            ),
+            (
+                "a kind nobody here knows",
+                quoting(|m| {
+                    m.call = buffa::MessageField::some({
+                        let mut call = message::Call::default();
+                        call.call_key = Some(vec![1]);
+                        call
+                    })
+                }),
+                None,
+                "This message is not supported yet. Open it in WhatsApp on your phone.",
+            ),
+            ("nothing", wa::Message::default(), None, "Message"),
+        ];
+        for (what, original, kind, line) in cases {
+            let message = text_reply({
+                let mut constructed: wa::ContextInfo = Default::default();
+                constructed.stanza_id = Some("ORIGINAL".to_string());
+                constructed.quoted_message = buffa::MessageField::some(original);
+                constructed
+            });
+            let quoted = quoted_from(&message).expect(what);
+            assert_eq!(quoted.kind, kind, "{what}");
+            assert_eq!(quoted.summary(), line, "{what}");
+        }
+    }
+
+    /// Lists, buttons and templates have words of their own, or say that
+    /// there are none; either way the line under the name is not empty.
+    #[test]
+    fn a_quoted_business_message_is_never_an_empty_line() {
+        let empties: [fn(&mut wa::Message); 6] = [
+            |m| m.list_message = buffa::MessageField::some(Default::default()),
+            |m| m.list_response_message = buffa::MessageField::some(Default::default()),
+            |m| m.buttons_message = buffa::MessageField::some(Default::default()),
+            |m| m.buttons_response_message = buffa::MessageField::some(Default::default()),
+            |m| m.template_message = buffa::MessageField::some(Default::default()),
+            |m| m.interactive_message = buffa::MessageField::some(Default::default()),
+        ];
+        for (place, fill) in empties.into_iter().enumerate() {
+            let mut original = wa::Message::default();
+            fill(&mut original);
+            let (text, _) = quoted_body(&original);
+            assert!(!text.trim().is_empty(), "business message {place}");
+        }
     }
 }

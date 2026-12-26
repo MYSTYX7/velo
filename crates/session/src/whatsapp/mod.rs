@@ -2747,6 +2747,28 @@ impl WhatsAppClient {
                 crate::mentions::apply_to(&quoted_names, std::mem::take(&mut quoted.preview));
         }
 
+        // A reply may name its original and not say what it was, or call it a
+        // poll and leave the question out. The stored original knows.
+        if let Some(quoted) = chat_message.quoted.as_mut()
+            && quoted.lacks_original()
+            && let Some(store) = names.chat_store()
+            && let Ok(Some(original)) = store.message(&info.source.chat, &quoted.message_id).await
+        {
+            let mentioned = crate::mentions::resolve_for(
+                client,
+                names,
+                original
+                    .message
+                    .as_deref()
+                    .map(velo_chat_store::normalized_message),
+                None,
+            )
+            .await;
+            let original = sends::quote_of(original);
+            quoted.preview = crate::mentions::apply_to(&mentioned, original.preview);
+            quoted.kind = original.kind.or(quoted.kind);
+        }
+
         Self::hydrate_quoted_authors(client, names, std::slice::from_mut(&mut chat_message)).await;
 
         // Keyed by the LID where the pair is known, so the same user doesn't

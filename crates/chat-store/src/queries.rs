@@ -1550,11 +1550,14 @@ fn hydrate_quotes(
             ) else {
                 continue;
             };
-            let Some(bytes) = parent.proto.as_deref() else {
-                continue;
-            };
-            let Ok(parent_msg) = decode_storage_proto(bytes, parent.codec) else {
-                continue;
+            let parent_msg = match parent.proto.as_deref() {
+                Some(bytes) => match decode_storage_proto(bytes, parent.codec) {
+                    Ok(message) => message,
+                    Err(_) => continue,
+                },
+                // Its words are gone for good, and the quote says so.
+                None if parent.revoked => crate::storage_proto::deleted_original(),
+                None => continue,
             };
             if let Some(message) = messages
                 .get_mut(need.idx)
