@@ -95,6 +95,24 @@ impl WhatsAppApp {
         }
     }
 
+    /// Keep what the last layout of `jid`'s timeline said about its newest
+    /// message: whether it is out of view, which is when the button back to it
+    /// shows.
+    pub(crate) fn note_away_from_latest(&mut self, jid: &str, away: bool, cx: &mut Context<Self>) {
+        // The reader may have opened another chat since that layout.
+        if self.away_from_latest == away || self.selected_chat.as_deref() != Some(jid) {
+            return;
+        }
+        self.away_from_latest = away;
+        if !away {
+            self.jump_new_count = 0;
+            if let Some(chat) = self.find_chat(jid) {
+                self.latest_seen_messages = chat.messages.len();
+            }
+        }
+        cx.notify();
+    }
+
     /// Start composing a reply to `message_id`.
     pub fn begin_reply(&mut self, message_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.edit_is_pending() {
@@ -539,5 +557,147 @@ mod tests {
     fn tapping_an_unanswered_option_asks_again() {
         assert_eq!(ballot_after_tap(&[], Some(&[1]), 1, 1), Some(vec![1]));
         assert_eq!(ballot_after_tap(&[1], Some(&[]), 1, 1), Some(vec![]));
+    }
+}
+
+#[cfg(test)]
+mod jump_button_tests {
+    use super::*;
+
+    const JID: &str = "peer@example.invalid";
+
+    /// A window on a chat of `count` messages, the last `unread` of them
+    /// unread. Every message of ours has a reaction.
+    fn open_chat(
+        cx: &mut gpui::TestAppContext,
+        count: usize,
+        unread: usize,
+    ) -> (gpui::VisualTestContext, Entity<WhatsAppApp>) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::theme::init(cx);
+            init_app_bindings(cx);
+        });
+        let mut app_entity = None;
+        let window = cx.open_window(gpui::size(gpui::px(1000.), gpui::px(800.)), |window, cx| {
+            let app = cx.new(|cx| {
+                let mut app = WhatsAppApp::new(cx);
+                app.app_state = AppState::Connected;
+                app.destination = Destination::Chats;
+                let mut chat = Chat::new(JID.into());
+                chat.name = "Test chat".into();
+                let now = wacore::time::now_utc();
+                for i in 0..count {
+                    let id = format!("message-{i}");
+                    let body = format!("Message number {i}");
+                    let mut message = if i >= count - unread {
+                        ChatMessage::new_incoming(id, JID.into(), body)
+                    } else {
+                        let mut own = ChatMessage::new_outgoing(id, body);
+                        own.reactions.insert("👍".into(), vec![JID.into()]);
+                        own.is_read = true;
+                        own
+                    };
+                    message.timestamp = now - chrono::TimeDelta::seconds((count - i) as i64);
+                    chat.messages.push(message);
+                }
+                chat.unread_count = unread as u32;
+                app.chats.push(Arc::new(chat));
+                app
+            });
+            app_entity = Some(app.clone());
+            gpui_component::Root::new(app, window, cx)
+        });
+        let app = app_entity.unwrap();
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        settle(&mut cx);
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.select_chat(JID.into(), ChatOpen::ToCompose, window, cx);
+            });
+        });
+        settle(&mut cx);
+        (cx, app)
+    }
+
+    /// Draw until what a layout noted has been drawn as well.
+    fn settle(cx: &mut gpui::VisualTestContext) {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        cx.run_until_parked();
+    }
+
+    fn scroll_to_row(cx: &mut gpui::VisualTestContext, app: &Entity<WhatsAppApp>, item_ix: usize) {
+        app.update(cx, |app, cx| {
+            app.message_list.scroll_to(gpui::ListOffset {
+                item_ix,
+                offset_in_item: gpui::px(0.),
+            });
+            cx.notify();
+        });
+        settle(cx);
+    }
+
+    #[gpui::test]
+    fn the_button_stands_clear_of_reactions_and_ticks(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = open_chat(cx, 60, 0);
+        assert!(cx.debug_bounds("jump-to-latest").is_none());
+
+        scroll_to_row(&mut cx, &app, 20);
+        let button = cx
+            .debug_bounds("jump-to-latest")
+            .expect("the newest message is out of view");
+        assert_eq!(button.size.width, button.size.height);
+        // The ticks are inside the bubble, further from the edge than this.
+        let reaction = cx
+            .debug_bounds("reaction-chip-message-22-0")
+            .expect("a message near the top of the view");
+        assert!(
+            reaction.right() <= button.left(),
+            "{reaction:?} is under {button:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn opening_at_the_unread_mark_shows_no_button_when_everything_fits(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (mut cx, app) = open_chat(cx, 4, 2);
+        assert!(cx.debug_bounds("jump-to-latest").is_none());
+        assert!(!cx.read(|cx| app.read(cx).away_from_latest));
+    }
+
+    #[gpui::test]
+    fn opening_at_the_unread_mark_counts_what_is_below(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = open_chat(cx, 60, 40);
+        assert!(cx.debug_bounds("jump-to-latest").is_some());
+        assert!(cx.debug_bounds("jump-to-latest-count").is_some());
+        assert_eq!(cx.read(|cx| app.read(cx).jump_badge_count()), 40);
+
+        app.update(&mut cx, |app, cx| app.jump_to_latest(cx));
+        settle(&mut cx);
+        assert!(cx.debug_bounds("jump-to-latest").is_none());
+    }
+
+    #[gpui::test]
+    fn the_button_goes_once_the_newest_message_shows(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = open_chat(cx, 60, 0);
+        for (row, shown) in [(20, true), (59, false), (30, true)] {
+            scroll_to_row(&mut cx, &app, row);
+            assert_eq!(cx.debug_bounds("jump-to-latest").is_some(), shown);
+        }
+    }
+
+    /// Most of the rows on the way have never been measured.
+    #[gpui::test]
+    fn the_button_reaches_the_newest_message_of_a_long_chat(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = open_chat(cx, 400, 0);
+        scroll_to_row(&mut cx, &app, 20);
+        app.update(&mut cx, |app, cx| app.jump_to_latest(cx));
+        settle(&mut cx);
+        assert!(cx.debug_bounds("jump-to-latest").is_none());
+        assert!(cx.debug_bounds("reaction-chip-message-399-0").is_some());
     }
 }

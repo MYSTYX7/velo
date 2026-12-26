@@ -48,6 +48,27 @@ pub fn new_timeline_state(item_count: usize, metrics: Metrics) -> ListState {
     )
 }
 
+/// Whether any of the newest message, which is `row`, can be seen.
+///
+/// Asked of the rows as they were laid out. `gap` is the list's own padding
+/// above its first row, and `underlap` is how much of its foot lies behind the
+/// message box, where a row is laid out but cannot be read.
+fn newest_in_view(
+    state: &ListState,
+    row: usize,
+    gap: gpui::Pixels,
+    underlap: gpui::Pixels,
+) -> bool {
+    // A list resting at its foot reports the row past its last one.
+    if state.logical_scroll_top().item_ix >= row {
+        return true;
+    }
+    // A row too far below to have been measured has no bounds.
+    state
+        .bounds_for_item(row)
+        .is_some_and(|bounds| bounds.top() + gap < state.viewport_bounds().bottom() - underlap)
+}
+
 /// The chat's wallpaper, as a layer under the timeline and the message box.
 ///
 /// Both stand on one sheet of it: the box grows with a reply, a long draft or
@@ -154,6 +175,10 @@ pub fn render_message_list(
     let painted_media = std::rc::Rc::clone(&media_hits);
     let media_entity = entity.clone();
     let media_chat = chat_jid.clone();
+    let list_gap = layout.conversation_gap();
+    let newest_row = items
+        .iter()
+        .rposition(|item| matches!(item, TimelineItem::Message { .. }));
 
     div()
         .flex_1()
@@ -161,6 +186,17 @@ pub fn render_message_list(
         .relative()
         .overflow_hidden()
         .on_children_prepainted(move |_, _, cx| {
+            // After every layout rather than on scrolling alone: opening a
+            // chat, a new message and a resized window move the foot too.
+            let away = newest_row
+                .is_some_and(|row| !newest_in_view(&media_state, row, list_gap, underlap));
+            if media_entity.read(cx).away_from_latest != away {
+                let entity = media_entity.clone();
+                let jid = media_chat.clone();
+                cx.defer(move |cx| {
+                    entity.update(cx, |app, cx| app.note_away_from_latest(&jid, away, cx))
+                });
+            }
             if !media_entity
                 .read(cx)
                 .media_cache()
