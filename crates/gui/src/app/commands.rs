@@ -422,6 +422,8 @@ impl WhatsAppApp {
             || self.cancel_message_delete(cx)
             || self.cancel_selection(cx)
             || self.close_message_info(cx)
+            || self.close_reactors(cx)
+            || self.close_poll_votes(cx)
             || self.close_command_palette(cx)
             || self.close_poll_composer(cx)
             || self.close_camera_capture(cx)
@@ -708,6 +710,30 @@ impl WhatsAppApp {
         });
     }
 
+    /// Choose what an ordinary theme's window is made of.
+    pub fn set_window_material(
+        &mut self,
+        material: crate::theme::window_material::WindowMaterial,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.update(cx, |settings, cx| {
+            settings.set_window_material(material, window, cx)
+        });
+    }
+
+    /// Choose how much of the window that material shows in.
+    pub fn set_see_through(
+        &mut self,
+        reach: crate::theme::window_material::SeeThrough,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.update(cx, |settings, cx| {
+            settings.set_see_through(reach, window, cx)
+        });
+    }
+
     pub fn set_theme_motion(
         &mut self,
         motion: crate::motion::MotionLevel,
@@ -738,6 +764,18 @@ impl WhatsAppApp {
     ) {
         self.settings.update(cx, |settings, cx| {
             settings.set_wallpaper(wallpaper, window, cx)
+        });
+    }
+
+    /// How large the drawings of a doodle wallpaper are.
+    pub fn set_doodle_size(
+        &mut self,
+        size: crate::theme::doodle::DoodleSize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.update(cx, |settings, cx| {
+            settings.set_doodle_size(size, window, cx)
         });
     }
 

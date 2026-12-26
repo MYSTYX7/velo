@@ -8,6 +8,28 @@ Every release, newest first. The full notes, with downloads, are on the
 - Voice typing. Press the new icon beside the message box and speak, and your words appear as you say them. Press Enter to finish, read it over, then send. Escape takes the words back.
 - Your voice is turned into text on your own computer and is not sent anywhere. The first use downloads a voice model of about 560 MB. Pick your language there or in Settings → Audio & video, where you can also remove the model.
 - Voice typing uses up to about 1 GB of memory while you speak, half of which your system can take back when it needs it, and none when you don't. On Intel and AMD it needs a processor from about 2015 or later.
+- Locations people send you show as a card with the place, its address and an "Open in maps" button that opens your browser.
+- Links show a preview with the page's title, description and picture. When you type a link, Velo opens that site to make the preview, and you can send without it or turn previews off in Settings → Privacy. Links you receive are never opened for this.
+- Photos sent together show as one album. Click a photo to view it full size and step through the rest.
+- Double-click the space beside a message to reply to it. Thanks to @ok-rupesh. (#51)
+- Photos, videos and files can save by themselves. Choose which in Settings → Storage & media. All of it is off until you turn it on. Thanks to @ok-rupesh. (#51)
+- Stickers are smaller and sit in the chat without a bubble. Thanks to @ok-rupesh. (#51)
+- Message info shows who has seen a message, and when. (#55)
+- See who reacted. Emoji are larger, with small pictures of the people beside them, and the message menu opens the full list. Thanks to @wachi35676. (#68)
+- Polls show their results, who voted for what, and let you pick more than one answer where the poll allows it. Votes are still there after a restart. Thanks to @wachi35676. (#70)
+- People in a group have their picture beside their messages, in the member list and when you mention someone. Thanks to @wachi35676. (#72)
+- Messages one person sends in a row read as one group. Thanks to @wachi35676. (#67)
+- The quote in a reply has its coloured bar and lines up with the message. Thanks to @wachi35676. (#65)
+- In a group, ticks turn blue once everyone has read the message, as in WhatsApp. Before, the first person was enough. Thanks to @wachi35676. (#69)
+- Four hand-drawn doodle wallpapers, in three sizes. Thanks to @wachi35676. (#64)
+- Any theme can have a see-through window on Windows, macOS and KDE. It is off by default. Thanks to @wachi35676. (#66)
+- The accent colour can follow the one you chose in Windows or macOS. Thanks to @wachi35676. (#63)
+- A new Labs switch shows whether a message was sent from Android, an Apple device or a computer. It can be wrong, so it is off by default. Thanks to @wachi35676. (#71)
+- Group calls stop ringing once they are over. (#41)
+- Sound stickers play when you tap them. (#39)
+- Close a chat from its menu. (#49)
+- The emoji picker fills its width. (#44)
+- Updates show their download progress and can be cancelled. Thanks to @yugdabgar21. (#40)
 - On Windows, Velo starts on a PC that has never had Microsoft's Visual C++ runtime installed. Before, it stopped with "VCRUNTIME140.dll was not found".
 
 ## 1.7.2

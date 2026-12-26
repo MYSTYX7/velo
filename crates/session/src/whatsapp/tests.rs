@@ -261,12 +261,9 @@ fn live_nonrenderable_fallback_uses_the_shared_message_kind() {
 
     assert_eq!(
         super::live_content_fallback(&poll, false),
-        "This poll is not supported yet. Open it in WhatsApp on your phone."
+        "Poll. Open it in WhatsApp on your phone."
     );
-    assert_eq!(
-        super::live_content_fallback(&album, false),
-        "Media album. Open it in WhatsApp on your phone."
-    );
+    assert_eq!(super::live_content_fallback(&album, false), "Photo album");
     assert_eq!(
         super::live_content_fallback(&product, false),
         "Product. Open it in WhatsApp on your phone."
@@ -2194,6 +2191,9 @@ fn alias_history_unread_deduplicates_only_matching_messages() {
         system: None,
         poll: None,
         business: None,
+        location: None,
+        link_preview: None,
+        album: None,
     };
     let mut chat = Chat::new("111222333444555@lid".to_string());
     chat.messages = vec![message("MSG-A"), message("MSG-B")];
@@ -2240,6 +2240,9 @@ fn watched_updates_come_back_watched() {
         system: None,
         poll: None,
         business: None,
+        location: None,
+        link_preview: None,
+        album: None,
     };
     let mut broadcast = Chat::new(velo_core::STATUS_BROADCAST_JID.to_string());
     broadcast.messages = vec![
@@ -2977,6 +2980,7 @@ async fn a_send_before_the_session_is_up_still_fails_its_bubble() {
             "local-1".to_string(),
             None,
             Default::default(),
+            None,
         )
         .await
         .expect("the send task runs");
@@ -4109,4 +4113,18 @@ fn the_phone_lists_this_device_as_velo() {
     assert_eq!(super::linked_device_name("windows"), "Velo Windows");
     assert_eq!(super::linked_device_name("macos"), "Velo macOS");
     assert_eq!(super::linked_device_name("unknown"), "Velo Web");
+}
+
+/// What goes out reads back as the preview the writer saw.
+#[test]
+fn a_sent_link_preview_is_the_one_every_client_reads() {
+    let preview = velo_core::LinkPreview::new("https://example.com", "Title", "About")
+        .map(|preview| preview.with_thumbnail(Some(&[0xff, 0xd8, 0xff, 0xe0])))
+        .unwrap();
+    let mut text = wa::message::ExtendedTextMessage::default();
+    text.text = Some("see https://example.com".into());
+    super::convert::attach_link_preview(&mut text, preview.clone());
+    let mut message = wa::Message::default();
+    message.extended_text_message = MessageField::some(text);
+    assert_eq!(velo_chat_store::link_preview(&message), Some(preview));
 }

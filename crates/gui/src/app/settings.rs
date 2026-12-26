@@ -94,6 +94,7 @@ impl SettingsState {
             |saved, draft| {
                 saved.preset = draft.preset;
                 saved.palette = draft.palette;
+                saved.follow_accent = draft.follow_accent;
                 saved.follow_system = draft.follow_system;
             },
             write,
@@ -135,14 +136,18 @@ impl SettingsState {
     pub fn is_dirty(&self) -> bool {
         self.draft.favourites != self.original.favourites
             || self.draft.palette != self.original.palette
+            || self.draft.follow_accent != self.original.follow_accent
             || self.draft.preset != self.original.preset
             || self.draft.density != self.original.density
             || self.draft.font_size != self.original.font_size
             || self.draft.message_scale != self.original.message_scale
             || self.draft.language != self.original.language
             || self.draft.wallpaper != self.original.wallpaper
+            || self.draft.doodle_size != self.original.doodle_size
             || self.draft.motion != self.original.motion
             || self.draft.reduce_transparency != self.original.reduce_transparency
+            || self.draft.window_material != self.original.window_material
+            || self.draft.see_through != self.original.see_through
             || self.draft.follow_system != self.original.follow_system
             || self.draft.light_theme != self.original.light_theme
             || self.draft.dark_theme != self.original.dark_theme
@@ -390,10 +395,12 @@ impl Settings {
             // Between the two Classic presets the accent travels with the
             // switch: someone who chose violet wants violet in the light
             // theme too. Other presets carry an accent of their own.
-            let carried = is_classic(settings.draft.preset)
+            let follow_accent = settings.draft.follow_accent;
+            let carried = (is_classic(settings.draft.preset) && !follow_accent)
                 .then(|| Accent::of(&settings.draft.palette, settings.draft.preset.is_dark()))
                 .flatten();
             settings.draft.choose_preset(preset);
+            settings.draft.follow_accent = follow_accent && is_classic(preset);
             if let Some(accent) = carried.filter(|_| is_classic(preset)) {
                 accent.apply(&mut settings.draft.palette, preset.is_dark());
             }
@@ -409,8 +416,7 @@ impl Settings {
         cx: &mut Context<Self>,
     ) {
         if let Some(settings) = &mut self.open {
-            let dark = settings.draft.preset.is_dark();
-            accent.apply(&mut settings.draft.palette, dark);
+            settings.draft.choose_accent(accent);
             settings.save_theme(crate::theme::config::save);
         }
         self.apply_draft(window, cx);
@@ -448,6 +454,38 @@ impl Settings {
     ) {
         if let Some(settings) = &mut self.open {
             settings.draft.reduce_transparency = reduce;
+        }
+        self.apply_draft(window, cx);
+    }
+
+    pub(super) fn set_window_material(
+        &mut self,
+        material: crate::theme::window_material::WindowMaterial,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(settings) = &mut self.open {
+            settings.draft.window_material = material;
+            settings.save_choice(
+                |saved, draft| saved.window_material = draft.window_material,
+                crate::theme::config::save,
+            );
+        }
+        self.apply_draft(window, cx);
+    }
+
+    pub(super) fn set_see_through(
+        &mut self,
+        reach: crate::theme::window_material::SeeThrough,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(settings) = &mut self.open {
+            settings.draft.see_through = reach;
+            settings.save_choice(
+                |saved, draft| saved.see_through = draft.see_through,
+                crate::theme::config::save,
+            );
         }
         self.apply_draft(window, cx);
     }
@@ -522,6 +560,22 @@ impl Settings {
             settings.draft.wallpaper = wallpaper;
             settings.save_choice(
                 |saved, draft| saved.wallpaper = draft.wallpaper,
+                crate::theme::config::save,
+            );
+        }
+        self.apply_draft(window, cx);
+    }
+
+    pub(super) fn set_doodle_size(
+        &mut self,
+        size: crate::theme::doodle::DoodleSize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(settings) = &mut self.open {
+            settings.draft.doodle_size = size;
+            settings.save_choice(
+                |saved, draft| saved.doodle_size = draft.doodle_size,
                 crate::theme::config::save,
             );
         }
@@ -1028,11 +1082,21 @@ mod tests {
             |s: &mut SettingsState| s.draft.font_size = 18.0,
             |s: &mut SettingsState| s.draft.motion = crate::motion::MotionLevel::Off,
             |s: &mut SettingsState| s.draft.wallpaper = crate::theme::wallpaper::Wallpaper::Plain,
+            |s: &mut SettingsState| {
+                s.draft.doodle_size = crate::theme::doodle::DoodleSize::Large;
+            },
             |s: &mut SettingsState| s.draft.reduce_transparency = true,
+            |s: &mut SettingsState| {
+                s.draft.window_material = crate::theme::window_material::WindowMaterial::Glass
+            },
+            |s: &mut SettingsState| {
+                s.draft.see_through = crate::theme::window_material::SeeThrough::Frame
+            },
             |s: &mut SettingsState| s.draft.message_scale = 110,
             |s: &mut SettingsState| s.draft.language = crate::i18n::Language::Portuguese,
             |s: &mut SettingsState| s.draft.preset = Preset::TokyoNightLight,
             |s: &mut SettingsState| s.draft.palette.primary = crate::theme::Rgb::new(0xff00ff),
+            |s: &mut SettingsState| s.draft.follow_accent = true,
         ] {
             let mut state = SettingsState::new(ThemeSettings::default());
             mutate(&mut state);

@@ -314,10 +314,19 @@ use std::path::PathBuf;
 /// would refuse a message that mentions somebody and could not say what a
 /// call's microphone is doing.
 ///
-/// 56 puts each account's name, connection and unread count in the account
-/// list, and adds `RenameAccount` and `FocusAccount`. A v55 window would not
+/// 56 adds `PreviewLink` and `SendText.preview`. A v55 daemon would refuse the
+/// first and send the text without its preview.
+///
+/// 57 adds `PollContent.votes` and the `PollVotesChanged` event, reads a
+/// `PollContent.selectable_count` of zero as any number of options, and lets
+/// `VotePoll` carry no option to take a vote back. A v56 daemon would refuse
+/// that ballot and never say who voted, and a v56 window would fail to read
+/// the event.
+///
+/// 58 puts each account's name, connection and unread count in the account
+/// list, and adds `RenameAccount` and `FocusAccount`. A v57 window would not
 /// follow a clicked notification into the account it belongs to.
-pub const PROTOCOL_VERSION: u32 = 56;
+pub const PROTOCOL_VERSION: u32 = 58;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///
