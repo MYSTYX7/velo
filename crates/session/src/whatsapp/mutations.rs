@@ -39,18 +39,28 @@ pub(super) async fn delete_and_record<T, E: std::fmt::Display>(
     Ok(())
 }
 
-fn edit_text_content(original: Option<&wa::Message>, text: String) -> wa::Message {
-    let context = original
+/// `named` is what the front end calls the people the original tags.
+fn edit_text_content(
+    original: Option<&wa::Message>,
+    text: String,
+    named: &[(String, String)],
+) -> wa::Message {
+    let extended = original
         .map(velo_chat_store::normalized_message)
-        .and_then(|message| message.extended_text_message.as_option())
-        .and_then(|extended| extended.context_info.as_option());
+        .and_then(|message| message.extended_text_message.as_option());
+    let context = extended.and_then(|extended| extended.context_info.as_option());
     if let Some(context) = context {
+        let mut context = context.clone();
+        let before = extended
+            .and_then(|extended| extended.text.as_deref())
+            .unwrap_or_default();
+        let text = crate::mentions::address_edit(named, &mut context, before, &text);
         {
             let mut constructed: wa::Message = Default::default();
             constructed.extended_text_message = MessageField::some({
                 let mut constructed: wa::message::ExtendedTextMessage = Default::default();
                 constructed.text = Some(text);
-                constructed.context_info = MessageField::some(context.clone());
+                constructed.context_info = MessageField::some(context);
                 constructed
             });
             constructed
@@ -307,7 +317,14 @@ impl WhatsAppClient {
             {
                 return Err("messages can be edited for 15 minutes after sending".to_string());
             }
-            let content = edit_text_content(stored.message.as_deref(), new_text);
+            let named = crate::mentions::resolve_for(
+                &live.client,
+                &live.names,
+                stored.message.as_deref(),
+                None,
+            )
+            .await;
+            let content = edit_text_content(stored.message.as_deref(), new_text, &named);
             let result = live
                 .client
                 .edit_message_raw(
@@ -957,7 +974,7 @@ mod edit_tests {
             });
             constructed
         };
-        let edited = edit_text_content(Some(&original), "replacement".into());
+        let edited = edit_text_content(Some(&original), "replacement".into(), &[]);
         let sent = {
             let mut constructed: wa::Message = Default::default();
             constructed.protocol_message = MessageField::some({

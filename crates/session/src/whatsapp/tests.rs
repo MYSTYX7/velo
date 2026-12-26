@@ -778,6 +778,86 @@ async fn a_hydrated_mention_names_the_contact_not_the_digits() {
     assert_eq!(page.items[0].content, "oi @Bia, vem");
 }
 
+/// A name of several words is one tag, live and after a reload, in a caption
+/// as in a text, and a word that only looks like a tag is none.
+#[tokio::test]
+async fn a_tag_covers_the_whole_name_live_and_reloaded() {
+    const MENTIONED: &str = "559900000002@s.whatsapp.net";
+    for caption in [false, true] {
+        let (chat_store, client) = test_session(if caption {
+            "mention-extent-caption"
+        } else {
+            "mention-extent-text"
+        })
+        .await;
+        feed(
+            &chat_store,
+            from(
+                MENTIONED,
+                MENTIONED,
+                Some("Bia Souza Lima"),
+                wa::Message::text("estou por aqui"),
+                "MSG-BIA",
+                1_700_000_000,
+            ),
+        )
+        .await;
+        let mut context = wa::ContextInfo::default();
+        context.mentioned_jid = vec![MENTIONED.to_string()];
+        let text = Some("oi @559900000002, vem @hoje".to_string());
+        let mut proto = wa::Message::default();
+        if caption {
+            let mut image = wa::message::ImageMessage::default();
+            image.caption = text;
+            image.context_info = MessageField::some(context);
+            proto.image_message = MessageField::some(image);
+        } else {
+            let mut extended = wa::message::ExtendedTextMessage::default();
+            extended.text = text;
+            extended.context_info = MessageField::some(context);
+            proto.extended_text_message = MessageField::some(extended);
+        }
+        feed(
+            &chat_store,
+            from(
+                TEST_GROUP,
+                TEST_PEER,
+                Some("Ana"),
+                proto.clone(),
+                "MSG-TAG",
+                1_700_000_100,
+            ),
+        )
+        .await;
+        let names = book_with(&chat_store);
+        let (ui_tx, mut ui_rx) = super::ui_queue::channel(
+            Arc::new(tokio::sync::Notify::new()),
+            Arc::new(super::ui_queue::HistoryBudget::new()),
+        );
+        let info = live_info(TEST_GROUP, TEST_PEER, Some("Ana"), "MSG-TAG", 1_700_000_100);
+        WhatsAppClient::handle_inbound_message(&proto, &info, &client, &ui_tx, &names, false).await;
+        let velo_core::UiEvent::MessageReceived { message: live, .. } = ui_rx.try_recv().unwrap()
+        else {
+            panic!("the message must be published")
+        };
+        let page =
+            WhatsAppClient::message_page(&chat_store, &client, &names, TEST_GROUP.into(), None, 50)
+                .await
+                .unwrap();
+        for message in [&*live, &page.items[0]] {
+            assert_eq!(message.content, "oi @Bia Souza Lima, vem @hoje");
+            let tags: Vec<&str> = message
+                .mentions
+                .as_ref()
+                .expect("the message lists its tags")
+                .iter()
+                .map(|span| &message.content[span.clone()])
+                .collect();
+            assert_eq!(tags, ["@Bia Souza Lima"]);
+        }
+    }
+}
+
 /// The digits of a LID are an internal address, not a name and not a number
 /// anybody can dial. A mention of a stranger nobody has named must not print
 /// them; it reads the way an unnamed bubble does.
@@ -2177,6 +2257,7 @@ fn alias_history_unread_deduplicates_only_matching_messages() {
         sender: "12025550143@s.whatsapp.net".to_string(),
         sender_name: None,
         content: id.to_string(),
+        mentions: None,
         timestamp: whatsapp_rust::wacore::time::now_utc(),
         is_from_me: false,
         is_read: false,
@@ -2226,6 +2307,7 @@ fn watched_updates_come_back_watched() {
         sender: "12025550143@s.whatsapp.net".to_string(),
         sender_name: None,
         content: id.to_string(),
+        mentions: None,
         timestamp: whatsapp_rust::wacore::time::now_utc(),
         is_from_me: from_me,
         is_read: false,

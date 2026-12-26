@@ -4399,18 +4399,20 @@ impl WhatsAppApp {
         &self,
         jid: &str,
         message_id: &str,
-        content: &str,
+        shown: &velo_core::MentionedText,
     ) -> (String, velo_core::OutgoingMentions) {
         if let Some((_, wire, mentions)) =
             self.sent_mentions.iter().find(|(id, ..)| id == message_id)
         {
             return (wire.clone(), mentions.clone());
         }
-        let Some(roster) = self.group_members(jid) else {
-            return (content.to_string(), Default::default());
+        // A name typed out without picking it tagged nobody the first time.
+        let tags_nobody = shown.mentions.as_ref().is_some_and(Vec::is_empty);
+        let Some(roster) = self.group_members(jid).filter(|_| !tags_nobody) else {
+            return (shown.text.clone(), Default::default());
         };
         let (wire, members) = crate::components::rewrite_from_roster(
-            content,
+            &shown.text,
             &crate::components::candidates_from_members(&roster.members),
         );
         (
@@ -4710,7 +4712,7 @@ impl WhatsAppApp {
         text: &str,
         quoted: Option<QuotedMessage>,
         mentions: velo_core::OutgoingMentions,
-        display: &str,
+        display: &velo_core::MentionedText,
         preview: Option<velo_core::LinkPreview>,
         cx: &mut Context<Self>,
     ) {
@@ -4756,7 +4758,8 @@ impl WhatsAppApp {
 
         // Add to local chat immediately for responsiveness; the client renames
         // it to the real id via MessageIdAssigned.
-        let mut msg = ChatMessage::new_outgoing(local_id, display.to_string());
+        let mut msg = ChatMessage::new_outgoing(local_id, display.text.clone());
+        msg.mentions.clone_from(&display.mentions);
         // The bubble shows its own quote from the moment it is drawn, the way
         // the reply will look once it comes back from the store.
         msg.quoted = quoted;

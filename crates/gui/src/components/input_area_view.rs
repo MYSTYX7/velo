@@ -38,7 +38,7 @@ pub enum InputAreaEvent {
     SendMessage(
         String,
         velo_core::OutgoingMentions,
-        String,
+        velo_core::MentionedText,
         Option<velo_core::LinkPreview>,
     ),
     /// A link was written: ask its site what it is, for the preview.
@@ -537,7 +537,7 @@ impl InputAreaView {
         {
             text = expansion.to_string();
         }
-        let display = text.clone();
+        let display = self.shown_mentions(&text, cx);
         let mentions = if self.editing {
             Default::default()
         } else {
@@ -1932,7 +1932,7 @@ mod tests {
         let _subscription = cx.update(|cx| {
             cx.subscribe(&input, move |_, event: &InputAreaEvent, _| {
                 if let InputAreaEvent::SendMessage(_, _, display, _) = event {
-                    observed.borrow_mut().push(display.clone());
+                    observed.borrow_mut().push(display.text.clone());
                 }
             })
         });

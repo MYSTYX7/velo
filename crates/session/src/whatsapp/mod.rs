@@ -2657,7 +2657,14 @@ impl WhatsAppClient {
             Some((&info.source.sender, info.push_name.as_str())),
         )
         .await;
-        let content = crate::mentions::apply_to(&mention_names, content);
+        let velo_core::MentionedText {
+            text: content,
+            mentions,
+        } = crate::mentions::name_body(
+            crate::mentions::mention_list(Some(base_msg)).as_ref(),
+            &mention_names,
+            content,
+        );
         if let Some(business) = business.as_mut() {
             crate::mentions::apply_business_to(&mention_names, business, &content);
         }
@@ -2673,6 +2680,7 @@ impl WhatsAppClient {
             sender: info.source.sender.to_string(),
             sender_name: None, // Will be set in handle_message_received for groups
             content,
+            mentions,
             is_text: velo_chat_store::message_kind(base_msg) == "text",
             timestamp: info.timestamp,
             is_from_me: info.source.is_from_me,

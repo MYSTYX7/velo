@@ -121,6 +121,8 @@ pub(super) fn stored_to_chat_message(stored: velo_chat_store::StoredMessage) -> 
         sender: stored.sender_jid.to_string(),
         sender_name: None,
         content,
+        // Filled in with the names, from the message's own mention list.
+        mentions: None,
         is_text: stored.kind == velo_chat_store::MessageKind::Text,
         timestamp: stored.timestamp,
         is_from_me: stored.from_me,

@@ -192,6 +192,7 @@ impl WhatsAppApp {
         // the message itself.
         let quoted = message.quoted.clone();
         let preview = message.link_preview.clone();
+        let tags = message.mentions.clone();
         // Lifted off the chat before sending, which needs `self` mutably.
         let again = match again {
             Resend::Text(text) => Retry::Text(text.to_owned()),
@@ -202,8 +203,12 @@ impl WhatsAppApp {
 
         match again {
             Retry::Text(content) => {
-                let (wire, mentions) = self.retry_mention_payload(&jid, message_id, &content);
-                self.send_quoted(&wire, quoted, mentions, &content, preview, cx);
+                let shown = velo_core::MentionedText {
+                    text: content,
+                    mentions: tags,
+                };
+                let (wire, mentions) = self.retry_mention_payload(&jid, message_id, &shown);
+                self.send_quoted(&wire, quoted, mentions, &shown, preview, cx);
             }
             Retry::VoiceNote(media) => {
                 self.send_voice_note(
