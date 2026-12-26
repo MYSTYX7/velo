@@ -388,6 +388,7 @@ impl Bridge {
                     self.reads().forget(&chat_jid);
                     return Vec::new();
                 }
+                let author = sender_name.clone();
                 let durable_name = chat_name.filter(|name| !name.trim().is_empty());
                 let mut summary = self.hub.chat(&chat_jid).unwrap_or_else(|| ChatSummary {
                     name: live_chat_name(&chat_jid, &message, sender_name),
@@ -396,6 +397,7 @@ impl Bridge {
                     manually_unread: false,
                     last_message: None,
                     avatar_key: None,
+                    newest: None,
                     pinned_at_ms: None,
                     pinned_messages: Vec::new(),
                     muted_until_ms: None,
@@ -433,6 +435,11 @@ impl Bridge {
                         from_me: message.is_from_me,
                         timestamp_ms: message.timestamp.timestamp_millis(),
                     });
+                    let mut newest = message.for_preview();
+                    if newest.sender_name.is_none() {
+                        newest.sender_name = author;
+                    }
+                    summary.newest = Some(Box::new(newest));
                 }
                 // Live, not from the store: a chat first seen here has no row
                 // yet, and a complete reload that omits it is not evidence it
@@ -590,6 +597,7 @@ pub(super) fn chat_updated(chat: &Chat, reads: &mut ReadTracker) -> Change {
         unread: chat.unread_count,
         manually_unread: chat.manually_unread,
         avatar_key: chat.avatar_cache_key.clone(),
+        newest: chat.preview_message(),
         pinned_at_ms: chat.pinned_at.map(|t| t.timestamp_millis()),
         pinned_messages: chat.pinned_messages.clone(),
         muted_until_ms: chat.muted_until.map(|t| t.timestamp_millis()),

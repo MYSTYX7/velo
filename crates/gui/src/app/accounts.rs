@@ -236,8 +236,12 @@ impl WhatsAppApp {
 
     /// Whether the window is between two accounts with the next one's chats
     /// already in place.
-    pub(super) fn arriving(&self) -> bool {
+    pub fn arriving(&self) -> bool {
         self.accounts.arriving
+            && matches!(
+                self.app_state,
+                AppState::Loading | AppState::Connecting | AppState::Syncing
+            )
     }
 
     /// List every account's chats together. The account shown stays the one a
@@ -347,11 +351,24 @@ impl WhatsAppApp {
         };
         match event {
             FromDaemon::Summaries(chats) => {
-                other.chats = chats.into_iter().map(Arc::new).collect();
+                let mut held: HashMap<String, Arc<Chat>> = std::mem::take(&mut other.chats)
+                    .into_iter()
+                    .map(|chat| (chat.jid.clone(), chat))
+                    .collect();
+                other.chats = chats
+                    .into_iter()
+                    .map(|chat| match held.remove(&chat.jid) {
+                        Some(mut kept) => {
+                            Arc::make_mut(&mut kept).follow_summary(chat);
+                            kept
+                        }
+                        None => Arc::new(chat),
+                    })
+                    .collect();
             }
             FromDaemon::Summary(chat) => {
                 match other.chats.iter_mut().find(|held| held.jid == chat.jid) {
-                    Some(held) => *held = Arc::new(*chat),
+                    Some(held) => Arc::make_mut(held).follow_summary(*chat),
                     None => other.chats.push(Arc::new(*chat)),
                 }
             }
@@ -1156,6 +1173,73 @@ mod tests {
                         app.show_account(id(2), window, cx);
                         assert_eq!(list(app, cx).len(), 1);
                         assert!(app.accounts.others.is_empty());
+                    });
+                })
+                .unwrap();
+        });
+    }
+
+    /// Going to another account and back redraws nothing: not the ticks, not
+    /// what kind of message a row ends in, not the conversation, not a face.
+    #[test]
+    fn a_switch_leaves_every_row_as_it_was() {
+        use velo_core::{ChatMessage, MediaType, MessageStatus};
+        with_window(|cx, window, app| {
+            window
+                .update(cx, |_, window, cx| {
+                    app.update(cx, |app, cx| {
+                        let full = |n: i64, kind: MediaType| {
+                            let mut chat = Chat::new(format!("99900{n}@s.whatsapp.net"));
+                            for step in 0..3 {
+                                let mut message = ChatMessage::new_outgoing(
+                                    format!("m{n}-{step}"),
+                                    String::new(),
+                                );
+                                message.timestamp =
+                                    chrono::DateTime::from_timestamp(n * 100 + step, 0).unwrap();
+                                message.status = MessageStatus::Read;
+                                message.media = Some(velo_core::fixtures::media(kind.clone()));
+                                chat.messages.push(message);
+                            }
+                            chat.last_message_time = chat.messages.last().map(|m| m.timestamp);
+                            chat
+                        };
+                        // What the daemon's summary makes of a chat.
+                        let summary = |chat: &Chat| {
+                            let mut thin = Chat::new(chat.jid.clone());
+                            thin.newest = chat.preview_message();
+                            thin.last_message = Some("Document".into());
+                            thin.last_message_time = chat.last_message_time;
+                            thin
+                        };
+                        let (one, two) = (full(1, MediaType::Document), full(2, MediaType::Audio));
+                        app.chats = vec![Arc::new(one.clone())];
+                        app.set_destination(Destination::Chats, window, cx);
+                        app.show_all_accounts(window, cx);
+                        app.follow_event(id(2), FromDaemon::Summaries(vec![summary(&two)]), cx);
+                        let rows = |app: &WhatsAppApp, cx: &App| {
+                            app.get_chat_list_cache(cx)
+                                .rows
+                                .iter()
+                                .map(|row| (row.jid.clone(), row.preview.clone()))
+                                .collect::<Vec<_>>()
+                        };
+                        let before = rows(app, cx);
+                        assert_eq!(
+                            before[0].1,
+                            ChatRow::new(&two, None, None, false).preview,
+                            "a summary draws the row its messages would"
+                        );
+
+                        app.switch_account(id(2), window, cx);
+                        assert!(app.arriving());
+                        assert_eq!(rows(app, cx), before);
+                        app.follow_event(id(1), FromDaemon::Summaries(vec![summary(&one)]), cx);
+                        assert_eq!(rows(app, cx), before);
+
+                        app.switch_account(id(1), window, cx);
+                        assert_eq!(rows(app, cx), before);
+                        assert_eq!(app.chats[0].messages.len(), 3, "kept, not fetched again");
                     });
                 })
                 .unwrap();

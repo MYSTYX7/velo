@@ -186,6 +186,16 @@ impl AvatarManager {
         clear_image_sources();
     }
 
+    /// Forget what was being asked for one account, on the way to another.
+    ///
+    /// The pictures stay: their keys name the account they belong to, and
+    /// dropping them blanked every face on screen for a moment.
+    pub fn leave_account(&self) {
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        self.bump_demand_epoch();
+        self.reset_connection();
+    }
+
     /// Clear in-flight, revalidated, and cooldown tracking on connection restart while
     /// preserving decoded images in memory.
     pub fn reset_connection(&self) {

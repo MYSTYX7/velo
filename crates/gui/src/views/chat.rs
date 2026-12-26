@@ -504,7 +504,8 @@ pub fn render_connected_view(
                             .map(|info| info.subscriber_count),
                         search_bar,
                         input_area,
-                        can_send,
+                        // Not greyed for the moment a switch takes.
+                        can_send: can_send || app.arriving(),
                         composer_access,
                         offline_recovery,
                         is_own_number,
@@ -907,6 +908,7 @@ fn render_chat_area(
                             SharedString::from(chat.jid.clone()),
                             is_group,
                             is_own_number,
+                            chat.messages.is_empty() && chat.newest.is_some(),
                             layout,
                             overlap,
                             cx,

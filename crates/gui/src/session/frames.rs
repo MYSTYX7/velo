@@ -951,6 +951,7 @@ fn placeholder_chat(summary: &ChatSummary) -> Chat {
     });
     chat.group_hierarchy = summary.group_hierarchy.clone();
     chat.avatar_cache_key.clone_from(&summary.avatar_key);
+    chat.newest.clone_from(&summary.newest);
     if let Some(preview) = &summary.last_message {
         chat.last_message = Some(preview.text.clone());
         chat.last_message_time = DateTime::from_timestamp_millis(preview.timestamp_ms);
@@ -2012,6 +2013,7 @@ mod tests {
             unread,
             manually_unread: false,
             avatar_key: None,
+            newest: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,

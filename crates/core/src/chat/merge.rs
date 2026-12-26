@@ -118,6 +118,11 @@ impl Chat {
         // Read before the messages are moved out: it decides what an absent
         // preview below means.
         let hydrated_has_messages = !hydrated.messages.is_empty();
+        // The rows themselves say what is newest. A summary says it again; a
+        // chat that was emptied has nothing to say.
+        if hydrated_has_messages || hydrated.newest.is_some() || hydrated.last_message.is_none() {
+            self.newest = hydrated.newest;
+        }
         for msg in hydrated.messages {
             self.insert_history_message(msg);
         }

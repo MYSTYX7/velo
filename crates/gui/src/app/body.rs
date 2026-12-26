@@ -56,13 +56,12 @@ impl Render for Body {
                 // it is what a switch itself shows for a moment.
                 let doorless = matches!(
                     app.app_state,
-                    AppState::Connecting
-                        | AppState::Syncing
-                        | AppState::WaitingForPairing { .. }
+                    AppState::WaitingForPairing { .. }
                         | AppState::Error(_)
                         | AppState::Refused { .. }
                         | AppState::LoggedOut { .. }
-                );
+                ) || (!app.arriving()
+                    && matches!(app.app_state, AppState::Connecting | AppState::Syncing));
                 let others = if doorless {
                     app.switchable_accounts()
                 } else {
@@ -73,7 +72,9 @@ impl Render for Body {
                     AppState::Loading if !app.arriving() => {
                         render_loading_view(cx).into_any_element()
                     }
-                    AppState::Connecting => render_connecting_view(cx).into_any_element(),
+                    AppState::Connecting if !app.arriving() => {
+                        render_connecting_view(cx).into_any_element()
+                    }
                     AppState::WaitingForPairing { qr_code, pair_code } => render_pairing_view(
                         qr_code.as_ref(),
                         pair_code.clone(),
@@ -81,8 +82,12 @@ impl Render for Body {
                         cx,
                     )
                     .into_any_element(),
-                    AppState::Syncing => render_syncing_view(cx).into_any_element(),
+                    AppState::Syncing if !app.arriving() => {
+                        render_syncing_view(cx).into_any_element()
+                    }
                     AppState::Loading
+                    | AppState::Connecting
+                    | AppState::Syncing
                     | AppState::Connected
                     | AppState::Offline
                     | AppState::OfflineLoggedOut { .. }
@@ -100,6 +105,8 @@ impl Render for Body {
                         .into_any_element()
                     }
                     AppState::Loading
+                    | AppState::Connecting
+                    | AppState::Syncing
                     | AppState::Connected
                     | AppState::Offline
                     | AppState::OfflineLoggedOut { .. } => {

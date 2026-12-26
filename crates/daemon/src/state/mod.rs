@@ -411,6 +411,7 @@ mod tests {
             unread,
             manually_unread: false,
             avatar_key: None,
+            newest: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,

@@ -182,6 +182,7 @@ impl WhatsAppApp {
                                 return;
                             }
                             app.clear_account_view(window, cx);
+                            app.avatar_manager.clear();
                             app.retry_connection(cx);
                         });
                     });
@@ -199,6 +200,7 @@ impl WhatsAppApp {
         self.event_task.take();
         self.client.take();
         self.clear_account_view(window, cx);
+        self.avatar_manager.clear();
         self.account_selection.active = account;
         self.save_account_selection(cx);
         self.retry_connection(cx);
@@ -238,6 +240,7 @@ impl WhatsAppApp {
                             app.event_task.take();
                             app.client.take();
                             app.clear_account_view(window, cx);
+                            app.avatar_manager.clear();
                             app.account_selection = AccountSelection {
                                 active: account,
                                 retained: Some(old),

@@ -295,7 +295,7 @@ fn preview_for(
         return Preview::Draft(single_line(draft));
     }
 
-    let Some(last) = chat.messages.last() else {
+    let Some(last) = chat.row_message() else {
         // A chat with a stored preview string but no loaded messages — the
         // list hydrates before the timeline does.
         return match chat.last_message.as_deref() {

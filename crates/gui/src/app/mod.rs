@@ -3416,7 +3416,7 @@ impl WhatsAppApp {
         self.chat_list_cache.borrow_mut().take();
         self.status_feed_cache.borrow_mut().take();
         self.decoded_images.borrow_mut().clear();
-        self.avatar_manager.clear();
+        self.avatar_manager.leave_account();
         self.avatar_manager.set_session(None);
         self.last_avatar_window_fingerprint = None;
         let _ = crate::session::avatar::rotate_account_scope();
@@ -4503,6 +4503,7 @@ impl WhatsAppApp {
 
         let old_scope = crate::session::avatar::active_account();
         self.clear_account_view(window, cx);
+        self.avatar_manager.clear();
 
         if !asked {
             self.app_state = AppState::Error(crate::session::Fault::unreachable(

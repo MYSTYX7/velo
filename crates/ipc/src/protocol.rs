@@ -162,6 +162,11 @@ pub struct ChatSummary {
     /// The media-cache key of its picture, once that has been fetched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar_key: Option<String>,
+    /// The newest message as a list draws it, down to its tick: see
+    /// [`velo_core::ChatMessage::for_preview`]. `last_message` stays the read
+    /// boundary; this is only how its line looks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newest: Option<Box<velo_core::ChatMessage>>,
     /// Server-reported community relationship, omitted until known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_hierarchy: Option<GroupHierarchy>,
@@ -2096,6 +2101,7 @@ mod tests {
             manually_unread: false,
             last_message: None,
             avatar_key: None,
+            newest: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,
@@ -2160,6 +2166,7 @@ mod tests {
                 manually_unread: false,
                 last_message: None,
                 avatar_key: None,
+                newest: None,
                 pinned_at_ms: None,
                 pinned_messages: Vec::new(),
                 muted_until_ms: None,
@@ -2286,6 +2293,7 @@ mod tests {
             manually_unread: false,
             last_message: None,
             avatar_key: None,
+            newest: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,
@@ -2314,6 +2322,7 @@ mod tests {
             manually_unread: true,
             last_message: None,
             avatar_key: None,
+            newest: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,
@@ -2443,6 +2452,7 @@ mod tests {
             manually_unread: false,
             last_message: None,
             avatar_key: None,
+            newest: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,
@@ -2473,6 +2483,7 @@ mod tests {
                 unread: 2,
                 manually_unread: false,
                 avatar_key: None,
+                newest: None,
                 pinned_at_ms: None,
                 pinned_messages: Vec::new(),
                 muted_until_ms: None,
@@ -3152,6 +3163,7 @@ mod audio_played_tests {
                 manually_unread: true,
                 last_message: None,
                 avatar_key: None,
+                newest: None,
                 pinned_at_ms: None,
                 pinned_messages: Vec::new(),
                 group_hierarchy: None,
