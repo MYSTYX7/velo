@@ -462,7 +462,8 @@ pub(super) fn apply_history_message(
                 }
             }
             MessageOp::Reaction { target_id, emoji } => {
-                apply_reaction(conn, device_id, chat, &target_id, sender, &emoji, ts_ms)?;
+                let reactor = crate::store::message_identity::stored_sender(sender, from_me);
+                apply_reaction(conn, device_id, chat, &target_id, &reactor, &emoji, ts_ms)?;
             }
             // Not from history another member shares: every member holds the
             // poll's secret, so a sharer could write anybody's vote, ours too.
@@ -544,14 +545,17 @@ pub(super) fn apply_history_message(
             .as_option()
             .and_then(|k| {
                 if k.from_me.unwrap_or(false) {
-                    Some("")
+                    Some(String::new())
                 } else {
-                    k.participant.as_deref().or(k.remote_jid.as_deref())
+                    k.participant
+                        .as_deref()
+                        .or(k.remote_jid.as_deref())
+                        .map(|jid| crate::store::message_identity::stored_sender(jid, false))
                 }
             })
-            .unwrap_or("");
+            .unwrap_or_default();
         let reaction_ts = reaction.sender_timestamp_ms.unwrap_or(ts_ms);
-        apply_reaction(conn, device_id, chat, msg_id, reactor, text, reaction_ts)?;
+        apply_reaction(conn, device_id, chat, msg_id, &reactor, text, reaction_ts)?;
     }
 
     // Votes the phone already opened and folded onto the poll. Our own phone:

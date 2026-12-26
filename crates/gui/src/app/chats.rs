@@ -242,6 +242,7 @@ impl WhatsAppApp {
                         }
                     }
                     self.settle_ballots(&jid);
+                    self.redraw_pending_reactions(&jid);
                     self.invalidate_message_cache(&jid, cx);
                 }
                 None => {

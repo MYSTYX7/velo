@@ -133,7 +133,8 @@ pub(super) fn apply_inbound(
             }
         }
         MessageOp::Reaction { target_id, emoji } => {
-            if apply_reaction(conn, device_id, &chat, &target_id, &sender, &emoji, ts_ms)? {
+            let reactor = stored_sender(&sender, info.source.is_from_me);
+            if apply_reaction(conn, device_id, &chat, &target_id, &reactor, &emoji, ts_ms)? {
                 cs.message_chats.insert(chat);
             }
         }

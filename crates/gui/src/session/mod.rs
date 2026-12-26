@@ -1537,16 +1537,25 @@ impl SessionHandle {
 
     /// React to a message, or remove our reaction with an empty emoji.
     ///
-    /// Fire-and-forget like typing, not tracked like a send: there is no
-    /// bubble drawn ahead of it to rename or fail, and the network echo
-    /// arriving as `ReactionReceived` is the confirmation. The optimistic
-    /// row the timeline paints is reverted only by the next history load.
-    pub fn send_reaction(&self, chat_jid: &str, message_id: &str, emoji: &str) {
-        self.tell(ClientRequest::SendReaction(Box::new(SendReaction {
-            chat_jid: chat_jid.to_string(),
-            message_id: message_id.to_string(),
-            emoji: emoji.to_string(),
-        })));
+    /// The window draws its own reaction ahead of this, so the answer is what
+    /// says whether that may stay: refusals and a lost connection come back
+    /// as a [`Failure`].
+    pub fn send_reaction(
+        &self,
+        chat_jid: &str,
+        message_id: &str,
+        emoji: &str,
+    ) -> oneshot::Receiver<Result<(), Failure>> {
+        let (tx, rx) = oneshot::channel();
+        self.ask(
+            ClientRequest::SendReaction(Box::new(SendReaction {
+                chat_jid: chat_jid.to_string(),
+                message_id: message_id.to_string(),
+                emoji: emoji.to_string(),
+            })),
+            Awaiting::Mutation(tx),
+        );
+        rx
     }
 
     /// Star or unstar a message. Fire-and-forget like a reaction: the

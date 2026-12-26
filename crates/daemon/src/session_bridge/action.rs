@@ -37,7 +37,13 @@ pub enum Action {
     SendAudio(velo_ipc::SendAudio),
     SendMedia(velo_ipc::SendMedia),
     CancelUpload(String),
-    SendReaction(velo_ipc::SendReaction),
+    /// Taken at once and answered under `id`, where there is one, when the
+    /// network has.
+    SendReaction {
+        id: Option<RequestId>,
+        request: velo_ipc::SendReaction,
+        answer_to: Outbox,
+    },
     StarMessage(velo_ipc::StarMessage),
     MarkRead(velo_ipc::MarkRead),
     MarkAudioPlayed(velo_ipc::MarkAudioPlayed),

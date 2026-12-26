@@ -371,3 +371,100 @@ async fn stale_reaction_timestamp_does_not_replace_newer() {
             .is_empty()
     );
 }
+
+fn reaction_from(own: bool, sender: &str, emoji: &str, at: i64) -> Event {
+    let mut key: wa::MessageKey = Default::default();
+    key.id = Some("TARGET".into());
+    let mut reaction: wa::message::ReactionMessage = Default::default();
+    reaction.key = MessageField::some(key);
+    reaction.text = Some(emoji.into());
+    let mut message: wa::Message = Default::default();
+    message.reaction_message = MessageField::some(reaction);
+    let mut info = incoming_info(GROUP, sender, &format!("R-{at}"), at);
+    info.source.is_from_me = own;
+    message_event(message, info)
+}
+
+async fn with_target() -> (SqliteStore, std::sync::Arc<ChatStore>) {
+    let (store, chat_store) = test_store().await;
+    feed(
+        &chat_store,
+        [message_event(
+            wa::Message::text("target"),
+            incoming_info(GROUP, PEER, "TARGET", 1_700_000_000),
+        )],
+    )
+    .await;
+    (store, chat_store)
+}
+
+/// The phone and this device are one reactor, whichever address the phone
+/// writes from: changing here what was made there leaves one reaction.
+#[tokio::test]
+async fn a_reaction_from_the_phone_is_the_one_changed_here() {
+    let (_store, chat_store) = with_target().await;
+    let chat = jid(GROUP);
+    feed(
+        &chat_store,
+        [reaction_from(
+            true,
+            "111000099990000:4@lid",
+            "👍",
+            1_700_000_010,
+        )],
+    )
+    .await;
+    let held = chat_store.reactions(&chat, "TARGET").await.unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].sender_jid, Jid::default());
+
+    let mut key: wa::MessageKey = Default::default();
+    key.id = Some("TARGET".into());
+    key.participant = Some(PEER.into());
+    key.from_me = Some(false);
+    chat_store
+        .record_reaction(&chat, &key, "", ts(1_700_000_020))
+        .unwrap();
+    chat_store.flush().await.unwrap();
+    assert!(
+        chat_store
+            .reactions(&chat, "TARGET")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// Someone who reacts under a phone number and takes it back under their LID
+/// is one person, and the removal is the newer word.
+#[tokio::test]
+async fn a_removal_under_the_other_address_takes_the_reaction_away() {
+    let (store, chat_store) = with_target().await;
+    let chat = jid(GROUP);
+    add_lid_mapping(&store).await;
+    feed(
+        &chat_store,
+        [
+            reaction_from(false, PEER, "👍", 1_700_000_010),
+            reaction_from(false, "111000011112222:9@lid", "🎉", 1_700_000_020),
+        ],
+    )
+    .await;
+    let held = chat_store.reactions(&chat, "TARGET").await.unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].emoji, "🎉");
+
+    feed(
+        &chat_store,
+        [reaction_from(false, PEER_LID, "", 1_700_000_030)],
+    )
+    .await;
+    assert!(
+        chat_store
+            .reactions(&chat, "TARGET")
+            .await
+            .unwrap()
+            .is_empty(),
+        "the older reaction came back"
+    );
+}

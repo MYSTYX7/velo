@@ -8,7 +8,7 @@ mod chat_item;
 mod chat_list;
 mod command_button;
 mod conversation_search;
-mod emoji_art;
+pub(crate) mod emoji_art;
 pub(crate) mod emoji_grid;
 mod emoji_only;
 mod empty_state;

@@ -941,8 +941,9 @@ pub struct EditMessage {
 /// React to a message with an emoji. See [`ClientRequest::SendReaction`].
 ///
 /// Small enough for the socket, unlike the sends above it: an emoji is a
-/// few bytes, so there is no staging and no local id — the front end draws
-/// nothing ahead of the send. An empty `emoji` removes our reaction rather
+/// few bytes, so there is no staging and no local id. Asked with an id, it
+/// is answered when the network has: accepted, or the reason it did not go
+/// out, for a front end that drew it ahead of the send. An empty `emoji` removes our reaction rather
 /// than adding one, the same spelling the session's own `send_reaction`
 /// already accepts on the wire protocol's path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

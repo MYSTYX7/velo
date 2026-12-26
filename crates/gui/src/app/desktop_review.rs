@@ -12,10 +12,14 @@
 //! side by side: 1 has the ordinary messages, 2 loading, failure and controls.
 //! VELO_REVIEW_MENTIONS=1 puts the "@" mark on the two chats with unread
 //! messages, and in the open chat shows the "@" button once scrolled up.
+//! VELO_REVIEW_QUICK_REACTIONS shows the quick `strip` on the last message, or
+//! the row in Settings: `setting`, or `choosing` with its emoji grid open.
+//! VELO_REVIEW_QUICK_ROW gives the row other emoji, with spaces between.
 use super::*;
 use crate::components::{BubbleText, message_bubble::BubbleProps};
 use crate::theme::{self, Preset, ThemeSettings};
 use gpui::{Bounds, WindowBounds, WindowOptions, px, size};
+use gpui_component::ActiveTheme as _;
 
 const CHATS: [(&str, &str); 8] = [
     ("Mira", "See you at the studio!"),
@@ -104,6 +108,15 @@ fn review_settings() -> ThemeSettings {
             |_| Default::default(),
             |id| id.parse().expect("review doodle size"),
         ),
+        // VELO_REVIEW_QUICK_ROW is a list of emoji with spaces between.
+        quick_reactions: {
+            let row = std::env::var("VELO_REVIEW_QUICK_ROW").ok().map(|row| {
+                row.split_whitespace()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            });
+            theme::quick_reactions::resolve(row.as_deref(), &mut Vec::new())
+        },
         ..Default::default()
     }
 }
@@ -1237,6 +1250,29 @@ impl Render for ReactorsHover {
     }
 }
 
+/// The quick reactions as Settings shows them, without the page above them.
+struct QuickReactionsSetting(Entity<WhatsAppApp>);
+
+impl Render for QuickReactionsSetting {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let metrics = cx.product().metrics;
+        let app = self.0.read(cx);
+        div()
+            .size_full()
+            .bg(cx.theme().background)
+            .p(metrics.space_xxl())
+            .children(app.settings(cx).map(|settings| {
+                crate::views::render_quick_reactions(
+                    &settings.draft.quick_reactions,
+                    app.quick_reaction_editor(),
+                    self.0.clone(),
+                    metrics,
+                    cx,
+                )
+            }))
+    }
+}
+
 fn seed_group_review_chat(app: &mut WhatsAppApp) {
     review_member_picture(app, "sample1@example.invalid");
     let jid = "review-chat@g.us";
@@ -1635,6 +1671,36 @@ fn synthetic_desktop() {
             }
             if !passive {
                 window.activate_window();
+            }
+            // The strip on the last message, or "setting" and "choosing" for
+            // the row in Settings, without and with its grid open.
+            if let Ok(mode) = std::env::var("VELO_REVIEW_QUICK_REACTIONS") {
+                app.update(cx, |app, cx| {
+                    if mode == "strip" {
+                        let id = app
+                            .selected_chat_data()
+                            .and_then(|chat| chat.messages.last())
+                            .map(|message| message.id.clone());
+                        if let Some(id) = id {
+                            app.toggle_reaction_picker(&id, cx);
+                        }
+                        return;
+                    }
+                    let mut state = SettingsState::new(review_settings());
+                    state.section = SettingsSection::Appearance;
+                    app.settings
+                        .update(cx, |settings, cx| settings.show(state, cx));
+                    if mode == "choosing" {
+                        app.edit_quick_reaction(1, window, cx);
+                    }
+                });
+                if mode != "strip" {
+                    let setting = cx.new(|cx| {
+                        cx.observe(&app, |_, _, cx| cx.notify()).detach();
+                        QuickReactionsSetting(app)
+                    });
+                    return cx.new(|cx| gpui_component::Root::new(setting, window, cx));
+                }
             }
             if std::env::var("VELO_REVIEW_CHAT").as_deref() == Ok("reactions-hover") {
                 let card = reactors::ReactorsCard::build(

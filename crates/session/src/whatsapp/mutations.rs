@@ -132,6 +132,11 @@ impl WhatsAppClient {
     /// fact this side already holds. A message this side has never seen is
     /// refused instead of guessed at, because a key with the wrong `from_me`
     /// is a reaction the server drops silently.
+    ///
+    /// Two changes to one message leave in the order they were asked for, and
+    /// one overtaken before it left is not sent at all. What was sent is kept
+    /// and published here: the server does not send a device its own
+    /// reactions back.
     pub fn send_reaction(
         &self,
         chat_jid: String,
@@ -139,7 +144,14 @@ impl WhatsAppClient {
         emoji: String,
     ) -> Task<Result<SendId, String>> {
         let session = self.session.clone();
+        let ui = self.ui_sender.clone();
+        let turn = self.reaction_turns.take(&chat_jid, &message_id);
         self.exec.spawn(async move {
+            let lane = Arc::clone(&turn.lane);
+            let _sending = lane.lock().await;
+            if !turn.is_latest() {
+                return Err("a newer reaction took its place".to_string());
+            }
             let chat: Jid = chat_jid
                 .parse()
                 .map_err(|_| "not a chat address".to_string())?;
@@ -152,22 +164,20 @@ impl WhatsAppClient {
                 .await
                 .map_err(|e| format!("database query failed: {e}"))?
                 .ok_or_else(|| "message not found".to_string())?;
-            let participant = if stored.from_me {
-                None
-            } else {
-                Some(stored.sender_jid.clone())
-            };
-            let key = {
-                let mut constructed: wa::MessageKey = Default::default();
-                constructed.id = Some(message_id);
-                constructed.remote_jid = Some(chat.to_string());
-                constructed.from_me = Some(stored.from_me);
-                constructed.participant = participant.map(|j| j.to_string());
-                constructed
-            };
+            let participant = (!stored.from_me && super::participant_keyed_chat(&chat))
+                .then_some(stored.sender_jid);
+            let target = whatsapp_rust::MessageRef::new(
+                &chat,
+                whatsapp_rust::MessageId::new(&message_id).map_err(|e| e.to_string())?,
+                participant.as_ref(),
+                stored.from_me,
+            )
+            .map_err(|e| e.to_string())?;
+            // Not the raw key: in a group ours needs our own address on it,
+            // in whichever namespace that group uses.
             let result = live
                 .client
-                .send_reaction_raw(&chat, key, &emoji)
+                .send_reaction(&target, &emoji)
                 .await
                 .map_err(|e| e.to_string())?;
             if let Err(error) = live
@@ -177,6 +187,37 @@ impl WhatsAppClient {
                 log::warn!(
                     "reaction was sent but its acknowledgement could not be tracked: {error}"
                 );
+            }
+            let key = {
+                let mut constructed: wa::MessageKey = Default::default();
+                constructed.id = Some(message_id.clone());
+                constructed.remote_jid = Some(chat.to_string());
+                constructed.from_me = Some(stored.from_me);
+                constructed.participant = participant.as_ref().map(|jid| jid.to_string());
+                constructed
+            };
+            // Sent is what the caller asked about. One that then cannot be
+            // kept is missing after a restart, not a failed reaction.
+            let kept =
+                match live
+                    .chat_store
+                    .record_reaction(&chat, &key, &emoji, wacore::time::now_utc())
+                {
+                    Ok(()) => live.chat_store.flush().await,
+                    Err(error) => Err(error),
+                };
+            if let Err(error) = kept {
+                log::warn!("reaction was sent but could not be stored: {error}");
+            }
+            if let Some(sender) = super::reactions::own_reactor(&live.client, &live.names).await
+                && let Some(chat_jid) = live.names.chat_key(&live.client, &chat).await
+            {
+                let _ = ui.send(velo_core::UiEvent::ReactionReceived {
+                    chat_jid,
+                    message_id,
+                    sender,
+                    emoji,
+                });
             }
             Ok(result.message_id.into_string())
         })

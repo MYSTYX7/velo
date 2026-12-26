@@ -9,6 +9,9 @@ mod devices;
 mod labs;
 mod panes;
 
+#[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
+pub(crate) use appearance::render_quick_reactions;
+
 use crate::theme::liquid_glass::LiquidSurface as _;
 use gpui::{
     App, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -87,10 +90,14 @@ pub fn render_settings_view(
                         // and a repaint of the same one does not.
                         .child(crate::motion::fade_in(
                             div().w_full().child(match section {
-                                SettingsSection::Appearance => {
-                                    appearance::render(settings, entity, metrics, cx)
-                                        .into_any_element()
-                                }
+                                SettingsSection::Appearance => appearance::render(
+                                    settings,
+                                    app.quick_reaction_editor(),
+                                    entity,
+                                    metrics,
+                                    cx,
+                                )
+                                .into_any_element(),
                                 other => panes::render(other, app, entity, metrics, cx),
                             }),
                             gpui::SharedString::from(format!("settings-pane-{section:?}")),

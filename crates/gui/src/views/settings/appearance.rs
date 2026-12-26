@@ -9,11 +9,13 @@ use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, Icon, IconName, Selectable as _, Sizable as _};
 
+use crate::app::quick_reactions::QuickReactionEditor;
 use crate::app::{SettingsState, WhatsAppApp};
 use crate::theme::config::{MAX_FONT_SIZE, MIN_FONT_SIZE};
 use crate::theme::doodle::DoodleSize;
 use crate::theme::material::Glass;
 use crate::theme::metrics::Density;
+use crate::theme::quick_reactions;
 use crate::theme::{ActiveProductTheme as _, Metrics, Preset};
 
 use super::panes::{group, label};
@@ -32,6 +34,7 @@ static THEME_FILTER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::
 
 pub fn render(
     settings: &SettingsState,
+    reactions: Option<&QuickReactionEditor>,
     entity: Entity<WhatsAppApp>,
     metrics: Metrics,
     cx: &App,
@@ -73,6 +76,13 @@ pub fn render(
         .child(render_motion(settings, entity.clone(), metrics, cx))
         .child(render_font_size(settings, entity.clone(), metrics, cx))
         .child(render_message_scale(settings, entity.clone(), metrics, cx))
+        .child(render_quick_reactions(
+            &settings.draft.quick_reactions,
+            reactions,
+            entity.clone(),
+            metrics,
+            cx,
+        ))
         .child(render_theme_file(settings, entity, metrics, cx))
 }
 
@@ -738,6 +748,144 @@ fn render_message_scale(
                     )))
                     .child(sample),
             ),
+        metrics,
+    )
+}
+
+/// The emoji offered first when reacting: each one opens the emoji grid to
+/// be replaced, and the row goes back to the usual six in one step.
+pub(crate) fn render_quick_reactions(
+    row: &[&'static str],
+    editor: Option<&QuickReactionEditor>,
+    entity: Entity<WhatsAppApp>,
+    metrics: Metrics,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let active = editor.map(|editor| editor.slot);
+    let cell = metrics.touch_target();
+    let place = |slot: usize| {
+        let entity = entity.clone();
+        Button::new(("quick-reaction-place", slot))
+            .outline()
+            .rounded_full()
+            .size(cell)
+            .p_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .when(active == Some(slot), |button| {
+                button
+                    .bg(cx.theme().primary.opacity(0.22))
+                    .border_color(cx.theme().primary)
+            })
+            .on_click(move |_, window, cx| {
+                entity.update(cx, |app, cx| app.edit_quick_reaction(slot, window, cx));
+            })
+    };
+    let places = row.iter().enumerate().map(|(slot, emoji)| {
+        place(slot)
+            .child(
+                div()
+                    .text_size(metrics.text_title())
+                    .line_height(gpui::relative(1.0))
+                    .child(crate::components::emoji_art::symbol(
+                        emoji,
+                        metrics.text_title(),
+                    )),
+            )
+            .tooltip(*emoji)
+            .accessibility_label(*emoji)
+    });
+    let add = (row.len() < quick_reactions::MOST).then(|| {
+        place(row.len())
+            .child(Icon::new(IconName::Plus).small())
+            .tooltip(crate::tr!(QuickReactionsAdd))
+            .accessibility_label(crate::tr!(QuickReactionsAdd))
+    });
+    let reset = (*row != quick_reactions::USUAL).then(|| {
+        let entity = entity.clone();
+        Button::new("quick-reactions-reset")
+            .label(crate::tr!(QuickReactionsReset))
+            .ghost()
+            .small()
+            .cursor_pointer()
+            .on_click(move |_, window, cx| {
+                entity.update(cx, |app, cx| app.reset_quick_reactions(window, cx));
+            })
+    });
+    let removable = row.len() > 1 && active.is_some_and(|slot| slot < row.len());
+    group(
+        label(crate::tr!(QuickReactions), metrics, cx),
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .gap(metrics.space_md())
+            .child(
+                div()
+                    .text_size(metrics.text_small())
+                    .text_color(cx.theme().muted_foreground)
+                    .child(crate::tr!(QuickReactionsHint)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(metrics.space_sm())
+                    .children(places)
+                    .children(add)
+                    .children(reset),
+            )
+            .children(editor.map(|editor| {
+                let pick = entity.clone();
+                let close = entity.clone();
+                let remove = entity.clone();
+                div()
+                    .id("quick-reaction-editor")
+                    .w_full()
+                    .max_w(metrics.touch_target() * 9.0)
+                    .flex()
+                    .flex_col()
+                    .gap(metrics.space_sm())
+                    .p(metrics.space_md())
+                    .rounded(metrics.radius_lg())
+                    .glass_card(cx.theme().secondary, cx)
+                    // The wheel belongs to the grid, not to the page under it.
+                    .on_scroll(|_, _, cx| cx.stop_propagation())
+                    .child(crate::components::emoji_grid::grid(
+                        "quick-reaction-grid",
+                        &editor.query,
+                        editor.search.clone(),
+                        metrics,
+                        cx,
+                        move |emoji, window, cx| {
+                            pick.update(cx, |app, cx| app.pick_quick_reaction(emoji, window, cx));
+                        },
+                        move |_, cx| {
+                            close.update(cx, |app, cx| {
+                                app.close_quick_reaction_editor(cx);
+                            });
+                        },
+                    ))
+                    .when(removable, |el| {
+                        el.child(
+                            div().flex().child(
+                                Button::new("quick-reaction-remove")
+                                    .label(crate::tr!(Remove))
+                                    .ghost()
+                                    .small()
+                                    .cursor_pointer()
+                                    .on_click(move |_, window, cx| {
+                                        remove.update(cx, |app, cx| {
+                                            app.remove_quick_reaction(window, cx);
+                                        });
+                                    }),
+                            ),
+                        )
+                    })
+            })),
         metrics,
     )
 }

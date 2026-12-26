@@ -828,6 +828,11 @@ async fn gui_edit_and_delete_reach_the_session_without_an_early_ack() {
             message_id: "DELETE-EVERYONE-1".into(),
             for_everyone: true,
         }),
+        ClientRequest::SendReaction(Box::new(velo_ipc::SendReaction {
+            chat_jid: "a@s.whatsapp.net".into(),
+            message_id: "REACT-1".into(),
+            emoji: "👍".into(),
+        })),
     ] {
         let (commands, taken) = bridge(CommandOutcome::Accepted);
         let answer = handle_request(
@@ -857,6 +862,10 @@ async fn gui_edit_and_delete_reach_the_session_without_an_early_ack() {
                     request.for_everyone,
                     request.message_id == "DELETE-EVERYONE-1"
                 );
+            }
+            Action::SendReaction { id, request, .. } => {
+                assert_eq!(id, Some(42));
+                assert_eq!(request.message_id, "REACT-1");
             }
             action => panic!("unexpected action: {action:?}"),
         }

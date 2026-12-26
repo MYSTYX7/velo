@@ -384,14 +384,6 @@ impl WhatsAppApp {
         }
     }
 
-    /// The emojis the quick-react strip offers, in the order it offers them.
-    ///
-    /// Fixed rather than the full emoji table: this is a reaction control,
-    /// not an emoji picker, and anything typed beyond these travels the
-    /// composer's own path. Kept here rather than in the bubble so the strip
-    /// and the context menu cannot disagree about what a tap sends.
-    pub const QUICK_REACTIONS: [&'static str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
-
     /// Open the quick-react strip under one message, or close it when it is
     /// already that message's.
     pub fn toggle_reaction_picker(&mut self, message_id: &str, cx: &mut Context<Self>) {
@@ -406,7 +398,7 @@ impl WhatsAppApp {
         cx.notify();
     }
 
-    /// Put the reaction picker away, whether it is the six-emoji strip or the
+    /// Put the reaction picker away, whether it is the quick strip or the
     /// full grid.
     ///
     /// Returns whether anything was open, so Escape can spend the press on it
@@ -440,11 +432,8 @@ impl WhatsAppApp {
     /// Send `emoji` as our reaction to `message_id`, or take ours back when
     /// it names the reaction already drawn as ours.
     ///
-    /// Painted optimistically: the row is updated before the daemon answers,
-    /// and the network echo arriving as `ReactionReceived` confirms it. Our
-    /// own sender is the LID first, which is the canonical form the echo
-    /// carries — stamping the phone number beside it would draw one person
-    /// as two until the next history load.
+    /// Drawn before the daemon answers, and taken back if it does not go out.
+    /// See [`super::own_reactions`].
     pub fn toggle_reaction(
         &mut self,
         message_id: &str,
@@ -459,14 +448,10 @@ impl WhatsAppApp {
             warn!("Cannot react: this window is offline");
             return;
         }
-        let Some(own) = self
-            .account_lid
-            .clone()
-            .or_else(|| self.account_jid.clone())
-        else {
+        if self.own_addresses().is_empty() {
             warn!("Cannot react: the account identity is not known yet");
             return;
-        };
+        }
         let Some(chat) = self.selected_chat_data() else {
             return;
         };
@@ -475,32 +460,11 @@ impl WhatsAppApp {
         };
         // Lifted before sending, which needs `self` mutably.
         let chat_jid = chat.jid.clone();
-        let already_ours = message
-            .reactions
-            .get(emoji)
-            .is_some_and(|senders| senders.contains(&own));
-        let send = if already_ours {
-            String::new()
-        } else {
-            emoji.to_string()
-        };
-
-        // The account connection, not the control plane: a reaction touches
-        // the account, and the daemon refuses account requests anywhere
-        // else. `control()` is the process-wide connection beside it, which
-        // is why this sent nothing on a page until it moved here.
-        if let Some(session) = &self.client {
-            session.send_reaction(&chat_jid, message_id, &send);
-        }
+        let already_ours = self.own_reaction(message) == emoji;
+        let send = if already_ours { "" } else { emoji };
+        self.send_own_reaction(chat_jid, message_id.to_owned(), send.to_owned(), cx);
         if !already_ours {
             crate::components::emoji_grid::record(emoji);
-        }
-        // Optimistic, in the same form the echo will confirm: an empty send
-        // removes rather than adds, which is the one spelling
-        // `add_reaction` already gives a removal.
-        if let Some(chat) = self.find_chat_mut(&chat_jid) {
-            chat.add_reaction(message_id, send, own);
-            self.invalidate_message_cache(&chat_jid, cx);
         }
         // Picking from the full grid takes the grid away under the search
         // box that had the keyboard; hand the caret back to the composer
@@ -518,9 +482,10 @@ impl WhatsAppApp {
         cx.notify();
     }
 
-    /// Open the full emoji grid under one message: the "+" at the end of
-    /// the context menu's reaction pill. The menu is dismissed by the pill
-    /// itself, so the grid opens where the inline strip always has.
+    /// Open the full emoji grid under one message: the "+" at the end of the
+    /// quick strip and of the context menu's reaction pill. The menu is
+    /// dismissed by the pill itself, so the grid opens where the inline strip
+    /// always has.
     pub fn open_full_reaction_picker(
         &mut self,
         message_id: &str,

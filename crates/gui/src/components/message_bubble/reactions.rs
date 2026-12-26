@@ -14,7 +14,7 @@ use gpui_component::{Icon, IconName, Sizable as _};
 use crate::app::reactors::{ReactionFace, ReactorsCard};
 use crate::app::{BubbleIds, WhatsAppApp};
 use crate::components::{Avatar, ProductIcon, parts};
-use crate::theme::Metrics;
+use crate::theme::{ActiveProductTheme as _, Metrics};
 
 /// The reaction chips hanging off a bubble's lower edge.
 ///
@@ -177,22 +177,26 @@ pub fn render_reaction_picker(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let cell = metrics.touch_target() * 0.75;
-    let strip =
-        div()
-            .flex()
-            .gap(metrics.space_xxs())
-            .items_center()
-            .px(metrics.space_xs())
-            .py(metrics.space_xxs())
-            .mt(metrics.space_xs())
-            .rounded_full()
-            .bg(cx.theme().popover)
-            .border_1()
-            .border_color(cx.theme().border)
-            .shadow_md()
-            .map(|el| liquid_glass::glass_panel(el, Surface::Popover, cx))
-            .children(WhatsAppApp::QUICK_REACTIONS.into_iter().enumerate().map(
-                |(index, emoji)| {
+    let strip = div()
+        .flex()
+        .gap(metrics.space_xxs())
+        .items_center()
+        .px(metrics.space_xs())
+        .py(metrics.space_xxs())
+        .mt(metrics.space_xs())
+        .rounded_full()
+        .bg(cx.theme().popover)
+        .border_1()
+        .border_color(cx.theme().border)
+        .shadow_md()
+        .map(|el| liquid_glass::glass_panel(el, Surface::Popover, cx))
+        .children(
+            cx.product()
+                .quick_reactions
+                .iter()
+                .copied()
+                .enumerate()
+                .map(|(index, emoji)| {
                     let picker_entity = entity.clone();
                     let picker_id = message_id.to_string();
                     let picker_emoji = emoji.to_string();
@@ -243,8 +247,33 @@ pub fn render_reaction_picker(
                             app.toggle_reaction(&picker_id, &picker_emoji, window, cx)
                         });
                     })
-                },
-            ));
+                }),
+        )
+        .child({
+            let id = message_id.to_owned();
+            gpui_component::button::Button::new(SharedString::from(format!(
+                "quick-react-more-{message_id}"
+            )))
+            .ghost()
+            .rounded_full()
+            .size(cell)
+            .p_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(cx.theme().primary.opacity(0.11))
+            .child(
+                Icon::new(IconName::Plus)
+                    .small()
+                    .text_color(cx.theme().popover_foreground),
+            )
+            .tooltip(crate::tr!(More))
+            .accessibility_label(crate::tr!(More))
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                entity.update(cx, |app, cx| app.open_full_reaction_picker(&id, window, cx));
+            })
+        });
     crate::motion::rise_in(
         strip,
         SharedString::from(format!("quick-react-strip-{message_id}")),
@@ -287,7 +316,7 @@ fn reaction_pill_cell(metrics: Metrics) -> gpui::Pixels {
     metrics.touch_target() * 0.75
 }
 
-/// The six quick reactions and the "+" as a card of their own, floating above
+/// The quick reactions and the "+" as a card of their own, floating above
 /// the message menu the way WhatsApp draws them.
 ///
 /// A press reacts on the way down, in the capture phase. The menu below
@@ -316,7 +345,7 @@ pub fn render_reaction_pill(
         .border_1()
         .border_color(cx.theme().border.opacity(0.65))
         .shadow_md()
-        .children(WhatsAppApp::QUICK_REACTIONS.into_iter().map(|emoji| {
+        .children(cx.product().quick_reactions.iter().copied().map(|emoji| {
             let press_entity = entity.clone();
             let press_id = message_id.to_string();
             let press_emoji = emoji.to_string();
@@ -410,7 +439,7 @@ pub fn render_reaction_pill(
 
 /// The full emoji grid behind the pill's "+": the bundled Unicode table
 /// the composer's picker searches, drawn under the bubble the way the
-/// six-emoji strip is. One tap reacts and closes it, like the strip.
+/// quick strip is. One tap reacts and closes it, like the strip.
 pub fn render_full_reaction_picker(
     message_id: &str,
     query: &str,

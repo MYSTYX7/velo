@@ -2126,23 +2126,31 @@ impl Bridge {
                 );
                 CommandOutcome::Accepted
             }
-            Action::SendReaction(velo_ipc::SendReaction {
-                chat_jid,
-                message_id,
-                emoji,
-            }) => {
+            Action::SendReaction {
+                id,
+                request:
+                    velo_ipc::SendReaction {
+                        chat_jid,
+                        message_id,
+                        emoji,
+                    },
+                answer_to,
+            } => {
                 let Some(permit) = self.permit() else {
                     return too_busy();
                 };
-                // Nothing to draw ahead of the send: the front end paints
-                // its own reaction optimistically and the network echo
-                // confirms it, so the task's answer is dropped like a send's
-                // own delivery is — `hold` only keeps the permit for it.
+                // Accepted now, so that a second tap is not kept waiting
+                // behind the first one's round trip, and answered when the
+                // network has: the front end drew its reaction ahead of this
+                // and takes it back if it did not go out.
                 let task = client.send_reaction(chat_jid, message_id, emoji);
                 hold(
                     permit,
                     [velo_session::spawn(async move {
-                        let _ = task.await;
+                        let result = task.await;
+                        if let Some(id) = id {
+                            answer_now(&answer_to, answered(id, mutation_answer(id, result)));
+                        }
                     })],
                 );
                 CommandOutcome::Accepted
@@ -3377,11 +3385,20 @@ mod tests {
     }
 
     fn send_reaction() -> Action {
-        Action::SendReaction(velo_ipc::SendReaction {
-            chat_jid: fixtures::PEER.to_string(),
-            message_id: "3EB0A".to_string(),
-            emoji: "👍".to_string(),
-        })
+        let (answer_to, _) = tokio::sync::mpsc::channel(1);
+        reaction_answered_to(None, answer_to)
+    }
+
+    fn reaction_answered_to(id: Option<RequestId>, answer_to: Outbox) -> Action {
+        Action::SendReaction {
+            id,
+            request: velo_ipc::SendReaction {
+                chat_jid: fixtures::PEER.to_string(),
+                message_id: "3EB0A".to_string(),
+                emoji: "👍".to_string(),
+            },
+            answer_to,
+        }
     }
 
     #[tokio::test]
@@ -3516,6 +3533,36 @@ mod tests {
             bridge.act(&client, send_reaction()).await,
             CommandOutcome::Accepted
         );
+        client.close(Duration::from_secs(1)).await;
+    }
+
+    /// The window drew the reaction before it was sent, so one that did not
+    /// go out has to say so under the id it was asked with.
+    #[tokio::test]
+    async fn a_reaction_that_fails_is_answered_after_it_was_accepted() {
+        let mut bridge = connected();
+        let client = client();
+        let (answer_to, mut answers) = tokio::sync::mpsc::channel(2);
+
+        // There is no session behind this client, so the send cannot work.
+        assert_eq!(
+            bridge
+                .act(&client, reaction_answered_to(Some(42), answer_to))
+                .await,
+            CommandOutcome::Accepted
+        );
+        let frame = tokio::time::timeout(Duration::from_secs(5), answers.recv())
+            .await
+            .expect("an answer in time")
+            .expect("an answer");
+        let frame: DaemonMessage = serde_json::from_str(&frame).unwrap();
+        assert!(matches!(
+            frame,
+            DaemonMessage::Error {
+                id: Some(42),
+                error: ProtocolError::Refused { .. }
+            }
+        ));
         client.close(Duration::from_secs(1)).await;
     }
 

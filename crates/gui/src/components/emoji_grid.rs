@@ -81,6 +81,11 @@ pub(super) fn glyph_index_in_any_style(text: &str) -> Option<usize> {
     })
 }
 
+/// `text` as the catalog spells it, when it is one emoji this can draw.
+pub(crate) fn known(text: &str) -> Option<&'static str> {
+    glyph_index(text).map(|index| catalog()[index].emoji.as_str())
+}
+
 // Group boundaries in the bundled Unicode keyboard order.
 const GROUPS: [(&str, &str, usize); 12] = [
     ("All", "All", 0),
@@ -451,7 +456,7 @@ fn column(button: impl IntoElement, columns: usize) -> impl IntoElement {
         .child(button)
 }
 
-pub(super) fn grid<
+pub(crate) fn grid<
     F: Fn(&str, &mut Window, &mut App) + 'static,
     C: Fn(&mut Window, &mut App) + 'static,
 >(

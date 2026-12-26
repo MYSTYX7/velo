@@ -41,11 +41,13 @@ pub(crate) mod message_menu;
 pub(crate) mod message_pins;
 mod messages;
 pub mod notices;
+mod own_reactions;
 mod paging;
 pub(crate) mod people;
 mod plugins_ctl;
 pub(crate) mod poll_composer;
 pub(crate) mod poll_votes;
+pub(crate) mod quick_reactions;
 pub(crate) mod reactors;
 mod recording;
 mod recovery;
@@ -1060,6 +1062,12 @@ pub struct WhatsAppApp {
     pending_ballots: std::collections::HashMap<(String, String), Vec<u32>>,
     /// The larger pictures of the links on screen.
     link_pictures: link_pictures::LinkPictures,
+    /// This window's own reactions still waiting for an answer, by chat and
+    /// message. See [`own_reactions`].
+    pending_reactions: std::collections::HashMap<(String, String), own_reactions::PendingReaction>,
+    reaction_turn: u64,
+    /// The grid open under the quick reactions in Settings.
+    quick_reaction_editor: Option<quick_reactions::QuickReactionEditor>,
     /// Where both paged lists continue, and whether either is asking. See
     /// [`paging`].
     pages: Entity<paging::Pages>,
@@ -1932,6 +1940,9 @@ impl WhatsAppApp {
             owed_reads: std::collections::HashSet::new(),
             pending_ballots: std::collections::HashMap::new(),
             link_pictures: Default::default(),
+            pending_reactions: std::collections::HashMap::new(),
+            reaction_turn: 0,
+            quick_reaction_editor: None,
             pages: cx.new(|_| paging::Pages::new()),
             watched_status: std::collections::HashSet::new(),
             viewer: cx.new(viewer::Viewer::new),
@@ -3350,6 +3361,7 @@ impl WhatsAppApp {
         self.owed_reads.clear();
         self.pending_ballots.clear();
         self.link_pictures = Default::default();
+        self.pending_reactions.clear();
         // The reader is a selection too, and a JID-keyed one. Left alone, it
         // pointed the new account at the old account's contact: at their
         // updates if that contact exists there — watched by nobody in this
@@ -5632,6 +5644,10 @@ impl WhatsAppApp {
         emoji: String,
         cx: &mut App,
     ) {
+        if self.own_addresses().contains(&sender) {
+            self.own_reaction_received(&chat_jid, &message_id, &emoji, cx);
+            return;
+        }
         if let Some(chat) = self.find_chat_mut(&chat_jid) {
             if chat.add_reaction(&message_id, emoji.clone(), sender.clone()) {
                 if !emoji.is_empty() && self.selected_chat.as_ref() == Some(&chat_jid) {

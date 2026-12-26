@@ -56,6 +56,7 @@ mod outgoing_video;
 mod paging;
 /// Stored ballots read back as who voted for what.
 mod polls;
+mod reactions;
 mod ui_queue;
 
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -897,6 +898,8 @@ pub struct WhatsAppClient {
     /// while the process is offline); a live message in an unnamed special
     /// chat asks for just that chat.
     resolve_chat_names: chat_names::ChatNameResolveSignal,
+    /// The order this account's own reactions leave in. See [`reactions`].
+    reaction_turns: Arc<reactions::ReactionTurns>,
 }
 
 fn live_content_fallback(message: &wa::Message, has_media: bool) -> String {
@@ -960,6 +963,7 @@ impl WhatsAppClient {
             history_budget,
             resolve_avatars,
             resolve_chat_names,
+            reaction_turns: Arc::default(),
         })
     }
 
@@ -2584,18 +2588,15 @@ impl WhatsAppClient {
                     target_id
                 );
 
-                // Use remote_jid from key if available, otherwise use chat
-                // from info. A `remote_jid` that will not even parse names no
-                // chat, so the envelope's own does.
-                let chat = key
-                    .remote_jid
-                    .as_deref()
-                    .and_then(|jid| jid.parse::<Jid>().ok())
-                    .unwrap_or_else(|| info.source.chat.clone());
+                // The envelope's chat, as the store files it. The key inside
+                // is written from the sender's side: in a direct chat its
+                // `remote_jid` can name this account instead of them, and the
+                // reaction went looking for a chat with ourselves.
+                let chat = &info.source.chat;
 
                 // A reaction hangs off a row somebody already has, so it is
                 // dropped rather than guessed at, like the receipt above.
-                let Some(chat_jid) = names.chat_key(client, &chat).await else {
+                let Some(chat_jid) = names.chat_key(client, chat).await else {
                     warn!(
                         "dropping reaction on {} in {}: the PN/LID pair behind it could not be read",
                         target_id,
@@ -2610,12 +2611,24 @@ impl WhatsAppClient {
                 // under the phone number and its replacement or removal under
                 // the LID were two different people: the first emoji stayed up
                 // and the second was counted beside it.
-                let reactor = names.identity(client, &info.source.sender).await;
+                let own = if info.source.is_from_me {
+                    reactions::own_reactor(client, names).await
+                } else {
+                    None
+                };
+                let sender = match own {
+                    Some(own) => own,
+                    None => names
+                        .identity(client, &info.source.sender)
+                        .await
+                        .canonical_jid
+                        .clone(),
+                };
 
                 let _ = ui_tx.send(UiEvent::ReactionReceived {
                     chat_jid,
                     message_id: target_id.clone(),
-                    sender: reactor.canonical_jid.clone(),
+                    sender,
                     emoji,
                 });
             }

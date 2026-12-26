@@ -1265,6 +1265,17 @@ impl WhatsAppClient {
                 return;
             }
         };
+        // The store files our own under no address at all, and a front end
+        // knows them by ours.
+        let own = if by_message
+            .values()
+            .flatten()
+            .any(|entry| entry.sender_jid == Jid::default())
+        {
+            super::reactions::own_reactor(client, names).await
+        } else {
+            None
+        };
         for msg in msgs.iter_mut() {
             let Some(entries) = by_message.remove(&msg.id) else {
                 continue;
@@ -1283,10 +1294,21 @@ impl WhatsAppClient {
             // makes a reloaded row draw them the way the live one did.
             let mut latest: Vec<(String, String)> = Vec::new();
             for entry in entries {
-                let who = names.identity(client, &entry.sender_jid).await;
-                match latest.iter_mut().find(|(jid, _)| *jid == who.canonical_jid) {
+                let who = if entry.sender_jid == Jid::default() {
+                    let Some(own) = own.clone() else {
+                        continue;
+                    };
+                    own
+                } else {
+                    names
+                        .identity(client, &entry.sender_jid)
+                        .await
+                        .canonical_jid
+                        .clone()
+                };
+                match latest.iter_mut().find(|(jid, _)| *jid == who) {
                     Some((_, emoji)) => *emoji = entry.emoji,
-                    None => latest.push((who.canonical_jid.clone(), entry.emoji)),
+                    None => latest.push((who, entry.emoji)),
                 }
             }
             // Through `add_reaction` rather than into the map, because the
