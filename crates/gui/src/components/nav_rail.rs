@@ -336,28 +336,28 @@ pub fn render_nav_rail(
             cx,
             move |window, cx| settings_entity.update(cx, |app, cx| app.open_settings(window, cx)),
         ))
-        .children((!is_mobile && !accounts.is_empty()).then(|| {
-            let entity = entity.clone();
-            render_item(
-                Item {
-                    id: "all-accounts".into(),
-                    icon: IconName::Inbox.into(),
-                    label: crate::tr!(AllAccounts),
-                    selected: all_accounts,
-                    badge: 0,
-                },
+        // All of them, then each, then one more: the order of the switchers
+        // people know, where the plus ends the list it adds to.
+        .when(!is_mobile && !accounts.is_empty(), |rail| {
+            rail.child(
+                div()
+                    .h(gpui::px(1.))
+                    .w(target * 0.72)
+                    .ml(target * 0.14)
+                    .my(metrics.space_sm())
+                    .flex_shrink_0()
+                    .bg(cx.theme().muted_foreground.opacity(0.3)),
+            )
+            .child(render_all_accounts(
+                &accounts,
+                all_accounts,
                 target,
                 expanded,
                 metrics,
+                entity.clone(),
                 cx,
-                move |window, cx| {
-                    entity.update(cx, |app, cx| app.show_all_accounts(window, cx));
-                },
-            )
-        }))
-        .children(add_account.filter(|_| !is_mobile).map(|adding| {
-            render_add_account(adding, target, expanded, metrics, entity.clone(), cx)
-        }))
+            ))
+        })
         .when(!is_mobile, |rail| {
             rail.children(accounts.iter().enumerate().map(|(place, row)| {
                 render_account(
@@ -427,11 +427,101 @@ pub fn render_nav_rail(
                         })
                 }),
         )
+        .children(add_account.filter(|_| !is_mobile).map(|adding| {
+            render_add_account(adding, target, expanded, metrics, entity.clone(), cx)
+        }))
         .when(!is_mobile, |el| el.pb(metrics.space_lg()));
     rail.when(!is_mobile, |rail| rail.overflow_x_hidden())
 }
 
-/// Link one more account, above the ones there are.
+/// Every account's chats in one list: the first two pictures overlapping, so
+/// the button shows what it gathers.
+fn render_all_accounts(
+    accounts: &[crate::app::AccountRow],
+    shown: bool,
+    target: gpui::Pixels,
+    expanded: bool,
+    metrics: Metrics,
+    entity: Entity<WhatsAppApp>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let ground = if shown {
+        cx.theme().secondary
+    } else {
+        cx.theme().background
+    };
+    let (circle, face) = (target * 0.88, target * 0.48);
+    let pair = div()
+        .relative()
+        .size(circle)
+        .flex_shrink_0()
+        .rounded_full()
+        .border_2()
+        .border_color(if shown {
+            cx.theme().primary
+        } else {
+            cx.theme().transparent
+        })
+        .children(accounts.iter().take(2).enumerate().map(|(place, row)| {
+            // The second in front, set off by a ring of what is behind it.
+            let at = target * if place == 0 { 0.05 } else { 0.25 };
+            div()
+                .absolute()
+                .left(at)
+                .top(at)
+                .rounded_full()
+                .when(place > 0, |el| {
+                    el.border_2().border_color(ground).bg(ground)
+                })
+                .child(crate::components::AccountFace::new(row, face, cx))
+        }));
+    let button = Button::new("all-accounts")
+        .ghost()
+        .selected(shown)
+        .toggled(shown)
+        .accessibility_id("all-accounts")
+        .accessibility_label(crate::tr!(AllAccounts))
+        .debug_selector(|| "all-accounts".into())
+        .h(target)
+        .flex()
+        .items_center()
+        .rounded(metrics.radius_lg())
+        .when(shown, |el| el.bg(ground))
+        .cursor_pointer()
+        .on_click(move |_, window, cx| {
+            entity.update(cx, |app, cx| app.show_all_accounts(window, cx));
+        })
+        .child(pair);
+    if expanded {
+        button
+            .w_full()
+            .justify_start()
+            .gap(metrics.space_sm())
+            .px(metrics.space_xs())
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(metrics.text_body())
+                    .text_color(if shown {
+                        cx.theme().foreground
+                    } else {
+                        parts::subtle(cx)
+                    })
+                    .child(crate::tr!(AllAccounts)),
+            )
+    } else {
+        button
+            .w(target)
+            .justify_center()
+            .px_0()
+            .tooltip(crate::tr!(AllAccounts))
+    }
+}
+
+/// Link one more account, below the ones there are.
 fn render_add_account(
     adding: bool,
     target: gpui::Pixels,
