@@ -40,6 +40,7 @@ pub use album::{Album, AlbumTile};
 use media::{MediaProps, render_media_content};
 pub(crate) use media::{decode_sticker, sticker_payload_is_valid};
 use poll::render_poll;
+pub use poll::{POLL_FACES, PollFace, PollMarks};
 use quote::render_quote;
 pub use reactions::{reaction_pill_height, render_reaction_pill};
 use reactions::{
@@ -80,8 +81,8 @@ pub struct BubbleProps {
     pub chat_jid: SharedString,
     /// Current message index used when text spans multiple bubbles.
     pub selection_order: u64,
-    /// Last vote requested here, not a confirmed vote.
-    pub attempted_vote: Option<u32>,
+    /// What a poll draws beyond the message. Empty on every other row.
+    pub poll_marks: PollMarks,
     pub playing_message_id: Option<String>,
     pub is_group: bool,
     /// Whether the conversation is with your own number, which is what makes
@@ -646,8 +647,8 @@ pub fn render_message_bubble(
                                         poll,
                                         props.chat_jid.clone(),
                                         &message_id,
-                                        props.attempted_vote,
-                                        None,
+                                        &props.poll_marks,
+                                        is_from_me,
                                         entity.clone(),
                                         metrics,
                                         cx,

@@ -316,7 +316,13 @@ use std::path::PathBuf;
 ///
 /// 56 adds `PreviewLink` and `SendText.preview`. A v55 daemon would refuse the
 /// first and send the text without its preview.
-pub const PROTOCOL_VERSION: u32 = 56;
+///
+/// 57 adds `PollContent.votes` and the `PollVotesChanged` event, reads a
+/// `PollContent.selectable_count` of zero as any number of options, and lets
+/// `VotePoll` carry no option to take a vote back. A v56 daemon would refuse
+/// that ballot and never say who voted, and a v56 window would fail to read
+/// the event.
+pub const PROTOCOL_VERSION: u32 = 57;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

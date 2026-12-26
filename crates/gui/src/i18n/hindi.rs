@@ -323,6 +323,8 @@ hindi_catalog! {
     Open => "खोलें";
     ShowInFolder => "फ़ोल्डर में दिखाएँ";
     VideoText => "[वीडियो]";
+    VoteRequestedNotConfirmedTapToRetry => "वोट भेजा गया · पुष्टि नहीं हुई · फिर से कोशिश के लिए टैप करें";
+    Requested => "भेजा गया";
     SelectOne => "एक चुनें";
     LiveLocation => "लाइव लोकेशन";
     OpenInMaps => "मैप में खोलें";
@@ -330,6 +332,12 @@ hindi_catalog! {
     LinkPreviews => "लिंक प्रीव्यू";
     LinkPreviewsWhileTyping => "मेरे भेजे लिंक का प्रीव्यू दिखाएँ";
     LinkPreviewsHint => "लिंक लिखते समय Velo उस साइट को खोलकर शीर्षक और तस्वीर लेता है, इसलिए साइट को आपका IP पता दिखता है। आपको मिले लिंक इसके लिए कभी नहीं खोले जाते।";
+    SelectOneOrMore => "एक या ज़्यादा चुनें";
+    TakeBackVote => "अपना वोट वापस लें";
+    ViewVotes => "वोट देखें";
+    PollVotesTitle => "वोट";
+    NoVotesYet => "अभी तक कोई वोट नहीं";
+    OnePersonVoted => "1 व्यक्ति ने वोट दिया";
     Download => "डाउनलोड";
     Preparing => "तैयार हो रहा है…";
     Unavailable => "उपलब्ध नहीं";
