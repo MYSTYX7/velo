@@ -89,7 +89,7 @@ fn everyone(message: &ChatMessage, own: &[String]) -> Vec<(String, SharedString)
 
 impl WhatsAppApp {
     /// This account as a reaction names it: without the device.
-    fn own_addresses(&self) -> Vec<String> {
+    pub(super) fn own_addresses(&self) -> Vec<String> {
         [self.account_lid.as_deref(), self.account_jid.as_deref()]
             .into_iter()
             .flatten()

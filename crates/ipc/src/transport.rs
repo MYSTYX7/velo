@@ -329,7 +329,11 @@ use std::path::PathBuf;
 ///
 /// 59 also requires group mention and reply indicators. Both changes were
 /// developed against v57, so reject either partial v58 implementation.
-pub const PROTOCOL_VERSION: u32 = 59;
+///
+/// 60 adds `CompletePollVotes`, and answers `VotePoll` once the vote is cast
+/// or has failed instead of when it is taken. A v59 daemon would refuse the
+/// first, and a v59 window would never learn that a vote did not go through.
+pub const PROTOCOL_VERSION: u32 = 60;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

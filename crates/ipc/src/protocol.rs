@@ -1081,6 +1081,13 @@ pub struct VotePoll {
     pub selected_option_indices: Vec<u32>,
 }
 
+/// A stored poll. See [`ClientRequest::CompletePollVotes`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PollRef {
+    pub chat_jid: String,
+    pub poll_id: String,
+}
+
 /// One page of a chat's messages. See [`ClientRequest::LoadMessages`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoadMessages {
@@ -1453,13 +1460,23 @@ pub enum ClientRequest {
     MarkStatusWatched(MarkStatusWatched),
     /// Vote on a poll by option index.
     ///
-    /// Fire-and-forget like typing, not staged like a send: there is no
-    /// bubble to rename on refusal, and the vote the daemon cannot cast is
-    /// one the session answers with a log line rather than a state change.
+    /// Answered under the request's id when the vote has been sent, or with
+    /// the reason it was not: a window shows a ballot from the tap on, and
+    /// has to take it back when it does not go through. The votes themselves
+    /// arrive as an event.
+    ///
     /// The option names, the secret and the creator behind the indexes come
     /// from the stored creation message, so a vote on a poll this device
     /// never saw is refused rather than guessed.
     VotePoll(VotePoll),
+    /// Fetch the votes a poll had before this device could see them, from the
+    /// user's own phone.
+    ///
+    /// Answered with [`DaemonMessage::Accepted`] when no vote is missing,
+    /// which for most polls is known without asking anybody, and with an
+    /// error when earlier votes may be: the phone is off, or did not have
+    /// them. What it sends arrives as the usual event.
+    CompletePollVotes(PollRef),
     /// Ask a question with options in a chat.
     SendPoll(SendPoll),
     /// Share someone's contact card in a chat.
@@ -2616,6 +2633,13 @@ mod tests {
                     selected_option_indices: vec![1],
                 }),
                 r#"{"request":"vote_poll","chat_jid":"559900000001-1620000000@g.us","poll_id":"3EB0C","selected_option_indices":[1]}"#.to_string(),
+            ),
+            (
+                ClientRequest::CompletePollVotes(PollRef {
+                    chat_jid: "559900000001-1620000000@g.us".into(),
+                    poll_id: "3EB0C".into(),
+                }),
+                r#"{"request":"complete_poll_votes","chat_jid":"559900000001-1620000000@g.us","poll_id":"3EB0C"}"#.to_string(),
             ),
             (
                 ClientRequest::LoadMessages(LoadMessages {

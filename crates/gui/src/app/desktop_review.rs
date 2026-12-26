@@ -743,10 +743,13 @@ fn review_chat_polish(
                 cx,
             );
         }
-        "poll" | "poll-votes" => {
+        "poll" | "poll-votes" | "poll-votes-missing" => {
             seed_poll_review_chat(app);
             app.select_chat("review-poll@g.us".into(), ChatOpen::ToCompose, window, cx);
-            if mode == "poll-votes" {
+            if mode == "poll-votes-missing" {
+                app.earlier_votes_unanswered("review-poll@g.us", "review-poll-several");
+            }
+            if mode != "poll" {
                 app.open_poll_votes("review-poll@g.us", "review-poll-several", cx);
             }
         }

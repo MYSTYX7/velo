@@ -4,12 +4,11 @@
 //!
 //! A poll nobody is known to have voted in draws its options bare, without
 //! bars or zeros: votes cast before this device was linked are not known
-//! here, and a zero would deny them. A tap is not painted as a vote either.
-//! The mark fills when the poll's own votes hold it; until then the option
-//! says it was requested.
+//! here, and a zero would deny them. A tap is drawn at once as the vote it
+//! asks for, and taken back if the vote does not go through.
 
 use gpui::{
-    App, ClickEvent, Entity, Hsla, IntoElement, ParentElement, SharedString, Styled, div,
+    App, Entity, Hsla, IntoElement, ParentElement, SharedString, Styled, div,
     prelude::FluentBuilder as _,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -35,8 +34,8 @@ pub struct PollFace {
 /// a row cannot look anything up in the app.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PollMarks {
-    /// The ballot asked for and not yet confirmed.
-    pub pending: Option<Vec<u32>>,
+    /// The poll with the ballot tapped here in it, while that has no answer.
+    pub drawn: Option<PollContent>,
     /// The newest voters of each option, at most [`POLL_FACES`] of them.
     pub faces: Vec<Vec<PollFace>>,
 }
@@ -53,9 +52,9 @@ pub fn render_poll(
     metrics: Metrics,
     cx: &App,
 ) -> impl IntoElement + use<> {
+    let poll = marks.drawn.as_ref().unwrap_or(poll);
     let limit = poll.choice_limit();
     let own = poll.own_choices();
-    let pending = marks.pending.as_deref().filter(|ballot| *ballot != own);
     let voters = poll.votes.len();
     let palette = cx.product().palette;
     let ground = cx.product().hsla(if is_from_me {
@@ -63,9 +62,7 @@ pub fn render_poll(
     } else {
         palette.message_received
     });
-    let hint: SharedString = if pending.is_some() {
-        crate::tr!(VoteRequestedNotConfirmedTapToRetry).into()
-    } else if limit == 1 {
+    let hint: SharedString = if limit == 1 {
         crate::tr!(SelectOne).into()
     } else if limit < poll.options.len() {
         crate::tr!(select_up_to, limit).into()
@@ -106,7 +103,6 @@ pub fn render_poll(
                     let vote_id = message_id.to_string();
                     let index = ix as u32;
                     let chosen = own.contains(&index);
-                    let requested = pending.is_some_and(|ballot| ballot.contains(&index) != chosen);
                     let count = poll.voters(index).count();
                     let faces = marks.faces.get(ix).map(Vec::as_slice).unwrap_or_default();
                     Button::new(SharedString::from(format!("poll-vote-{message_id}-{ix}")))
@@ -122,13 +118,8 @@ pub fn render_poll(
                         } else {
                             crate::tr!(vote_for, option)
                         })
-                        .on_click(move |event: &ClickEvent, _, cx| {
+                        .on_click(move |_, _, cx| {
                             cx.stop_propagation();
-                            // The second half of a double click would undo
-                            // what the first one asked for.
-                            if event.click_count() > 1 {
-                                return;
-                            }
                             vote_entity.update(cx, |app, cx| {
                                 app.vote_poll(&vote_chat, &vote_id, index, cx)
                             });
@@ -159,13 +150,6 @@ pub fn render_poll(
                                                         .text_color(cx.theme().foreground)
                                                         .child(SharedString::from(option.clone())),
                                                 )
-                                                .children(requested.then(|| {
-                                                    div()
-                                                        .flex_shrink_0()
-                                                        .text_size(metrics.text_small())
-                                                        .text_color(cx.theme().primary)
-                                                        .child(crate::tr!(Requested))
-                                                }))
                                                 .when(voters > 0, |el| {
                                                     el.child(
                                                         div()
@@ -282,8 +266,7 @@ fn render_faces(
         })
 }
 
-/// Round where one option can be chosen, square where several can. Filled
-/// only for a vote the poll holds.
+/// Round where one option can be chosen, square where several can.
 fn render_mark(chosen: bool, single: bool, metrics: Metrics, cx: &App) -> impl IntoElement + use<> {
     div()
         .flex_shrink_0()

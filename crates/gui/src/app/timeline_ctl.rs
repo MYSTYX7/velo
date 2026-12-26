@@ -1,7 +1,7 @@
 //! Acting on a message: replying, retrying, reacting, jumping to a quote.
 
 use super::*;
-use crate::components::message_bubble::{POLL_FACES, PollFace, PollMarks};
+use crate::components::message_bubble::POLL_FACES;
 
 /// [`Resend`] with the message let go of.
 ///
@@ -14,42 +14,13 @@ enum Retry {
     VoiceNote(Box<MediaContent>),
 }
 
-/// The ballot a tap on `option` asks for, or `None` when it asks for nothing.
-///
-/// `confirmed` is our vote as the poll holds it and `pending` the ballot asked
-/// for since. An option the two disagree on is still waiting for its answer,
-/// so tapping it asks for the same ballot again. Otherwise a tap adds the
-/// option or takes it off. A poll that allows one choice moves the vote; one
-/// that is at its limit takes no more.
-fn ballot_after_tap(
-    confirmed: &[u32],
-    pending: Option<&[u32]>,
-    option: u32,
-    limit: usize,
-) -> Option<Vec<u32>> {
-    let current = pending.unwrap_or(confirmed);
-    let chosen = current.contains(&option);
-    if chosen != confirmed.contains(&option) {
-        return Some(current.to_vec());
-    }
-    let mut ballot = current.to_vec();
-    if chosen {
-        ballot.retain(|held| *held != option);
-    } else if limit == 1 {
-        ballot = vec![option];
-    } else if ballot.len() < limit {
-        ballot.push(option);
-        ballot.sort_unstable();
-    } else {
-        return None;
-    }
-    Some(ballot)
-}
-
-/// The people whose pictures these messages' polls draw, each once.
-pub(super) fn drawn_poll_voters(messages: &[ChatMessage]) -> Vec<String> {
+/// The people whose pictures these messages' polls draw, each once. We are
+/// one of them wherever there is a poll: a tap puts our own face on it.
+pub(super) fn drawn_poll_voters(messages: &[ChatMessage], own: Vec<String>) -> Vec<String> {
     let mut voters: Vec<String> = Vec::new();
+    let mut any = false;
     for poll in messages.iter().filter_map(|message| message.poll.as_ref()) {
+        any = true;
         for option in 0..poll.options.len() as u32 {
             for vote in poll.voters(option).take(POLL_FACES) {
                 if !vote.from_me && !voters.contains(&vote.voter) {
@@ -57,6 +28,9 @@ pub(super) fn drawn_poll_voters(messages: &[ChatMessage]) -> Vec<String> {
                 }
             }
         }
+    }
+    if any {
+        voters.extend(own);
     }
     voters
 }
@@ -274,116 +248,6 @@ impl WhatsAppApp {
         }
     }
 
-    /// Tap one option of a poll.
-    ///
-    /// A vote is sent as the whole ballot, so a tap works from what the poll
-    /// already holds: our vote as the daemon last reported it, whichever
-    /// device cast it, or the ballot this window has just asked for.
-    ///
-    /// Offline the daemon would refuse, so the tap is refused here where the
-    /// window can say why. The new ballot is drawn as requested, not as
-    /// voted, until the poll's votes come back saying it.
-    pub fn vote_poll(
-        &mut self,
-        chat_jid: &str,
-        message_id: &str,
-        option_index: u32,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.can_send() {
-            warn!("Cannot vote: this window is offline");
-            return;
-        }
-        let key = (chat_jid.to_string(), message_id.to_string());
-        let Some(ballot) = self
-            .find_chat(chat_jid)
-            .and_then(|chat| chat.messages.iter().find(|m| m.id == message_id))
-            .and_then(|message| message.poll.as_ref())
-            .and_then(|poll| {
-                ballot_after_tap(
-                    poll.own_choices(),
-                    self.pending_ballots.get(&key).map(Vec::as_slice),
-                    option_index,
-                    poll.choice_limit(),
-                )
-            })
-        else {
-            return;
-        };
-        if let Some(client) = self.client.as_ref() {
-            client.vote_poll(chat_jid, message_id, ballot.clone());
-            self.pending_ballots.insert(key, ballot);
-            self.invalidate_message_cache(chat_jid, cx);
-            cx.notify();
-        }
-    }
-
-    /// Let go of the ballots this chat's polls now hold as votes.
-    pub(super) fn settle_ballots(&mut self, chat_jid: &str) {
-        if self.pending_ballots.is_empty() {
-            return;
-        }
-        let Some(chat) = self.chats.iter().find(|chat| chat.jid == chat_jid) else {
-            return;
-        };
-        self.pending_ballots.retain(|(jid, id), ballot| {
-            jid != chat_jid
-                || !chat.messages.iter().any(|message| {
-                    message.id == *id
-                        && message
-                            .poll
-                            .as_ref()
-                            .is_some_and(|poll| poll.own_choices() == ballot.as_slice())
-                })
-        });
-    }
-
-    /// What a poll's bubble draws beyond the poll itself: the ballot still
-    /// waiting for an answer, and the faces on each option.
-    pub(crate) fn poll_marks(&self, chat_jid: &str, message: &ChatMessage) -> PollMarks {
-        let Some(poll) = &message.poll else {
-            return PollMarks::default();
-        };
-        PollMarks {
-            pending: self
-                .pending_ballots
-                .get(&(chat_jid.to_string(), message.id.clone()))
-                .cloned(),
-            faces: (0..poll.options.len() as u32)
-                .map(|option| {
-                    poll.voters(option)
-                        .take(POLL_FACES)
-                        .map(|vote| self.poll_face(vote))
-                        .collect()
-                })
-                .collect(),
-        }
-    }
-
-    /// Whose picture stands for a vote. Ours is under the account's own
-    /// address, whichever of the two has a chat with a picture.
-    pub(crate) fn poll_face(&self, vote: &velo_core::PollVote) -> PollFace {
-        let jid = if vote.from_me {
-            let own: Vec<String> = [self.account_lid.as_deref(), self.account_jid.as_deref()]
-                .into_iter()
-                .flatten()
-                .filter_map(|jid| jid.parse::<Jid>().ok())
-                .map(|jid| jid.to_non_ad_string())
-                .collect();
-            own.iter()
-                .find(|jid| self.find_chat(jid).is_some())
-                .or(own.first())
-                .cloned()
-                .unwrap_or_default()
-        } else {
-            vote.voter.clone()
-        };
-        PollFace {
-            picture: self.person_picture(&jid),
-            jid: jid.into(),
-        }
-    }
-
     /// The emojis the quick-react strip offers, in the order it offers them.
     ///
     /// Fixed rather than the full emoji table: this is a reaction control,
@@ -563,37 +427,6 @@ impl WhatsAppApp {
     #[expect(dead_code, reason = "the picker UI is not built yet")]
     pub fn open_emoji_picker(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
         debug!("emoji and sticker picker is not implemented yet");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::ballot_after_tap;
-
-    #[test]
-    fn one_choice_moves_and_comes_off() {
-        assert_eq!(ballot_after_tap(&[], None, 1, 1), Some(vec![1]));
-        assert_eq!(ballot_after_tap(&[1], None, 2, 1), Some(vec![2]));
-        assert_eq!(ballot_after_tap(&[1], None, 1, 1), Some(vec![]));
-    }
-
-    #[test]
-    fn several_choices_add_up_to_the_limit() {
-        assert_eq!(ballot_after_tap(&[2], None, 0, 3), Some(vec![0, 2]));
-        assert_eq!(ballot_after_tap(&[0, 2], None, 1, 2), None);
-        assert_eq!(ballot_after_tap(&[0, 2], None, 0, 2), Some(vec![2]));
-    }
-
-    /// Two taps in a row are one ballot, although the first has no answer yet.
-    #[test]
-    fn a_tap_builds_on_the_ballot_still_waiting() {
-        assert_eq!(ballot_after_tap(&[], Some(&[0]), 1, 3), Some(vec![0, 1]));
-    }
-
-    #[test]
-    fn tapping_an_unanswered_option_asks_again() {
-        assert_eq!(ballot_after_tap(&[], Some(&[1]), 1, 1), Some(vec![1]));
-        assert_eq!(ballot_after_tap(&[1], Some(&[]), 1, 1), Some(vec![]));
     }
 }
 

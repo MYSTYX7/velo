@@ -7,6 +7,7 @@
 //! - `calls`: Call state management (incoming/outgoing)
 
 mod attaching;
+mod ballots;
 mod body;
 mod call_devices;
 mod calls;
@@ -1053,11 +1054,10 @@ pub struct WhatsAppApp {
     /// every row is a row without messages, so two of them can be opened
     /// before either load lands.
     owed_reads: std::collections::HashSet<String>,
-    /// The ballot this window last asked for in a poll, by chat and message,
-    /// until the poll's own votes say the same. A request is not a vote: the
-    /// daemon may refuse it, so the bubble marks it as requested and a tap
-    /// asks again.
-    pending_ballots: std::collections::HashMap<(String, String), Vec<u32>>,
+    /// The ballots tapped here and not answered yet. See [`ballots`].
+    ballots: ballots::Ballots,
+    /// Which polls may have votes from before this device could see them.
+    earlier_votes: ballots::EarlierVotes,
     /// The larger pictures of the links on screen.
     link_pictures: link_pictures::LinkPictures,
     /// Where both paged lists continue, and whether either is asking. See
@@ -1930,7 +1930,8 @@ impl WhatsAppApp {
             departed_chats: std::collections::HashSet::new(),
             archived_scan: std::collections::HashSet::new(),
             owed_reads: std::collections::HashSet::new(),
-            pending_ballots: std::collections::HashMap::new(),
+            ballots: Default::default(),
+            earlier_votes: Default::default(),
             link_pictures: Default::default(),
             pages: cx.new(|_| paging::Pages::new()),
             watched_status: std::collections::HashSet::new(),
@@ -2781,7 +2782,7 @@ impl WhatsAppApp {
                 let mut cache = self.message_list_cache.borrow_mut();
                 cache.insert(chat_jid.to_string(), built.clone());
                 evict_stale_timelines(&mut cache, chat_jid);
-                poll_voters = timeline_ctl::drawn_poll_voters(messages);
+                poll_voters = timeline_ctl::drawn_poll_voters(messages, self.own_addresses());
                 built
             })
         };
@@ -3348,7 +3349,8 @@ impl WhatsAppApp {
         // account's rows are not behind them.
         self.forget_paging(cx);
         self.owed_reads.clear();
-        self.pending_ballots.clear();
+        self.ballots.clear();
+        self.earlier_votes.new_connection();
         self.link_pictures = Default::default();
         // The reader is a selection too, and a JID-keyed one. Left alone, it
         // pointed the new account at the old account's contact: at their
@@ -5664,17 +5666,23 @@ impl WhatsAppApp {
         votes: Vec<velo_core::PollVote>,
         cx: &mut App,
     ) {
-        let Some(poll) = self.find_chat_mut(chat_jid).and_then(|chat| {
-            chat.messages
-                .iter_mut()
-                .filter(|message| message.id == message_id)
-                .find_map(|message| message.poll.as_mut())
-        }) else {
+        let Some(poll) = self.poll_of_mut(chat_jid, message_id) else {
             return;
         };
         poll.votes = votes;
-        self.settle_ballots(chat_jid);
         self.invalidate_message_cache(chat_jid, cx);
+    }
+
+    fn poll_of_mut(
+        &mut self,
+        chat_jid: &str,
+        message_id: &str,
+    ) -> Option<&mut velo_core::PollContent> {
+        self.find_chat_mut(chat_jid)?
+            .messages
+            .iter_mut()
+            .filter(|message| message.id == message_id)
+            .find_map(|message| message.poll.as_mut())
     }
 }
 

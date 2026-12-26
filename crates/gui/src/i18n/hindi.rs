@@ -325,8 +325,8 @@ hindi_catalog! {
     Open => "खोलें";
     ShowInFolder => "फ़ोल्डर में दिखाएँ";
     VideoText => "[वीडियो]";
-    VoteRequestedNotConfirmedTapToRetry => "वोट भेजा गया · पुष्टि नहीं हुई · फिर से कोशिश के लिए टैप करें";
-    Requested => "भेजा गया";
+    VoteNotSent => "आपका वोट नहीं भेजा गया। फिर से कोशिश करें।";
+    EarlierVotesMayBeMissing => "हो सकता है कि पहले के कुछ वोट यहाँ न हों";
     SelectOne => "एक चुनें";
     LiveLocation => "लाइव लोकेशन";
     OpenInMaps => "मैप में खोलें";

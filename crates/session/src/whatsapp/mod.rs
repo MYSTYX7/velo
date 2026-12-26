@@ -837,6 +837,8 @@ pub struct WhatsAppClient {
     /// different account after a front-end switch.
     account_id: AccountId,
     played_gate: Arc<std::sync::Mutex<HashSet<i64>>>,
+    /// See [`WhatsAppClient::complete_poll_votes`].
+    complete_polls: polls::CompletePolls,
     /// Shared registry for the physical database and one chat migration run.
     stores: Arc<StoreRegistry>,
     /// Where the session's work runs: a runtime on a thread of its own on a
@@ -945,6 +947,7 @@ impl WhatsAppClient {
         Ok(Self {
             account_id,
             played_gate: Arc::new(std::sync::Mutex::new(HashSet::new())),
+            complete_polls: Default::default(),
             stores,
             exec: Executor::new()?,
             ui_sender,

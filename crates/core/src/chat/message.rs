@@ -166,6 +166,24 @@ impl PollContent {
             .map(|vote| vote.options.as_slice())
             .unwrap_or_default()
     }
+
+    /// Put this account's own vote in place of the one before it. A ballot
+    /// with nothing on it takes the vote back.
+    pub fn set_own_vote(&mut self, options: Vec<u32>, at: DateTime<Utc>) {
+        self.votes.retain(|vote| !vote.from_me);
+        if !options.is_empty() {
+            self.votes.insert(
+                0,
+                PollVote {
+                    voter: String::new(),
+                    name: None,
+                    from_me: true,
+                    options,
+                    at: Some(at),
+                },
+            );
+        }
+    }
 }
 
 /// A sender's user and server, without the device the message came from.

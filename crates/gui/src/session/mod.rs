@@ -1594,18 +1594,42 @@ impl SessionHandle {
         }));
     }
 
-    /// Vote on a poll by option index.
-    ///
-    /// Fire-and-forget like typing: there is no bubble to rename on refusal,
-    /// and the daemon answers a vote it cannot cast with a log line. The
-    /// caller names the chat because a bubble does not know which
-    /// conversation it is drawn in.
-    pub fn vote_poll(&self, chat_jid: &str, poll_id: &str, selected_option_indices: Vec<u32>) {
-        self.tell(ClientRequest::VotePoll(VotePoll {
-            chat_jid: chat_jid.to_string(),
-            poll_id: poll_id.to_string(),
-            selected_option_indices,
-        }));
+    /// Vote on a poll by option index. Answered once the vote has been sent,
+    /// or was not.
+    pub fn vote_poll(
+        &self,
+        chat_jid: &str,
+        poll_id: &str,
+        selected_option_indices: Vec<u32>,
+    ) -> oneshot::Receiver<Result<(), Failure>> {
+        let (tx, rx) = oneshot::channel();
+        self.ask(
+            ClientRequest::VotePoll(VotePoll {
+                chat_jid: chat_jid.to_string(),
+                poll_id: poll_id.to_string(),
+                selected_option_indices,
+            }),
+            Awaiting::Mutation(tx),
+        );
+        rx
+    }
+
+    /// Have the votes a poll had before this device could see them fetched.
+    /// Fails when some may still be missing.
+    pub fn complete_poll_votes(
+        &self,
+        chat_jid: &str,
+        poll_id: &str,
+    ) -> oneshot::Receiver<Result<(), Failure>> {
+        let (tx, rx) = oneshot::channel();
+        self.ask(
+            ClientRequest::CompletePollVotes(velo_ipc::PollRef {
+                chat_jid: chat_jid.to_string(),
+                poll_id: poll_id.to_string(),
+            }),
+            Awaiting::Mutation(tx),
+        );
+        rx
     }
 
     /// Send a poll to `jid`. Accepted when the daemon takes it; the poll

@@ -5,21 +5,26 @@
 //! two addresses of one person become one voter, the hashes become option
 //! indexes, and the voters get their names.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
-use log::warn;
+use chrono::{DateTime, Utc};
+use log::{debug, warn};
+use tokio::sync::Mutex;
 use velo_chat_store::{ChatStore, PollVoteEntry};
 use velo_core::{ChatMessage, PollVote, UiEvent};
 use whatsapp_rust::client::Client;
 use whatsapp_rust::wacore::poll::compute_option_hash;
-use whatsapp_rust::wacore_binary::jid::{Jid, observe_str};
+use whatsapp_rust::wacore::types::events::{Event, EventKind};
+use whatsapp_rust::wacore_binary::jid::{Jid, JidExt as _, observe_str};
 use whatsapp_rust::waproto::whatsapp as wa;
 
 use super::WhatsAppClient;
 use super::convert::poll_creation_of;
 use super::history::own_jids;
 use super::ui_queue::Sender as UiEventSender;
+use crate::exec::Task;
 use crate::names::NameBook;
 
 /// One stored ballot under the identity it counts for.
@@ -246,6 +251,173 @@ impl WhatsAppClient {
     }
 }
 
+/// How long one poll's question to the phone may take. It answers within
+/// seconds or not at all: it is switched off, or WhatsApp is not running.
+const PHONE_ANSWER: Duration = Duration::from_secs(15);
+
+/// How many messages are asked for. The poll is the last of them, unless the
+/// phone holds a few after it that never reached this device.
+const PHONE_MESSAGES: i32 = 10;
+
+/// Polls whose earlier votes have been fetched, by chat and message. Held
+/// while the phone is asked, so it hears one question at a time.
+pub(super) type CompletePolls = Arc<Mutex<HashSet<(String, String)>>>;
+
+/// From when on this device is sure to have seen every vote in a new poll:
+/// it was linked, and it kept votes. A poll older than that may have votes
+/// nobody here has seen; one whose start is unknown may too.
+fn votes_whole_since(
+    kept: Option<DateTime<Utc>>,
+    linked: Option<DateTime<Utc>>,
+) -> Option<DateTime<Utc>> {
+    Some(kept?.max(linked?))
+}
+
+/// When the phone linked this device, as it signed it then.
+fn linked_at(client: &Client) -> Option<DateTime<Utc>> {
+    let device = client.persistence_manager().get_device_snapshot();
+    let details = device.account.as_ref()?.details.as_deref()?;
+    let identity = whatsapp_rust::waproto::codec::adv_device_identity_decode(details).ok()?;
+    DateTime::from_timestamp(i64::try_from(identity.timestamp?).ok()?, 0)
+}
+
+/// How many votes the phone's answer holds for this poll, or `None` when the
+/// poll is not in it. None at all is an answer too: nobody had voted. Only an
+/// answer without the poll leaves its votes unknown.
+fn votes_in_answer(answer: &wa::HistorySync, poll_id: &str) -> Option<usize> {
+    answer
+        .conversations
+        .iter()
+        .flat_map(|chat| &chat.messages)
+        .filter_map(|held| held.message.as_option())
+        .find(|held| {
+            held.key
+                .as_option()
+                .is_some_and(|key| key.id.as_deref() == Some(poll_id))
+        })
+        .map(|poll| poll.poll_updates.len())
+}
+
+impl WhatsAppClient {
+    /// Make sure of a poll's earlier votes, asking the user's phone for them
+    /// if this device may have missed some.
+    ///
+    /// A vote is only delivered once, to the devices linked at the time. The
+    /// phone keeps them all, and hands them over folded onto the poll when it
+    /// is asked for the messages around it. They are recorded like any other
+    /// history, where an older ballot never replaces a newer one.
+    ///
+    /// `Ok(true)` when nothing is missing, also when the phone says that
+    /// nobody voted. `Ok(false)` when votes may be: the phone could not be
+    /// asked, did not answer, or answered without this poll.
+    pub fn complete_poll_votes(
+        &self,
+        chat_jid: String,
+        poll_id: String,
+    ) -> Task<Result<bool, String>> {
+        let session = self.session.clone();
+        let ui = self.ui_sender.clone();
+        let complete = self.complete_polls.clone();
+        self.exec.spawn(async move {
+            let chat: Jid = chat_jid
+                .parse()
+                .map_err(|_| "not a chat address".to_string())?;
+            let Some(live) = session.lock().await.clone() else {
+                return Err("no session yet".to_string());
+            };
+            let store = &live.chat_store;
+            let failed = |e| format!("database query failed: {e}");
+            let Some(poll) = store.message(&chat, &poll_id).await.map_err(failed)? else {
+                return Err("poll message not found".to_string());
+            };
+            let kept = store.poll_votes_kept_since().await.map_err(failed)?;
+            // The phone cannot be asked about a channel's polls, whose votes
+            // are counts and not ballots.
+            if chat.is_newsletter()
+                || votes_whole_since(kept, linked_at(&live.client))
+                    .is_some_and(|since| poll.timestamp >= since)
+            {
+                return Ok(true);
+            }
+            let key = (chat_jid, poll_id);
+            let mut complete = complete.lock().await;
+            if complete.contains(&key) {
+                return Ok(true);
+            }
+            let poll_id = &key.1;
+
+            // The request pages backwards: it names the oldest message a
+            // device holds, and the answer is what came before that one. So
+            // the message after the poll is named, and the poll is in the
+            // answer. Naming the poll itself would leave it out, and an empty
+            // id names nothing the phone could look up. A poll that nothing
+            // follows is therefore not asked about, and its votes stay
+            // unknown until something does.
+            let Some(next) = store
+                .first_message_after(&chat, poll.timestamp)
+                .await
+                .map_err(failed)?
+            else {
+                debug!("no message follows the poll, so the phone cannot be asked about it");
+                return Ok(false);
+            };
+            // Listening before asking, so that no answer is too quick. The
+            // store has subscribed long before, so it has the answer first.
+            let (listener, answers, _) = super::interested_channel(&[EventKind::HistorySync], 16);
+            let _listening = live.client.subscribe_handler(listener);
+            let asked = crate::exec::with_timeout(
+                async {
+                    let request = live
+                        .client
+                        .fetch_message_history(
+                            &chat,
+                            &next.id,
+                            next.from_me,
+                            next.timestamp.timestamp_millis(),
+                            PHONE_MESSAGES,
+                        )
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    loop {
+                        let event = answers.recv().await.map_err(|e| e.to_string())?;
+                        if let Event::HistorySync(history) = &*event
+                            && history.peer_data_request_session_id() == Some(request.as_str())
+                        {
+                            return Ok::<_, String>(
+                                history
+                                    .get()
+                                    .and_then(|answer| votes_in_answer(answer, poll_id)),
+                            );
+                        }
+                    }
+                },
+                PHONE_ANSWER,
+            )
+            .await;
+            let votes = match asked {
+                Some(Ok(votes)) => votes,
+                Some(Err(error)) => {
+                    debug!("the phone could not be asked for a poll's votes: {error}");
+                    return Ok(false);
+                }
+                None => {
+                    debug!("the phone did not answer about a poll's votes");
+                    return Ok(false);
+                }
+            };
+            let Some(count) = votes else {
+                debug!("the phone answered without the poll it was asked about");
+                return Ok(false);
+            };
+            debug!("the phone answered with {count} votes for a poll");
+            store.flush().await.map_err(failed)?;
+            publish_votes(store, &live.client, &live.names, &ui, &chat, key.1.clone()).await;
+            complete.insert(key);
+            Ok(true)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,5 +485,53 @@ mod tests {
         let votes = tally(&options(), vec![ballot(MIRA, &["Lua", "Serra"], 10)]);
         assert_eq!(votes[0].options, [2]);
         assert!(tally(&options(), vec![ballot(MIRA, &["Lua"], 10)]).is_empty());
+    }
+
+    #[test]
+    fn a_poll_is_whole_once_the_device_was_linked_and_kept_votes() {
+        let at = |secs| DateTime::from_timestamp(secs, 0);
+        assert_eq!(votes_whole_since(at(50), at(10)), at(50), "an upgrade");
+        assert_eq!(votes_whole_since(at(50), at(90)), at(90), "linked again");
+        assert_eq!(votes_whole_since(at(50), None), None);
+        assert_eq!(votes_whole_since(None, at(10)), None);
+    }
+
+    #[test]
+    fn the_answer_is_searched_for_the_poll_that_was_asked_about() {
+        let held = |id: &str, votes: usize| {
+            let mut key = wa::MessageKey::default();
+            key.id = Some(id.to_owned());
+            let mut message = wa::WebMessageInfo::default();
+            *message.key.get_or_insert_default() = key;
+            message.poll_updates = vec![Default::default(); votes];
+            let mut held = wa::HistorySyncMsg::default();
+            *held.message.get_or_insert_default() = message;
+            held
+        };
+        let mut chat = wa::Conversation::default();
+        chat.messages = vec![held("BEFORE", 0), held("POLL", 3)];
+        let mut answer = wa::HistorySync::default();
+        answer.conversations = vec![chat];
+        assert_eq!(votes_in_answer(&answer, "POLL"), Some(3));
+        assert_eq!(votes_in_answer(&answer, "ELSEWHERE"), None);
+    }
+
+    /// Nobody voted in the poll, and the phone says so. That is known, so
+    /// nothing may say that votes are missing.
+    #[test]
+    fn an_answer_with_no_votes_is_still_an_answer() {
+        let mut held = wa::HistorySyncMsg::default();
+        held.message
+            .get_or_insert_default()
+            .key
+            .get_or_insert_default()
+            .id = Some("POLL".to_owned());
+        let mut chat = wa::Conversation::default();
+        chat.messages = vec![held];
+        let mut answer = wa::HistorySync::default();
+        answer.conversations = vec![chat];
+        assert_eq!(votes_in_answer(&answer, "POLL"), Some(0));
+        let empty = wa::HistorySync::default();
+        assert_eq!(votes_in_answer(&empty, "POLL"), None);
     }
 }

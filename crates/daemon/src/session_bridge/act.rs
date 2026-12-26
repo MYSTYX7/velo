@@ -1042,6 +1042,78 @@ impl Bridge {
                 });
                 None
             }
+            Action::VotePoll {
+                id,
+                request:
+                    velo_ipc::VotePoll {
+                        chat_jid,
+                        poll_id,
+                        selected_option_indices,
+                    },
+                answer_to,
+            } => {
+                let Some(permit) = self.permit() else {
+                    let _ = reply.send(too_busy());
+                    return None;
+                };
+                let vote = client.vote_poll(chat_jid, poll_id, selected_option_indices);
+                // Taken now and answered later: the connection carries nothing
+                // else while a command is outstanding, and this one waits for
+                // the network.
+                let _ = reply.send(CommandOutcome::Accepted);
+                velo_session::spawn(async move {
+                    let answer = match vote.await {
+                        Ok(Ok(())) => Ok(DaemonMessage::Accepted { id: Some(id) }),
+                        Ok(Err(detail)) => {
+                            log::warn!("a poll vote failed: {detail}");
+                            Err(ProtocolError::Failed {
+                                detail,
+                                retryable: true,
+                            })
+                        }
+                        Err(_) => Err(ProtocolError::NoSession {
+                            detail: "the session stopped before the vote was cast".to_string(),
+                        }),
+                    };
+                    answer_now(&answer_to, answered(id, answer));
+                    drop(permit);
+                });
+                None
+            }
+            Action::CompletePollVotes {
+                id,
+                request: velo_ipc::PollRef { chat_jid, poll_id },
+                answer_to,
+            } => {
+                let Some(permit) = self.permit() else {
+                    let _ = reply.send(too_busy());
+                    return None;
+                };
+                let votes = client.complete_poll_votes(chat_jid, poll_id);
+                // Taken now and answered later: the connection carries nothing
+                // else while a command is outstanding, and this one waits for
+                // the network.
+                let _ = reply.send(CommandOutcome::Accepted);
+                velo_session::spawn(async move {
+                    let failed = |detail: String| ProtocolError::Failed {
+                        detail,
+                        retryable: true,
+                    };
+                    let answer = match votes.await {
+                        Ok(Ok(true)) => Ok(DaemonMessage::Accepted { id: Some(id) }),
+                        Ok(Ok(false)) => Err(failed(
+                            "the phone did not bring this poll's earlier votes".to_string(),
+                        )),
+                        Ok(Err(detail)) => Err(failed(detail)),
+                        Err(_) => Err(ProtocolError::NoSession {
+                            detail: "the session stopped before the votes arrived".to_string(),
+                        }),
+                    };
+                    answer_now(&answer_to, answered(id, answer));
+                    drop(permit);
+                });
+                None
+            }
             Action::Wire {
                 id,
                 request,
@@ -2323,7 +2395,9 @@ impl Bridge {
             | Action::ListChannels { .. }
             | Action::GetChannelInfo { .. }
             | Action::JoinChannel { .. }
-            | Action::LeaveChannel { .. } => {
+            | Action::LeaveChannel { .. }
+            | Action::VotePoll { .. }
+            | Action::CompletePollVotes { .. } => {
                 CommandOutcome::Refused("a store read reached the wrong path".to_string())
             }
             Action::Typing(velo_ipc::Typing { jid, composing }) => {
@@ -2332,31 +2406,6 @@ impl Bridge {
                 } else {
                     client.send_paused(&jid);
                 }
-                CommandOutcome::Accepted
-            }
-            Action::VotePoll(velo_ipc::VotePoll {
-                chat_jid,
-                poll_id,
-                selected_option_indices,
-            }) => {
-                // Off this loop like a wire vote: the ballot encrypts to
-                // the creation's secret and the network round trip is not
-                // this loop's work. A failure is a log line — the bubble
-                // draws the options, not the outcome, and there is no
-                // staged send to un-draw.
-                let Some(permit) = self.permit() else {
-                    return too_busy();
-                };
-                let task =
-                    client.vote_poll(chat_jid.clone(), poll_id.clone(), selected_option_indices);
-                hold(
-                    permit,
-                    [velo_session::spawn(async move {
-                        if let Err(detail) = task.await {
-                            log::warn!("poll vote for {poll_id} failed: {detail}");
-                        }
-                    })],
-                );
                 CommandOutcome::Accepted
             }
             Action::SendPoll(velo_ipc::SendPoll {
@@ -3519,27 +3568,49 @@ mod tests {
         client.close(Duration::from_secs(1)).await;
     }
 
-    /// A vote is taken, not staged: there is no bubble to un-draw on
-    /// refusal, so the session takes it and a ballot it cannot cast is a
-    /// log line rather than an outcome. Here there is no session at all,
-    /// and the answer is still acceptance — the failure has nowhere to go
-    /// that the voter could act on.
+    /// A vote is taken at once and answered when it is known what became of
+    /// it, and so is the question for a poll's earlier votes. There is no
+    /// session here, so neither can succeed, and the window that asked is told.
     #[tokio::test]
-    async fn a_vote_is_accepted_and_cast_off_the_command_path() {
+    async fn a_vote_that_cannot_be_cast_is_answered_as_failed() {
         let mut bridge = connected();
         let client = client();
-
-        let outcome = bridge
-            .act(
-                &client,
-                Action::VotePoll(velo_ipc::VotePoll {
+        let (answer_to, mut answers) = tokio::sync::mpsc::channel(2);
+        for action in [
+            Action::VotePoll {
+                id: 7,
+                request: velo_ipc::VotePoll {
                     chat_jid: fixtures::PEER.to_string(),
                     poll_id: "3EB0C".to_string(),
                     selected_option_indices: vec![0],
-                }),
-            )
-            .await;
-        assert_eq!(outcome, CommandOutcome::Accepted);
+                },
+                answer_to: answer_to.clone(),
+            },
+            Action::CompletePollVotes {
+                id: 7,
+                request: velo_ipc::PollRef {
+                    chat_jid: fixtures::PEER.to_string(),
+                    poll_id: "3EB0C".to_string(),
+                },
+                answer_to: answer_to.clone(),
+            },
+        ] {
+            let (reply, taken) = tokio::sync::oneshot::channel();
+            assert!(bridge.begin_slow(&client, action, reply).is_none());
+            assert_eq!(taken.await.unwrap(), CommandOutcome::Accepted);
+            let frame: DaemonMessage =
+                serde_json::from_str(&answers.recv().await.expect("an answer")).unwrap();
+            assert!(
+                matches!(
+                    frame,
+                    DaemonMessage::Error {
+                        id: Some(7),
+                        error: ProtocolError::Failed { .. }
+                    }
+                ),
+                "got {frame:?}"
+            );
+        }
         client.close(Duration::from_secs(1)).await;
     }
 
