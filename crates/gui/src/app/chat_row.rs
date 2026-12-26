@@ -122,6 +122,8 @@ pub struct ChatRow {
     /// itself is not a chat here: clicking it folds the community rather
     /// than opening a conversation that does not exist.
     pub synthetic_community: bool,
+    /// Whose chat this is, while the list shows several accounts together.
+    pub account: Option<Box<super::AccountRow>>,
 }
 
 /// Fast path for ordinary names. Keep the exact displayed text for
@@ -220,7 +222,14 @@ impl ChatRow {
             muted_until: chat.muted_until,
             archived: chat.archived,
             synthetic_community: false,
+            account: None,
         }
+    }
+
+    /// Whether the chat is another account's than the one shown: the shown
+    /// account's connection must never be asked about it.
+    pub fn is_elsewhere(&self) -> bool {
+        self.account.as_ref().is_some_and(|account| !account.shown)
     }
 
     /// Whether the row's time and badge should read as "there is something

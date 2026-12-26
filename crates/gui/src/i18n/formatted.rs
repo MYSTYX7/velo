@@ -1,5 +1,11 @@
 // Named placeholders may be reordered by a translator. Rust checks both formats.
 formatted_catalog! {
+    switch_account_title(name) => ("Switch to {name}", "Trocar para {name}", "{name} पर जाएँ");
+    remove_account_title(name) => ("Remove {name} from Velo?", "Remover {name} do Velo?", "{name} को Velo से हटाएँ?");
+    removing_account(name) => ("Removing {name} from this computer.", "Removendo {name} deste computador.", "{name} को इस कंप्यूटर से हटाया जा रहा है।");
+    account_not_removed(name, error) => ("{name} could not be removed: {error}", "Não foi possível remover {name}: {error}", "{name} को हटाया नहीं जा सका: {error}");
+    account_not_added(error) => ("The account could not be added: {error}", "Não foi possível adicionar a conta: {error}", "खाता जोड़ा नहीं जा सका: {error}");
+    account_not_renamed(error) => ("The name could not be saved: {error}", "Não foi possível salvar o nome: {error}", "नाम सहेजा नहीं जा सका: {error}");
     labs_active(value) => ("{value} on", "{value} ativos", "{value} चालू");
     labs_chats(value) => ("{value} chats", "{value} conversas", "{value} चैट");
     labs_pins(value) => ("{value} pinned · Unpin all", "{value} fixadas · Desafixar todas", "{value} पिन · सभी हटाएँ");

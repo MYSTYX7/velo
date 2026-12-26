@@ -166,6 +166,18 @@ pub enum FromDaemon {
     OpenLink(String),
     /// A notification for this chat was clicked.
     OpenChat(String),
+    /// An account's whole chat list, as rows without messages. This and the
+    /// two below come only from [`Session::attach_summaries`].
+    Summaries(Vec<Chat>),
+    /// One of those rows changed, or is new.
+    Summary(Box<Chat>),
+    /// One of them is gone.
+    SummaryGone(String),
+    /// Every account on this computer, whenever one changes. Only the control
+    /// connection says this.
+    Accounts(velo_ipc::AccountsSnapshot),
+    /// A notification for another account was clicked: show that one.
+    FocusAccount(AccountId),
     /// Somebody asked for the front end to go away — the tray's Hide, or
     /// its icon clicked while this window is up.
     HideWindow,
@@ -1032,6 +1044,33 @@ impl Session {
         {
             let _ = cx;
             Self::connect(account).await
+        }
+    }
+
+    /// Follow an account's chat list and nothing else.
+    ///
+    /// For a list that shows several accounts at once: no messages, no calls,
+    /// and not counted as a window, so the daemon goes on notifying for the
+    /// account exactly as it does while nobody is looking at it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::connect`], and always in a page, whose daemon holds one
+    /// account.
+    pub async fn attach_summaries(
+        account: velo_core::AccountId,
+        cx: &mut gpui::AsyncApp,
+    ) -> std::io::Result<(Self, Events)> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            use gpui::AppContext as _;
+            cx.background_spawn(async move { native::connect_summaries(account) })
+                .await
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (account, cx);
+            Err(std::io::ErrorKind::Unsupported.into())
         }
     }
 
@@ -1958,6 +1997,41 @@ impl SessionHandle {
     pub fn forget_session(&self) {
         self.conn.media.clear_cached();
         self.tell(ClientRequest::ForgetSession);
+    }
+
+    /// Make room for one more account, answering with its id once it can be
+    /// attached to and paired.
+    pub fn create_account(&self) -> oneshot::Receiver<Result<velo_core::AccountId, String>> {
+        let (tx, rx) = oneshot::channel();
+        self.ask(ClientRequest::CreateAccount, Awaiting::Account(tx));
+        rx
+    }
+
+    /// Delete an account and everything it holds on this computer.
+    pub fn remove_account(
+        &self,
+        account: velo_core::AccountId,
+    ) -> oneshot::Receiver<Result<(), Failure>> {
+        let (tx, rx) = oneshot::channel();
+        self.ask(
+            ClientRequest::RemoveAccount { account },
+            Awaiting::Mutation(tx),
+        );
+        rx
+    }
+
+    /// Name an account on this computer; `None` restores its WhatsApp name.
+    pub fn rename_account(
+        &self,
+        account: velo_core::AccountId,
+        label: Option<String>,
+    ) -> oneshot::Receiver<Result<(), Failure>> {
+        let (tx, rx) = oneshot::channel();
+        self.ask(
+            ClientRequest::RenameAccount { account, label },
+            Awaiting::Mutation(tx),
+        );
+        rx
     }
 
     pub fn relink_account(

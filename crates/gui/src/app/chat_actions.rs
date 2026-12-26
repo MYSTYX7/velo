@@ -505,7 +505,6 @@ pub(super) fn render_chat_confirmation(
     focus: &FocusHandle,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let metrics = cx.product().metrics;
     let (title, body, confirm) = match &confirmation.kind {
         Irreversible::Group {
             command, subject, ..
@@ -547,6 +546,33 @@ pub(super) fn render_chat_confirmation(
         ),
     };
     let cancel = app.clone();
+    render_confirmation(
+        title,
+        body,
+        confirm,
+        focus,
+        move |_, _, cx| {
+            cancel.update(cx, |app, cx| {
+                app.cancel_chat_confirmation(cx);
+            });
+        },
+        move |_, _, cx| app.update(cx, |app, cx| app.confirm_chat_action(cx)),
+        cx,
+    )
+}
+
+/// The one shape of "are you sure": what happens, and a button that says it.
+pub(super) fn render_confirmation(
+    title: String,
+    body: impl IntoElement,
+    confirm: &'static str,
+    focus: &FocusHandle,
+    on_cancel: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    on_accept: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> gpui::AnyElement {
+    let body = body.into_any_element();
+    let metrics = cx.product().metrics;
     div()
         .id("chat-confirm-modal")
         .debug_selector(|| "chat-confirm-modal".into())
@@ -593,24 +619,19 @@ pub(super) fn render_chat_confirmation(
                         .child(
                             Button::new("chat-confirm-cancel")
                                 .label(crate::tr!(Cancel))
-                                .on_click(move |_, _, cx| {
-                                    cancel.update(cx, |app, cx| {
-                                        app.cancel_chat_confirmation(cx);
-                                    });
-                                }),
+                                .on_click(on_cancel),
                         )
                         .child(
                             Button::new("chat-confirm-accept")
                                 .label(confirm)
                                 .danger()
-                                .on_click(move |_, _, cx| {
-                                    app.update(cx, |app, cx| app.confirm_chat_action(cx));
-                                }),
+                                .on_click(on_accept),
                         ),
                 ),
             "chat-confirm-card",
         ))
         .focus_trap("chat-confirm-trap", focus)
+        .into_any_element()
 }
 
 impl WhatsAppApp {

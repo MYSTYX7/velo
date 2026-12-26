@@ -99,6 +99,26 @@ impl Bridge {
             crate::tray::deliver(std::sync::Arc::downgrade(&self.hub), chat_jid, title, body);
         }
 
+        // A call to an account no window shows would otherwise ring in
+        // silence: the card that rings is drawn by a window.
+        #[cfg(any(windows, target_os = "linux"))]
+        if let UiEvent::IncomingCall(call) = &event
+            && !call.is_offline
+            && !self.hub.windows_attached()
+        {
+            let body = if call.is_video {
+                "Incoming video call"
+            } else {
+                "Incoming voice call"
+            };
+            crate::tray::deliver(
+                std::sync::Arc::downgrade(&self.hub),
+                &call.caller_jid,
+                call.caller_name.clone(),
+                body.into(),
+            );
+        }
+
         if let Some(frame) = passthrough(&event) {
             self.hub.signal(&frame);
         }
@@ -375,6 +395,7 @@ impl Bridge {
                     unread: 0,
                     manually_unread: false,
                     last_message: None,
+                    avatar_key: None,
                     pinned_at_ms: None,
                     pinned_messages: Vec::new(),
                     muted_until_ms: None,
@@ -568,6 +589,7 @@ pub(super) fn chat_updated(chat: &Chat, reads: &mut ReadTracker) -> Change {
         name: chat.name.clone(),
         unread: chat.unread_count,
         manually_unread: chat.manually_unread,
+        avatar_key: chat.avatar_cache_key.clone(),
         pinned_at_ms: chat.pinned_at.map(|t| t.timestamp_millis()),
         pinned_messages: chat.pinned_messages.clone(),
         muted_until_ms: chat.muted_until.map(|t| t.timestamp_millis()),

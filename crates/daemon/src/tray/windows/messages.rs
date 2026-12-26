@@ -1,12 +1,13 @@
 use std::collections::VecDeque;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::{OnceLock, Weak, mpsc};
+use std::sync::{Arc, OnceLock, Weak, mpsc};
 use windows::Foundation::TypedEventHandler;
 use windows::UI::Notifications::{ToastNotification, ToastNotifier};
 use windows::Win32::System::WinRT::{RO_INIT_SINGLETHREADED, RoInitialize, RoUninitialize};
 use windows::core::IInspectable;
 
 use crate::state::StateHub;
+use crate::tray::TrayHub;
 use velo_platform::windows_desktop;
 
 struct Notice {
@@ -45,6 +46,7 @@ pub(crate) fn deliver(hub: Weak<StateHub>, jid: &str, title: String, body: Strin
 }
 
 pub(super) struct Receiver {
+    accounts: Arc<TrayHub>,
     notices: mpsc::Receiver<Notice>,
     notifier: Option<ToastNotifier>,
     toasts: VecDeque<ToastNotification>,
@@ -52,12 +54,13 @@ pub(super) struct Receiver {
 }
 
 impl Receiver {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(accounts: Arc<TrayHub>) -> Self {
         let (sender, notices) = mpsc::sync_channel(128);
         let _ = NOTICES.set(sender);
         // The receiver and its WinRT objects stay on this tray thread.
         let initialized = unsafe { RoInitialize(RO_INIT_SINGLETHREADED) }.is_ok();
         Self {
+            accounts,
             notices,
             notifier: None,
             toasts: VecDeque::new(),
@@ -89,22 +92,22 @@ impl Receiver {
         let Some(notifier) = self.notifier.as_ref() else {
             return Ok(());
         };
-        let toast = windows_desktop::toast(&notice.title, &notice.body)?;
+        let title = self.accounts.titled(&hub, &notice.title);
+        let toast = windows_desktop::toast(&title, &notice.body)?;
         let mut tag = DefaultHasher::new();
         hub.account_id().hash(&mut tag);
         notice.jid.hash(&mut tag);
         toast.SetTag(&format!("{:016x}", tag.finish()).as_str().into())?;
         let generation = hub.account_generation();
         let chime = notice.chime();
+        let accounts = Arc::downgrade(&self.accounts);
         toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(
             move |_, _| {
                 if let Some(hub) = notice.hub.upgrade()
+                    && let Some(accounts) = accounts.upgrade()
                     && hub.account_generation() == generation
                 {
-                    // Before `show`: a window started by it reads the chat
-                    // on attach, and a running one is told now.
-                    hub.open_chat(notice.jid.clone());
-                    crate::window::show(&hub);
+                    accounts.open_chat(&hub, notice.jid.clone());
                 }
                 Ok(())
             },

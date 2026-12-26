@@ -1,5 +1,6 @@
 //! Reusable UI components
 
+mod account_face;
 mod avatar;
 mod call_card;
 pub(crate) mod call_history;
@@ -35,6 +36,7 @@ pub mod voice_effects;
 #[cfg(not(target_family = "wasm"))]
 mod window_bar;
 
+pub use account_face::{AccountFace, render_other_accounts};
 pub use avatar::Avatar;
 pub use call_card::render_call_card;
 pub use chat_header::render_chat_header;

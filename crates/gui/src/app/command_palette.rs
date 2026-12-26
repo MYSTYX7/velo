@@ -27,6 +27,9 @@ pub(super) enum PaletteCommand {
     MediaHub,
     ToggleSidebar,
     News,
+    Account(velo_core::AccountId),
+    AllAccounts,
+    AddAccount,
 }
 
 pub(super) struct CommandPalette {
@@ -192,6 +195,9 @@ impl WhatsAppApp {
                 );
             }
             PaletteCommand::News => self.open_news(cx),
+            PaletteCommand::Account(id) => self.show_account(id, window, cx),
+            PaletteCommand::AllAccounts => self.show_all_accounts(window, cx),
+            PaletteCommand::AddAccount => self.request_new_account(window, cx),
             PaletteCommand::NewChat => self.open_new_chat(window, cx),
             PaletteCommand::MediaHub => {
                 self.calls_open = false;
@@ -249,6 +255,30 @@ impl WhatsAppApp {
         out.extend(fixed);
         if !cfg!(target_family = "wasm") {
             out.push((crate::tr!(NewsTitle).into(), "Velo", PaletteCommand::News));
+        }
+        let accounts = self.switchable_accounts();
+        if !accounts.is_empty() {
+            out.push((
+                crate::tr!(AllAccounts).into(),
+                crate::tr!(Accounts),
+                PaletteCommand::AllAccounts,
+            ));
+        }
+        for account in accounts {
+            if !account.shown {
+                out.push((
+                    crate::tr!(switch_account_title, account.name),
+                    crate::tr!(Accounts),
+                    PaletteCommand::Account(account.id),
+                ));
+            }
+        }
+        if !cfg!(target_family = "wasm") && !self.account_rows().is_empty() {
+            out.push((
+                crate::tr!(AddAccount).into(),
+                crate::tr!(Accounts),
+                PaletteCommand::AddAccount,
+            ));
         }
         for section in SettingsSection::ALL {
             out.push((

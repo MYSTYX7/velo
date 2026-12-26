@@ -1,6 +1,25 @@
 // Hindi (हिन्दी). A string not listed here falls back to English, so a new
 // message never shows up blank: translate it here when there is time.
 hindi_catalog! {
+    Accounts => "खाते";
+    AllAccounts => "सभी खाते";
+    AddAccount => "खाता जोड़ें";
+    NewAccount => "नया खाता";
+    SwitchAccount => "खाता बदलें";
+    BackToAccount => "इस पर जाएँ:";
+    AccountShown => "अभी खुला है";
+    AccountOnline => "कनेक्टेड";
+    AccountOffline => "ऑफ़लाइन";
+    AccountNotLinked => "अभी लिंक नहीं है";
+    RenameAccount => "नाम बदलें";
+    AccountNamePlaceholder => "इस कंप्यूटर पर नाम";
+    RemoveAccountShort => "हटाएँ";
+    RemoveAccount => "खाता हटाएँ";
+    AccountsStayConnected => "कोई भी खाता खुला हो, सभी खाते कनेक्टेड रहते हैं और सूचनाएँ देते रहते हैं।";
+    RemovingAnAccount => "इसकी चैट, मीडिया और एन्क्रिप्शन कुंजियाँ इस कंप्यूटर से मिट जाएँगी। आपके फ़ोन और दूसरे खातों पर असर नहीं होगा। इसके बाद उस फ़ोन पर लिंक्ड डिवाइस खोलकर Velo को वहाँ से भी हटाएँ।";
+    SwitchingEndsTheCall => "आप कॉल पर हैं। यह खाता छोड़ने पर कॉल कट जाएगी।";
+    EndCallAndSwitch => "कॉल काटें और बदलें";
+    AccountsUnavailable => "Velo की बैकग्राउंड सेवा जवाब नहीं दे रही, इसलिए अभी खाते नहीं बदले जा सकते। थोड़ी देर में फिर कोशिश करें।";
     VoiceChanger => "आवाज़ बदलें";
     VoiceEffectHint => "चुना गया असर भेजते समय लागू होगा।";
     VoiceFxOriginal => "मूल";

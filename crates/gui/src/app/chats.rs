@@ -447,7 +447,10 @@ pub(super) fn selected_community_toggle(rows: &[ChatRow], selected_jid: &str) ->
 /// A selected subgroup hidden by its collapsed parent keeps that parent as the
 /// list's visible selection anchor without changing the open conversation.
 fn visible_chat_list_selection(rows: &[ChatRow], selected: &Chat) -> Option<String> {
-    if rows.iter().any(|row| row.jid == selected.jid) {
+    if rows
+        .iter()
+        .any(|row| row.jid == selected.jid && !row.is_elsewhere())
+    {
         return Some(selected.jid.clone());
     }
     let velo_core::GroupHierarchy::Subgroup { parent_jid, .. } =

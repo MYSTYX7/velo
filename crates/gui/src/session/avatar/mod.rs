@@ -62,6 +62,28 @@ pub fn save_avatar(key: &str, bytes: &[u8]) {
     }
 }
 
+/// Bring a picture that is already in the media cache into memory, whichever
+/// account it belongs to. `false` when it is not there to bring.
+///
+/// Apart from [`AvatarManager`], which asks the shown account's session for
+/// what is missing: another account's pictures are not its to ask for.
+pub async fn load_cached(key: String) -> bool {
+    if get_avatar_image(&key).is_some() {
+        return true;
+    }
+    let Some(bytes) = read_persistent(&key).await else {
+        return false;
+    };
+    let priority: DecodePriority = PendingRead::new(0, DemandPriority::High).priority;
+    match imp::decode_avatar(bytes, priority, || true).await {
+        Some((image, size)) => {
+            put_avatar_image(key, image, size);
+            true
+        }
+        None => false,
+    }
+}
+
 /// One avatar demand description passed by the viewport or header.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChatDemand {

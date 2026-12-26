@@ -6,6 +6,7 @@
 //! - `messages`: Message list caching and height calculation
 //! - `calls`: Call state management (incoming/outgoing)
 
+pub(crate) mod accounts;
 mod attaching;
 mod body;
 mod call_devices;
@@ -55,6 +56,7 @@ mod timeline_ctl;
 mod viewer;
 mod whats_new;
 
+pub use accounts::AccountRow;
 pub use calls::CallCard;
 pub(crate) use calls_ctl::UNHEARD_AFTER_MS;
 #[cfg(all(test, unix))]
@@ -753,6 +755,15 @@ pub fn init_app_bindings(cx: &mut gpui::App) {
             None,
         ),
         window_binding("secondary-,", OpenSettings, cx),
+        window_binding("secondary-1", accounts::ShowAccountAt(0), cx),
+        window_binding("secondary-2", accounts::ShowAccountAt(1), cx),
+        window_binding("secondary-3", accounts::ShowAccountAt(2), cx),
+        window_binding("secondary-4", accounts::ShowAccountAt(3), cx),
+        window_binding("secondary-5", accounts::ShowAccountAt(4), cx),
+        window_binding("secondary-6", accounts::ShowAccountAt(5), cx),
+        window_binding("secondary-7", accounts::ShowAccountAt(6), cx),
+        window_binding("secondary-8", accounts::ShowAccountAt(7), cx),
+        window_binding("secondary-9", accounts::ShowAccountAt(8), cx),
         // Moving between conversations without the mouse, the way Signal
         // Desktop does: Alt and the arrows walk the list from anywhere, the
         // composer included, because Alt-arrow means nothing to a text field.
@@ -873,6 +884,7 @@ pub struct WhatsAppApp {
     /// WhatsApp client wrapper
     client: Option<Session>,
     account_selection: recovery::AccountSelection,
+    accounts: accounts::Accounts,
     /// The daemon's control plane, beside the account connection.
     ///
     /// A second connection carrying the requests that belong to the process
@@ -1472,7 +1484,7 @@ impl WhatsAppApp {
         &mut self,
         rows: &[ChatRow],
         visible_range: std::ops::Range<usize>,
-        _cx: &mut App,
+        cx: &mut Context<Self>,
     ) {
         if rows.is_empty() {
             return;
@@ -1497,6 +1509,8 @@ impl WhatsAppApp {
             return;
         }
         self.last_avatar_window_fingerprint = Some(fingerprint);
+        self.demand_own_picture();
+        self.demand_other_pictures(&rows[start..end], cx);
 
         let vis_start = visible_range.start.min(rows.len());
         let vis_end = visible_range.end.min(rows.len());
@@ -1510,15 +1524,28 @@ impl WhatsAppApp {
                 cache_key: row.avatar_key.clone(),
             }
         };
-        let visible_demands: Vec<crate::session::avatar::ChatDemand> =
-            rows[vis_start..vis_end].iter().map(&to_demand).collect();
+        let visible_demands: Vec<crate::session::avatar::ChatDemand> = rows[vis_start..vis_end]
+            .iter()
+            .filter(|row| !row.is_elsewhere())
+            .map(&to_demand)
+            .collect();
 
         let mut overscan_demands = Vec::new();
         if start < vis_start {
-            overscan_demands.extend(rows[start..vis_start].iter().map(&to_demand));
+            overscan_demands.extend(
+                rows[start..vis_start]
+                    .iter()
+                    .filter(|row| !row.is_elsewhere())
+                    .map(&to_demand),
+            );
         }
         if vis_end < end {
-            overscan_demands.extend(rows[vis_end..end].iter().map(&to_demand));
+            overscan_demands.extend(
+                rows[vis_end..end]
+                    .iter()
+                    .filter(|row| !row.is_elsewhere())
+                    .map(&to_demand),
+            );
         }
 
         self.avatar_manager
@@ -1543,17 +1570,23 @@ impl WhatsAppApp {
 
     /// Drain the control connection's events.
     ///
-    /// The control plane carries no account state, so there is nothing to
-    /// apply. The reader resolves global requests and forwards explicit account
-    /// retirements so active and retained selections survive cleanup and restart.
+    /// The control plane carries no account's state, only which accounts there
+    /// are. The reader resolves global requests, keeps the account list, and
+    /// forwards explicit account retirements so active and retained selections
+    /// survive cleanup and restart.
     fn spawn_control_reader(mut ui_rx: crate::session::Events, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |entity: WeakEntity<Self>, cx| {
             while let Some(event) = ui_rx.recv().await {
-                if let FromDaemon::AccountRetired { account, successor } = event
-                    && entity
-                        .update(cx, |app, cx| app.account_retired(account, successor, cx))
-                        .is_err()
-                {
+                let kept = match event {
+                    FromDaemon::AccountRetired { account, successor } => {
+                        entity.update(cx, |app, cx| app.account_retired(account, successor, cx))
+                    }
+                    FromDaemon::Accounts(accounts) => {
+                        entity.update(cx, |app, cx| app.adopt_accounts(accounts, cx))
+                    }
+                    _ => Ok(()),
+                };
+                if kept.is_err() {
                     break;
                 }
             }
@@ -1748,6 +1781,19 @@ impl WhatsAppApp {
                         });
                         Ok(())
                     }
+                    // The control connection's, so never one of these.
+                    FromDaemon::Accounts(_)
+                    | FromDaemon::Summaries(_)
+                    | FromDaemon::Summary(_)
+                    | FromDaemon::SummaryGone(_) => Ok(()),
+                    // Its chat was clicked while this window shows another
+                    // account. Asked for rather than done, because leaving
+                    // may end a call.
+                    FromDaemon::FocusAccount(account) => entity.update(cx, |app, cx| {
+                        app.in_account_window(cx, move |app, window, cx| {
+                            app.request_account(account, window, cx);
+                        });
+                    }),
                     FromDaemon::ShowWindow => {
                         cx.update(|cx| {
                             // The application first: on macOS a window ordered
@@ -1949,6 +1995,7 @@ impl WhatsAppApp {
             reconnect_task: None,
             control: None,
             control_event_task: None,
+            accounts: Default::default(),
             recorder: cx.new(|_| recording::Recorder::new()),
             audio_player: AudioPlayer::new(),
             playback_speed: crate::labs::current().playback_speed(),
@@ -2260,6 +2307,9 @@ impl WhatsAppApp {
             rows
         };
         chat_row::disambiguate_names(&mut rows);
+        if self.destination == Destination::Chats {
+            self.add_other_accounts(&mut rows, query);
+        }
         let rows: Arc<[ChatRow]> = rows.into();
 
         let new_cache = ChatListCache {
@@ -2285,6 +2335,7 @@ impl WhatsAppApp {
         self.conversations()
             .filter(|chat| destination.matches(chat) && ChatFilter::Unread.matches(chat))
             .count()
+            + self.unread_elsewhere(destination)
     }
 
     /// The chats that are conversations.
@@ -2399,7 +2450,8 @@ impl WhatsAppApp {
                 .chats
                 .iter()
                 .find(|chat| self.is_own_number(&chat.jid))
-                .and_then(|chat| chat.avatar_cache_key.clone()),
+                .and_then(|chat| chat.avatar_cache_key.clone())
+                .or_else(|| self.kept_picture(self.account_selection.active)),
         })
     }
 
@@ -4040,9 +4092,12 @@ impl WhatsAppApp {
         }
 
         let selected_row = self.chat_list_selection_jid(&cache);
-        let current_index = selected_row
-            .as_deref()
-            .and_then(|jid| cache.rows.iter().position(|row| row.jid == jid));
+        let current_index = selected_row.as_deref().and_then(|jid| {
+            cache
+                .rows
+                .iter()
+                .position(|row| row.jid == jid && !row.is_elsewhere())
+        });
 
         let next_index = match current_index {
             Some(idx) if idx + 1 < cache.rows.len() => idx + 1,
@@ -4050,8 +4105,8 @@ impl WhatsAppApp {
             _ => return, // Already at the end
         };
 
-        let next_jid = cache.rows[next_index].jid.clone();
-        self.select_chat(next_jid, ChatOpen::ToPreview, window, cx);
+        let next = cache.rows[next_index].clone();
+        self.open_row(&next, ChatOpen::ToPreview, window, cx);
         self.chat_list_scroll
             .scroll_to_item(next_index, ScrollStrategy::Top);
     }
@@ -4061,9 +4116,12 @@ impl WhatsAppApp {
     /// wrapping to the top. Nothing happens when every chat is read.
     pub fn select_next_unread_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let cache = self.get_chat_list_cache(cx);
-        let current = self
-            .chat_list_selection_jid(&cache)
-            .and_then(|jid| cache.rows.iter().position(|row| row.jid == jid));
+        let current = self.chat_list_selection_jid(&cache).and_then(|jid| {
+            cache
+                .rows
+                .iter()
+                .position(|row| row.jid == jid && !row.is_elsewhere())
+        });
         let len = cache.rows.len();
         let start = current.map_or(0, |i| i + 1);
         let Some(index) = (0..len).map(|step| (start + step) % len.max(1)).find(|&i| {
@@ -4084,9 +4142,12 @@ impl WhatsAppApp {
         }
 
         let selected_row = self.chat_list_selection_jid(&cache);
-        let current_index = selected_row
-            .as_deref()
-            .and_then(|jid| cache.rows.iter().position(|row| row.jid == jid));
+        let current_index = selected_row.as_deref().and_then(|jid| {
+            cache
+                .rows
+                .iter()
+                .position(|row| row.jid == jid && !row.is_elsewhere())
+        });
 
         let prev_index = match current_index {
             Some(idx) if idx > 0 => idx - 1,
@@ -4094,8 +4155,8 @@ impl WhatsAppApp {
             _ => return, // Already at the beginning
         };
 
-        let prev_jid = cache.rows[prev_index].jid.clone();
-        self.select_chat(prev_jid, ChatOpen::ToPreview, window, cx);
+        let prev = cache.rows[prev_index].clone();
+        self.open_row(&prev, ChatOpen::ToPreview, window, cx);
         self.chat_list_scroll
             .scroll_to_item(prev_index, ScrollStrategy::Top);
     }
@@ -4465,6 +4526,17 @@ impl WhatsAppApp {
     }
 
     pub fn retry_connection(&mut self, cx: &mut Context<Self>) {
+        self.reconnect(false, cx);
+    }
+
+    /// Attach to the selected account from scratch.
+    ///
+    /// `keep_control` is a switch between two accounts of a daemon that is
+    /// answering: only the account half is replaced, so a request the control
+    /// half is still waiting on keeps its answer.
+    fn reconnect(&mut self, keep_control: bool, cx: &mut Context<Self>) {
+        let keep_control = keep_control && self.control.is_some();
+        self.accounts.arriving = false;
         self.avatar_manager.reset_connection();
         self.avatar_manager.set_session(None);
         self.last_avatar_window_fingerprint = None;
@@ -4478,9 +4550,11 @@ impl WhatsAppApp {
         // the reader to leave and a reader parked for room in that queue is
         // waiting on this very thread to drain it.
         self.event_task.take();
-        self.control_event_task.take();
         self.client.take();
-        self.control.take();
+        if !keep_control {
+            self.control_event_task.take();
+            self.control.take();
+        }
 
         // A failure routes back to the error screen, where retry stays
         // available.
@@ -4492,8 +4566,22 @@ impl WhatsAppApp {
             // that does not leaves the account plane usable with the global
             // requests refused, rather than failing the whole attach over a
             // second socket.
-            let control = Session::attach_control(cx).await;
+            let control = if keep_control {
+                None
+            } else {
+                Session::attach_control(cx).await.ok()
+            };
             let _ = entity.update(cx, |app, cx| {
+                // Whatever became of the account: this half is what says
+                // which accounts there are, and so what offers a way out of
+                // one that cannot be reached.
+                if let Some((control, control_rx)) = control {
+                    // Its frames answer through the control session's own
+                    // request table; the reader just has to keep running so
+                    // those answers land.
+                    app.control_event_task = Some(Self::spawn_control_reader(control_rx, cx));
+                    app.control = Some(control);
+                }
                 match connected {
                     Ok((client, ui_rx)) => {
                         // A new stream may restore descriptors this window
@@ -4506,14 +4594,6 @@ impl WhatsAppApp {
                         app.avatar_manager.flush_demands(&client);
                         app.client = Some(client);
                         app.resume_visible_read(cx);
-                        if let Ok((control, control_rx)) = control {
-                            // Its frames answer through the control session's
-                            // own request table; the reader just has to keep
-                            // running so those answers land.
-                            app.control_event_task =
-                                Some(Self::spawn_control_reader(control_rx, cx));
-                            app.control = Some(control);
-                        }
                         // A level chosen while this was unreachable reached
                         // nobody, and the daemon on the other end may be a
                         // new one. Nothing is sent if nobody chose.
@@ -5137,6 +5217,10 @@ impl WhatsAppApp {
         if crate::labs::current().silences_chat_now(chat_jid) {
             return;
         }
+        let title = match self.notification_account() {
+            Some(account) => format!("{title} · {account}"),
+            None => title,
+        };
         let tag = notification_tag(chat_jid);
         let media_cache = self.media_cache();
         crate::platform::notifications::play_message_chime(is_group);
@@ -6013,6 +6097,7 @@ impl Render for WhatsAppApp {
                 }
             }));
         let root = Self::register_chat_action_handlers(root, cx);
+        let root = Self::register_account_handlers(root, cx);
 
         // Whether this frame draws the app rather than a screen on the way to
         // it, computed before the borrow below.
@@ -6062,6 +6147,25 @@ impl Render for WhatsAppApp {
                         confirmation,
                         cx.entity().clone(),
                         &self.message_delete_focus,
+                        cx,
+                    )
+                    .into_any_element()
+                })
+            })
+            .or_else(|| {
+                self.accounts.confirming.map(|what| {
+                    let (title, body, confirm) = accounts::confirmation_text(self, what);
+                    chat_actions::render_confirmation(
+                        title,
+                        body,
+                        confirm,
+                        &self.message_delete_focus,
+                        cx.listener(|app, _, _, cx| {
+                            app.cancel_account_confirmation(cx);
+                        }),
+                        cx.listener(|app, _, window, cx| {
+                            app.accept_account_confirmation(window, cx);
+                        }),
                         cx,
                     )
                     .into_any_element()

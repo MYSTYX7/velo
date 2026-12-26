@@ -392,6 +392,11 @@ impl StateStore {
                         if updated.group_hierarchy.is_none() {
                             updated.group_hierarchy = entry.summary.group_hierarchy.clone();
                         }
+                        // A partial reload carries no picture. One that is
+                        // really gone is said live, by the fetch that found out.
+                        if from_store && updated.avatar_key.is_none() {
+                            updated.avatar_key = entry.summary.avatar_key.clone();
+                        }
                         attention.remove(&entry.summary);
                         attention.add(&updated);
                         entry.summary = updated;
@@ -774,6 +779,7 @@ mod tests {
             unread,
             manually_unread: false,
             last_message: None,
+            avatar_key: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,
@@ -787,6 +793,7 @@ mod tests {
             name: jid.into(),
             unread: 0,
             manually_unread: false,
+            avatar_key: None,
             pinned_at_ms: Some(pinned_at_ms),
             pinned_messages: Vec::new(),
             muted_until_ms: None,
@@ -806,6 +813,7 @@ mod tests {
             name: jid.into(),
             unread: 0,
             manually_unread: false,
+            avatar_key: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,
@@ -834,6 +842,7 @@ mod tests {
                 unread: 0,
                 manually_unread: false,
                 last_message: None,
+                avatar_key: None,
                 pinned_at_ms: None,
                 pinned_messages: Vec::new(),
                 muted_until_ms: None,
@@ -858,6 +867,7 @@ mod tests {
                 unread: 0,
                 manually_unread: false,
                 last_message: None,
+                avatar_key: None,
                 pinned_at_ms: None,
                 pinned_messages: Vec::new(),
                 muted_until_ms: None,

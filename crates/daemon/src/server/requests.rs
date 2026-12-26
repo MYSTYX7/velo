@@ -935,7 +935,8 @@ pub(super) async fn handle_request(
         | ClientRequest::CreateAccount
         | ClientRequest::RelinkAccount { .. }
         | ClientRequest::ResetAccount { .. }
-        | ClientRequest::RemoveAccount { .. } => acted(Err(ProtocolError::Refused {
+        | ClientRequest::RemoveAccount { .. }
+        | ClientRequest::RenameAccount { .. } => acted(Err(ProtocolError::Refused {
             detail: "control requests require a control-scoped connection".to_string(),
         })),
         ClientRequest::Shutdown => Answer {

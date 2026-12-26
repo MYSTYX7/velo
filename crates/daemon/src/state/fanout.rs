@@ -124,6 +124,9 @@ pub struct Fanout {
     /// recover a picture that had already moved on.
     video: broadcast::Sender<Arc<str>>,
     tray: watch::Sender<TrayState>,
+    /// Who the account is, for the account list. Its own channel because the
+    /// tray draws no names and must not be woken by one.
+    identity: watch::Sender<Option<velo_ipc::AccountIdentity>>,
     /// How many attached clients own a window.
     ///
     /// Not the same question as how many are subscribed: every client reads
@@ -161,6 +164,7 @@ impl Fanout {
             sessions,
             video,
             tray,
+            identity: watch::channel(None).0,
             windows: std::sync::atomic::AtomicUsize::new(0),
         }
     }
@@ -201,6 +205,14 @@ impl Fanout {
 
     pub(super) fn watch_tray(&self) -> watch::Receiver<TrayState> {
         self.tray.subscribe()
+    }
+
+    pub(super) fn watch_identity(&self) -> watch::Receiver<Option<velo_ipc::AccountIdentity>> {
+        self.identity.subscribe()
+    }
+
+    pub(super) fn publish_identity(&self, identity: Option<velo_ipc::AccountIdentity>) {
+        self.identity.send_replace(identity);
     }
 
     /// Whether a state frame would reach anyone.

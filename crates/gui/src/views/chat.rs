@@ -646,6 +646,10 @@ pub fn render_rail(
             app.unread_destination_count(Destination::Communities),
         ],
         app.account_summary(),
+        app.switchable_accounts(),
+        app.showing_all_accounts(),
+        (!cfg!(target_family = "wasm") && !app.account_rows().is_empty())
+            .then(|| app.adding_account()),
         &app.update,
         entity,
         layout,

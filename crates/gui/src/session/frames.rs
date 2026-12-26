@@ -53,6 +53,9 @@ pub(super) struct Frames<'a> {
     pictures: crate::video::LatestFrames,
     generation: Arc<Mutex<[u64; 2]>>,
     recover: crate::video::RecoverySink,
+    /// Whether this connection follows only the chat list: see
+    /// [`super::Session::attach_summaries`].
+    pub(super) summaries: bool,
 }
 
 impl<'a> Frames<'a> {
@@ -74,6 +77,7 @@ impl<'a> Frames<'a> {
             pictures: pictures.clone(),
             generation: Arc::new(Mutex::new([0; 2])),
             recover,
+            summaries: false,
         }
     }
 
@@ -239,6 +243,11 @@ impl<'a> Frames<'a> {
             // nothing to compare against.
             DaemonMessage::Hello { protocol, snapshot } if protocol == PROTOCOL_VERSION => {
                 self.applied = snapshot.version;
+                if self.summaries {
+                    return self.publish(FromDaemon::Summaries(
+                        snapshot.chats.iter().map(placeholder_chat).collect(),
+                    ));
+                }
                 self.follow_calls(&snapshot_calls(&snapshot));
                 for event in catch_up(&snapshot) {
                     self.publish(event)?;
@@ -444,6 +453,17 @@ impl<'a> Frames<'a> {
             }
             DaemonMessage::ShowWindow => self.publish(FromDaemon::ShowWindow)?,
             DaemonMessage::OpenChat { jid } => self.publish(FromDaemon::OpenChat(jid))?,
+            DaemonMessage::FocusAccount { account } => {
+                self.publish(FromDaemon::FocusAccount(account))?;
+            }
+            // Its version was settled by the account half, which is refused first.
+            DaemonMessage::ControlHello { accounts, .. } => {
+                self.publish(FromDaemon::Accounts(accounts))?;
+            }
+            DaemonMessage::AccountsChanged { snapshot }
+            | DaemonMessage::Accounts { snapshot, .. } => {
+                self.publish(FromDaemon::Accounts(snapshot))?;
+            }
             DaemonMessage::HideWindow => self.publish(FromDaemon::HideWindow)?,
             DaemonMessage::Quit => self.publish(FromDaemon::Quit)?,
             // The id the module claimed, which is the daemon's answer and not
@@ -503,6 +523,18 @@ impl<'a> Frames<'a> {
             // stays small, and a pattern cannot see through one — so the
             // three events this front end acts on share one arm and split
             // inside it.
+            DaemonMessage::Update { version, event } if self.summaries => {
+                self.applied = version;
+                match *event {
+                    DaemonEvent::ChatUpdated(summary) => {
+                        self.publish(FromDaemon::Summary(Box::new(placeholder_chat(&summary))))?
+                    }
+                    DaemonEvent::ChatRemoved { jid } => {
+                        self.publish(FromDaemon::SummaryGone(jid))?;
+                    }
+                    _ => {}
+                }
+            }
             DaemonMessage::Update { version, event } => match *event {
                 // The account, once the daemon knows it. A window attached
                 // during pairing had nothing in its snapshot to know it from.
@@ -918,6 +950,7 @@ fn placeholder_chat(summary: &ChatSummary) -> Chat {
         }
     });
     chat.group_hierarchy = summary.group_hierarchy.clone();
+    chat.avatar_cache_key.clone_from(&summary.avatar_key);
     if let Some(preview) = &summary.last_message {
         chat.last_message = Some(preview.text.clone());
         chat.last_message_time = DateTime::from_timestamp_millis(preview.timestamp_ms);
@@ -1978,6 +2011,7 @@ mod tests {
             name: name.to_string(),
             unread,
             manually_unread: false,
+            avatar_key: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,

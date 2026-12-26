@@ -1655,7 +1655,13 @@ pub(crate) fn exercise_call_frame_adoption(
     let mut retired = false;
     while let Ok(event) = events.try_recv() {
         match event {
-            FromDaemon::ShowWindow | FromDaemon::OpenChat(_) => {}
+            FromDaemon::ShowWindow
+            | FromDaemon::OpenChat(_)
+            | FromDaemon::Accounts(_)
+            | FromDaemon::Summaries(_)
+            | FromDaemon::Summary(_)
+            | FromDaemon::SummaryGone(_)
+            | FromDaemon::FocusAccount(_) => {}
             FromDaemon::CallFrames => {
                 app.update(&mut cx, |app, cx| {
                     app.draw_waiting_call_frames(cx);

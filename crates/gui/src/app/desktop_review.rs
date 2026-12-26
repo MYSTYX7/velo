@@ -2,6 +2,7 @@
 //! Compare fixed-size captures with VELO_REVIEW_FONT set to an installed
 //! family. Leave it unset for the production default. VELO_REVIEW_MIXED=1
 //! exercises script fallback; VELO_REVIEW_MESSAGE_SCALE uses percentages.
+//! VELO_REVIEW_ACCOUNTS shows two accounts, or =all, settings, rename or remove.
 use super::*;
 use crate::theme::{self, Preset, ThemeSettings};
 use gpui::{Bounds, WindowBounds, WindowOptions, px, size};
@@ -640,6 +641,12 @@ fn synthetic_desktop() {
             }
             let app = cx.new(WhatsAppApp::new);
             app.update(cx, |app, cx| {
+                app.account_window = Some(window.window_handle());
+                if std::env::var_os("VELO_REVIEW_ACCOUNTS").is_some() {
+                    app.account_name = Some("Noor".into());
+                    app.account_jid = Some("999000111@s.whatsapp.net".into());
+                    app.adopt_accounts(accounts::sample_accounts(), cx);
+                }
                 if let Ok(stage) = std::env::var("VELO_REVIEW_START") {
                     app.app_state = match stage.as_str() {
                         "sync" => AppState::Syncing,
@@ -666,10 +673,47 @@ fn synthetic_desktop() {
                 app.set_modal_window(window.window_handle());
                 seed_chats(app);
                 let appearance = std::env::var_os("VELO_REVIEW_APPEARANCE").is_some();
-                if appearance || std::env::var_os("VELO_REVIEW_LABS").is_some() {
+                let account = std::env::var("VELO_REVIEW_ACCOUNTS").unwrap_or_default();
+                if account == "all" {
+                    app.show_all_accounts(window, cx);
+                    let now = wacore::time::now_utc();
+                    let chats = [
+                        ("Client: Harbour", 3, 2),
+                        ("Mira", 0, 40),
+                        ("Print shop", 0, 90),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (name, unread, minutes))| {
+                        let mut chat = Chat::new(format!("99900090{i}@s.whatsapp.net"));
+                        chat.name = name.into();
+                        chat.unread_count = unread;
+                        chat.last_message = Some("The proofs are ready.".into());
+                        chat.last_message_time = Some(now - chrono::Duration::minutes(minutes));
+                        chat
+                    })
+                    .collect();
+                    let id = velo_core::AccountId::new(2).unwrap();
+                    app.follow_event(id, FromDaemon::Summaries(chats), cx);
+                }
+                if account == "remove" {
+                    let id = velo_core::AccountId::new(2).unwrap();
+                    app.request_account_removal(id, window, cx);
+                }
+                if account == "settings"
+                    || account == "rename"
+                    || appearance
+                    || std::env::var_os("VELO_REVIEW_LABS").is_some()
+                {
                     // Show the settings state directly without requesting storage or plugins.
                     let mut state = SettingsState::new(review_settings());
-                    state.section = if appearance {
+                    if account == "rename" {
+                        let id = velo_core::AccountId::new(2).unwrap();
+                        app.begin_account_rename(id, window, cx);
+                    }
+                    state.section = if account == "settings" || account == "rename" {
+                        SettingsSection::Account
+                    } else if appearance {
                         SettingsSection::Appearance
                     } else {
                         SettingsSection::Labs
