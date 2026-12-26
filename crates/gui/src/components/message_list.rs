@@ -70,7 +70,7 @@ pub fn render_chat_backdrop(empty: bool, cx: &App) -> gpui::Div {
     }
     theme
         .wallpaper
-        .paint(&theme.palette, theme.preset)
+        .paint(&theme.palette, theme.preset, theme.doodle_size)
         .absolute()
         .inset_0()
         // An empty conversation has a sentence to read over the artwork.

@@ -6294,7 +6294,7 @@ impl Render for WhatsAppApp {
             let theme = cx.product();
             theme
                 .wallpaper
-                .paint(&theme.palette, theme.preset)
+                .paint(&theme.palette, theme.preset, theme.doodle_size)
                 .debug_selector(|| "window-wallpaper".into())
                 .absolute()
                 .inset_0()
