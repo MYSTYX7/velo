@@ -52,6 +52,21 @@
 
 [Release notes and downloads](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.7.2) · [Full changelog](CHANGELOG.md)
 
+### Coming in 1.7.3
+
+Finished and in the code already, so you can try it today by [building from source](docs/building.md).
+
+| | What you'll get |
+| --- | --- |
+| **Voice typing** | Speak and your words turn into text on your own computer. Nothing is sent anywhere. |
+| **Albums, links and places** | Photos sent together sit in one grid, links show a preview, and locations show as a card. |
+| **See who** | Who reacted, who voted in a poll, who has seen your message, and a face beside each person in a group. |
+| **A new look, if you want it** | Doodle wallpapers, see-through windows in any theme, and your computer's own accent colour. |
+| **Tidier chats** | Messages sent in a row read as one group, and replies quote clearly. Double-click beside a message to reply. |
+| **Fixes** | Velo starts on Windows PCs without the Visual C++ runtime, group calls stop ringing when they end, and group ticks turn blue only when everyone has read. |
+
+Much of this comes from people who sent a pull request: [@wachi35676](https://github.com/wachi35676), [@ok-rupesh](https://github.com/ok-rupesh) and [@yugdabgar21](https://github.com/yugdabgar21). Thank you! [Yours could be next](#contribute-to-velo-).
+
 ## Highlights
 
 <table>
