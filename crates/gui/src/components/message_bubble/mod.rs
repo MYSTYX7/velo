@@ -25,7 +25,7 @@ use std::sync::Arc;
 use gpui::{
     App, Corners, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
     RenderImage, SharedString, StatefulInteractiveElement as _, Styled, div,
-    prelude::FluentBuilder as _,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -96,7 +96,7 @@ pub struct BubbleProps {
     /// The sender's picture, by its avatar cache key.
     pub sender_picture: Option<String>,
     /// Last message of a run by this author, which is the bubble that keeps
-    /// the tight authored corner.
+    /// the tight authored corner and, in a group, has the sender's picture.
     pub ends_run: bool,
     pub video_player_state: Option<VideoPlayerState>,
     pub video_frame: Option<Arc<RenderImage>>,
@@ -195,9 +195,14 @@ pub fn render_message_bubble(
     // after it, and everyone unknown would stay a number for the session.
     let sender_name: Option<SharedString> = (props.is_group && !is_from_me && props.starts_run)
         .then(|| SharedString::from(message.author_label().into_owned()));
-    let text_over_media = sender_name.is_some() || message.business.is_some();
+    let has_sender_name = sender_name.is_some();
     let corners = bubble_corners(is_from_me, props.starts_run, props.ends_run, metrics);
     let group_avatar = props.is_group && !is_from_me;
+    let layout = if group_avatar {
+        layout.with_sender_avatar()
+    } else {
+        layout
+    };
     let visible_media = message
         .media
         .as_ref()
@@ -209,11 +214,29 @@ pub fn render_message_bubble(
         && message.poll.is_none()
         && content.is_empty();
     let media_flush = message.quoted.is_none()
+        && message.business.is_none()
         && visible_media.is_some_and(|media| {
             matches!(
                 media.media_type,
                 velo_core::MediaType::Image | velo_core::MediaType::Video
             )
+        });
+    // Words above or under a flush picture keep to its width.
+    let min_picture_width = if media_flush && (has_sender_name || !content.is_empty()) {
+        f32::from(metrics.media_min_width_captioned())
+    } else {
+        0.0
+    };
+    let picture_width = visible_media
+        .filter(|_| min_picture_width > 0.0)
+        .map(|media| {
+            media::picture_size(
+                media,
+                layout.max_media_size(),
+                layout.max_video_size(),
+                min_picture_width,
+            )
+            .0
         });
     let can_double_click_reply = !props.selecting
         && !crate::labs::hidden_by_delete(&message)
@@ -229,6 +252,12 @@ pub fn render_message_bubble(
         product.hsla(product.palette.message_sent)
     } else {
         product.hsla(product.palette.message_received)
+    };
+
+    let link_ink = if is_from_me {
+        product.hsla(product.sent_link)
+    } else {
+        cx.theme().link
     };
 
     let retry_entity = entity.clone();
@@ -300,7 +329,7 @@ pub fn render_message_bubble(
             }
         })
         .when(group_avatar, |el| {
-            el.child(if props.starts_run {
+            el.child(if props.ends_run {
                 Avatar::new(
                     message.sender.clone(),
                     message.author_label().as_ref(),
@@ -436,58 +465,61 @@ pub fn render_message_bubble(
                     let has_sticker_header =
                         sticker_chrome && (sender_el.is_some() || quote_el.is_some());
 
+                    let text_el = (message.poll.is_none() && !content.is_empty()).then(|| {
+                        let text_wrap_id: SharedString =
+                            format!("message-text-wrap-{message_id}").into();
+                        div()
+                            .id(text_wrap_id)
+                            .when(cfg!(test), move |el| {
+                                el.debug_selector(move || text_wrap_selector.to_string())
+                            })
+                            .when(media_flush, |el| el.pt(metrics.space_sm()))
+                            // A flex item's minimum is its *min-content* width
+                            // unless told otherwise, and for one unbroken
+                            // 60-character word that is the whole word. The
+                            // bubble's max width then clamped the box while the
+                            // text kept drawing past it, across the
+                            // conversation and out of the window.
+                            .min_w_0()
+                            .text_size(metrics.text_message())
+                            .font_weight(gpui::FontWeight::NORMAL)
+                            .line_height(gpui::relative(content.leading))
+                            .text_color(cx.theme().foreground)
+                            // Double-clicking message text selects words in
+                            // SelectableRichText; do not bubble that second click
+                            // up to the row's double-click-to-reply handler.
+                            .on_click(|event, _, cx| {
+                                if event.click_count() >= 2 {
+                                    cx.stop_propagation();
+                                }
+                            })
+                            .child(render_rich_text(
+                                content,
+                                ids.selection_key.clone(),
+                                props.selection_order.saturating_mul(3).saturating_add(1),
+                                link_ink,
+                                cx,
+                            ))
+                    });
+                    // A business card has a footer and buttons under its text,
+                    // and the time goes after all of it.
+                    let (card_text, line_text) = if message.business.is_some() {
+                        (text_el, None)
+                    } else {
+                        (None, text_el)
+                    };
+
                     let meta_row = div()
                         .flex()
                         .flex_wrap()
                         .items_end()
+                        // With no text beside it the time still ends the row.
+                        .justify_end()
                         .gap(metrics.space_md())
                         .when(media_flush && !sticker_chrome, |el| {
                             el.px(metrics.bubble_padding_x()).pt(metrics.space_xs())
                         })
-                        .when(message.poll.is_none() && !content.is_empty(), |el| {
-                            let text_wrap_id: SharedString =
-                                format!("message-text-wrap-{message_id}").into();
-                            el.child(
-                                div()
-                                    .id(text_wrap_id)
-                                    .when(cfg!(test), move |el| {
-                                        el.debug_selector(move || text_wrap_selector.to_string())
-                                    })
-                                    .flex_1()
-                                    .when(media_flush, |el| el.pt(metrics.space_sm()))
-                                    // A flex item's minimum is
-                                    // its *min-content* width
-                                    // unless told otherwise,
-                                    // and for one unbroken
-                                    // 60-character word that
-                                    // is the whole word. The
-                                    // bubble's max width then
-                                    // clamped the box while
-                                    // the text kept drawing
-                                    // past it, across the
-                                    // conversation and out of
-                                    // the window.
-                                    .min_w_0()
-                                    .text_size(metrics.text_message())
-                                    .font_weight(gpui::FontWeight::NORMAL)
-                                    .line_height(gpui::relative(content.leading))
-                                    .text_color(cx.theme().foreground)
-                                    // Double-clicking message text selects words in
-                                    // SelectableRichText; do not bubble that second click
-                                    // up to the row's double-click-to-reply handler.
-                                    .on_click(|event, _, cx| {
-                                        if event.click_count() >= 2 {
-                                            cx.stop_propagation();
-                                        }
-                                    })
-                                    .child(render_rich_text(
-                                        content,
-                                        ids.selection_key.clone(),
-                                        props.selection_order.saturating_mul(3).saturating_add(1),
-                                        cx,
-                                    )),
-                            )
-                        })
+                        .when_some(line_text, |el, text| el.child(text.flex_1()))
                         .when(props.pinned, |el| {
                             el.child(
                                 gpui_component::Icon::new(crate::components::ProductIcon::Pin)
@@ -596,6 +628,7 @@ pub fn render_message_bubble(
                         })
                         .child(
                             v_flex()
+                                .when_some(picture_width, |el, width| el.w(px(width)))
                                 .gap(if sticker_chrome {
                                     metrics.space_xs()
                                 } else {
@@ -638,6 +671,7 @@ pub fn render_message_bubble(
                                     business::render_header(
                                         content.business(),
                                         props.selection_order,
+                                        link_ink,
                                         metrics,
                                         cx,
                                     )
@@ -707,6 +741,7 @@ pub fn render_message_bubble(
                                             max_media_size: layout.max_media_size(),
                                             max_video_size: layout.max_video_size(),
                                             sticker_size: layout.sticker_size(),
+                                            min_picture_width,
                                             // The time is always under it, and
                                             // a name can be over it. An edge
                                             // inside the bubble is cut straight.
@@ -715,7 +750,7 @@ pub fn render_message_bubble(
                                                 Corners {
                                                     bottom_left: square,
                                                     bottom_right: square,
-                                                    ..if text_over_media {
+                                                    ..if has_sender_name {
                                                         Corners::all(square)
                                                     } else {
                                                         corners
@@ -726,18 +761,20 @@ pub fn render_message_bubble(
                                         cx,
                                     )
                                 })
-                                // Text and its trailing meta share one line
-                                // box, so a short message is a short bubble.
-                                .child(meta_row)
+                                .children(card_text)
                                 .children(message.business.as_ref().map(|business| {
                                     business::render_footer(
                                         business,
                                         content.business(),
                                         props.selection_order,
+                                        link_ink,
                                         metrics,
                                         cx,
                                     )
-                                })),
+                                }))
+                                // Text and its trailing meta share one line
+                                // box, so a short message is a short bubble.
+                                .child(meta_row),
                         )
                 })
                 .when(can_retry, |el| {

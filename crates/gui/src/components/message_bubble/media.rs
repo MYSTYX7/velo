@@ -43,8 +43,45 @@ pub(super) struct MediaProps {
     pub max_media_size: f32,
     pub max_video_size: f32,
     pub sticker_size: f32,
+    /// See [`picture_size`].
+    pub min_picture_width: f32,
     /// The corners of a photo or video that sits flush with its bubble.
     pub flush_corners: Option<Corners<gpui::Pixels>>,
+}
+
+/// The box a photo or video is drawn in.
+///
+/// A bubble with a caption or a name is exactly this wide, so the words wrap
+/// under the picture instead of stretching the bubble past it. `min_width`
+/// keeps their lines readable there; a picture narrower than it fills the box
+/// and is cropped, and the viewer shows it whole.
+pub(super) fn picture_size(
+    media: &velo_core::MediaContent,
+    max_media_size: f32,
+    max_video_size: f32,
+    min_width: f32,
+) -> (f32, f32) {
+    let (height, max_size) = if media.media_type == MediaType::Video {
+        (200, max_video_size)
+    } else {
+        (300, max_media_size)
+    };
+    let (display_w, display_h) = scale_media_dimensions(
+        media.width.unwrap_or(300),
+        media.height.unwrap_or(height),
+        max_size,
+    );
+    (display_w.max(min_width.min(max_size)), display_h)
+}
+
+/// Contain while the box has the picture's own shape. One that may have been
+/// widened for its caption is filled instead.
+fn picture_fit(min_width: f32) -> ObjectFit {
+    if min_width > 0.0 {
+        ObjectFit::Cover
+    } else {
+        ObjectFit::Contain
+    }
 }
 
 /// A sticker with a clip behind it: the ordinary sticker, a badge that says it
@@ -121,15 +158,17 @@ pub(super) fn render_media_content(
         max_media_size,
         max_video_size,
         sticker_size,
+        min_picture_width,
         flush_corners,
     } = props;
     let corners = flush_corners.unwrap_or_else(|| Corners::all(cx.product().metrics.radius_lg()));
     match media_content.media_type {
         MediaType::Image => {
-            let (display_w, display_h) = scale_media_dimensions(
-                media_content.width.unwrap_or(300),
-                media_content.height.unwrap_or(300),
+            let (display_w, display_h) = picture_size(
+                &media_content,
                 max_media_size,
+                max_video_size,
+                min_picture_width,
             );
 
             let pending = media_content.data_is_preview && media_content.downloadable.is_some();
@@ -145,7 +184,7 @@ pub(super) fn render_media_content(
                         })
                         .w(px(display_w))
                         .h(px(display_h))
-                        .object_fit(gpui::ObjectFit::Contain),
+                        .object_fit(picture_fit(min_picture_width)),
                         corners,
                     ),
                     None => render_image_from_bytes(
@@ -155,7 +194,8 @@ pub(super) fn render_media_content(
                         display_h,
                         Some(corners),
                         pending,
-                    ),
+                    )
+                    .object_fit(picture_fit(min_picture_width)),
                 };
                 // The photo and its export button are siblings. A download
                 // click must never bubble up into the viewer.
@@ -405,19 +445,28 @@ pub(super) fn render_media_content(
                 }
             }
         }
-        MediaType::Video => el.child(render_video_player(
-            media_content,
-            message_id,
-            entity,
-            VideoProps {
-                state: video_player_state,
-                frame: video_frame,
-                poster: decoded_image,
-            },
-            max_video_size,
-            corners,
-            cx,
-        )),
+        MediaType::Video => {
+            let size = picture_size(
+                &media_content,
+                max_media_size,
+                max_video_size,
+                min_picture_width,
+            );
+            el.child(render_video_player(
+                media_content,
+                message_id,
+                entity,
+                VideoProps {
+                    state: video_player_state,
+                    frame: video_frame,
+                    poster: decoded_image,
+                    size,
+                    min_width: min_picture_width,
+                },
+                corners,
+                cx,
+            ))
+        }
         MediaType::Audio => el.child(super::audio::render_audio_player(
             media_content,
             message_id,
@@ -600,6 +649,7 @@ fn render_video_frame(
     frame: Arc<RenderImage>,
     width: f32,
     height: f32,
+    min_width: f32,
     corners: Corners<gpui::Pixels>,
 ) -> gpui::AnyElement {
     div()
@@ -609,7 +659,7 @@ fn render_video_frame(
             img(crate::video::video_image(frame))
                 .w(px(width))
                 .h(px(height))
-                .object_fit(ObjectFit::Contain),
+                .object_fit(picture_fit(min_width)),
             corners,
         ))
         .into_any_element()
@@ -1035,6 +1085,9 @@ struct VideoProps {
     frame: Option<Arc<RenderImage>>,
     /// Decoded once by the app. See `MediaProps`.
     poster: Option<RetainedImage>,
+    /// The box it is drawn in. See [`picture_size`].
+    size: (f32, f32),
+    min_width: f32,
 }
 
 fn render_video_player(
@@ -1042,7 +1095,6 @@ fn render_video_player(
     message_id: String,
     entity: Entity<WhatsAppApp>,
     video: VideoProps,
-    max_media_size: f32,
     corners: Corners<gpui::Pixels>,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -1050,12 +1102,9 @@ fn render_video_player(
         state: video_player_state,
         frame: video_frame,
         poster,
+        size: (display_w, display_h),
+        min_width,
     } = video;
-    let (display_w, display_h) = scale_media_dimensions(
-        media_content.width.unwrap_or(300),
-        media_content.height.unwrap_or(200),
-        max_media_size,
-    );
 
     let button_id: SharedString = format!("video-{}", message_id).into();
     let state = video_player_state.unwrap_or(VideoPlayerState::Idle);
@@ -1086,7 +1135,7 @@ fn render_video_player(
             // file arrives: `adopt_full_bytes` then puts the MP4 in `data`,
             // and a decoded frame is the only picture left to draw.
             if let Some(frame) = video_frame.clone().filter(|_| is_playing || is_paused) {
-                render_video_frame(frame, display_w, display_h, corners)
+                render_video_frame(frame, display_w, display_h, min_width, corners)
             } else if let Some(cached) = poster {
                 // The poster, decoded once. Rebuilding it from the bytes
                 // clones the whole buffer and hashes every byte of it to name
@@ -1102,7 +1151,7 @@ fn render_video_player(
                         })
                         .w(px(display_w))
                         .h(px(display_h))
-                        .object_fit(gpui::ObjectFit::Contain),
+                        .object_fit(picture_fit(min_width)),
                         corners,
                     ))
                     .into_any_element()
@@ -1110,17 +1159,20 @@ fn render_video_player(
                 div()
                     .w_full()
                     .h_full()
-                    .child(render_image_from_bytes(
-                        media_content.data,
-                        format,
-                        display_w,
-                        display_h,
-                        Some(corners),
-                        pending,
-                    ))
+                    .child(
+                        render_image_from_bytes(
+                            media_content.data,
+                            format,
+                            display_w,
+                            display_h,
+                            Some(corners),
+                            pending,
+                        )
+                        .object_fit(picture_fit(min_width)),
+                    )
                     .into_any_element()
             } else if let Some(frame) = video_frame {
-                render_video_frame(frame, display_w, display_h, corners)
+                render_video_frame(frame, display_w, display_h, min_width, corners)
             } else {
                 div()
                     .w_full()
@@ -1374,6 +1426,7 @@ mod tests {
                             max_media_size: 300.0,
                             max_video_size: 300.0,
                             sticker_size: self.canvas,
+                            min_picture_width: 0.0,
                             flush_corners: None,
                         },
                         cx,

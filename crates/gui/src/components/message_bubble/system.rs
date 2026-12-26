@@ -96,7 +96,8 @@ pub fn render_notice(text: String, metrics: Metrics, cx: &App) -> impl IntoEleme
     div()
         .px(metrics.space_lg())
         .py(metrics.space_sm())
-        .rounded_full()
+        // Not a pill: a sentence of three lines would get oval ends.
+        .rounded(metrics.radius_lg())
         .bg(cx.theme().secondary)
         .border_1()
         .border_color(cx.theme().border)

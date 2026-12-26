@@ -3,7 +3,7 @@ use crate::components::rich_text_selection::{MessageSelection, MessageTextSegmen
 use crate::components::{BubbleText, render_message_segment};
 use crate::theme::Metrics;
 use gpui::{
-    App, InteractiveElement, IntoElement, ParentElement, SharedString,
+    App, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _,
 };
 use gpui_component::ActiveTheme as _;
@@ -54,6 +54,7 @@ impl BusinessText {
 pub(super) fn render_header(
     parsed: Option<&BusinessText>,
     order: u64,
+    link_ink: Hsla,
     metrics: Metrics,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -79,6 +80,7 @@ pub(super) fn render_header(
                     &parsed.header,
                     parsed.header_key.clone(),
                     order.saturating_mul(3),
+                    link_ink,
                     cx,
                 ))
             })
@@ -89,6 +91,7 @@ pub(super) fn render_footer(
     content: &BusinessContent,
     parsed: Option<&BusinessText>,
     order: u64,
+    link_ink: Hsla,
     metrics: Metrics,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -116,6 +119,7 @@ pub(super) fn render_footer(
                     &parsed.footer,
                     parsed.footer_key.clone(),
                     order.saturating_mul(3).saturating_add(2),
+                    link_ink,
                     cx,
                 ))
             })

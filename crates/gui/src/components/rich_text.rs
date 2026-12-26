@@ -162,23 +162,26 @@ impl BubbleText {
 /// Message text with its markup applied.
 ///
 /// Returns an element either way: the caller styles size and colour on the
-/// parent, and both paths inherit it.
+/// parent, and both paths inherit it. `link_ink` colours links and mentions,
+/// because only the caller knows which bubble they are read on.
 pub fn render_rich_text(
     parsed: &BubbleText,
     selection_key: Arc<str>,
     document_order: u64,
+    link_ink: gpui::Hsla,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    render_message_segment(parsed, selection_key.into(), document_order, cx)
+    render_message_segment(parsed, selection_key.into(), document_order, link_ink, cx)
 }
 
 pub(crate) fn render_message_segment(
     parsed: &BubbleText,
     selection_key: MessageSelection,
     document_order: u64,
+    link_ink: gpui::Hsla,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let content = message_segment(parsed, selection_key, document_order, cx);
+    let content = message_segment(parsed, selection_key, document_order, link_ink, cx);
     if !gpui::reads_right_to_left(&parsed.text) {
         return content;
     }
@@ -191,10 +194,12 @@ fn message_segment(
     parsed: &BubbleText,
     selection_key: MessageSelection,
     document_order: u64,
+    link_ink: gpui::Hsla,
     cx: &App,
 ) -> gpui::AnyElement {
     if !parsed.links.is_empty() || !parsed.mentions.is_empty() {
-        return render_with_links(parsed, selection_key, document_order, cx).into_any_element();
+        return render_with_links(parsed, selection_key, document_order, link_ink, cx)
+            .into_any_element();
     }
     if parsed.runs.is_empty() {
         // Keep the cheap plain-text layout while registering the same visible
@@ -291,15 +296,15 @@ fn style_for(emphasis: Emphasis, metrics: crate::theme::Metrics) -> HighlightSty
 /// bubble's `overflow_hidden`. Clicks open the target through `cx.open_url`,
 /// which is why this needs no platform split of its own: GPUI answers that
 /// on the desktop and in the page alike. Size and colour are inherited from
-/// the parent; only the link ink comes from the theme.
+/// the parent; only the link ink is the caller's.
 fn render_with_links(
     parsed: &BubbleText,
     selection_key: MessageSelection,
     document_order: u64,
+    ink: gpui::Hsla,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let metrics = cx.product().metrics;
-    let ink = cx.theme().link;
     let mono = cx.theme().mono_font_family.clone();
     let text: SharedString = parsed.text.clone();
     // Every emphasis edge and every link edge is a point where the
@@ -358,7 +363,7 @@ fn render_with_links(
             highlights.push((start..end, link_style(emphasis, metrics, ink)));
         } else if mentioned {
             let mut style = style_for(emphasis, metrics);
-            style.color = Some(cx.theme().primary);
+            style.color = Some(ink);
             style.font_weight = Some(FontWeight::SEMIBOLD);
             highlights.push((start..end, style));
         } else {
@@ -419,8 +424,7 @@ fn find_mention_spans(text: &str) -> Vec<Range<usize>> {
 }
 
 /// One run's appearance inside a link: its own emphasis, inked and underlined
-/// as a link. The ink is the theme's rather than the bubble's, so an address
-/// reads as one on every ground a bubble paints.
+/// as a link.
 fn link_style(
     emphasis: Emphasis,
     metrics: crate::theme::Metrics,
@@ -448,6 +452,8 @@ mod tests {
     };
 
     use gpui::prelude::FluentBuilder as _;
+
+    use gpui_component::ActiveTheme as _;
 
     use super::{BubbleText, render_rich_text};
 
@@ -642,13 +648,9 @@ mod tests {
                         .child(crate::components::rich_text_selection::RetainedSelectionKeepalive),
                 )
                 .when(self.show_text, |el| {
-                    el.child(
-                        div()
-                            .id("message-row")
-                            .w(px(400.))
-                            .h(px(40.))
-                            .child(render_rich_text(&text, self.selection_key.clone(), 0, cx)),
-                    )
+                    el.child(div().id("message-row").w(px(400.)).h(px(40.)).child(
+                        render_rich_text(&text, self.selection_key.clone(), 0, cx.theme().link, cx),
+                    ))
                 })
         }
     }

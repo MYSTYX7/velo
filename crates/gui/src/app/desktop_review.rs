@@ -811,6 +811,7 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, media: bool) {
         MediaContent::image(picture.clone(), "image/jpeg".into(), false)
             .with_size(Some(320), Some(180))
     };
+    let tall = || photo().with_size(Some(180), Some(390));
     let sticker = || MediaContent::sticker(picture.clone(), "image/jpeg".into(), false, false);
     let file = || MediaContent::document("application/pdf".into(), Some("Floor plan.pdf".into()));
     let voice = || {
@@ -830,8 +831,13 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, media: bool) {
     let rows: Vec<(&str, &str, Option<MediaContent>)> = if media {
         vec![
             (MIRA, "", Some(photo())),
-            (MIRA_LAPTOP, "The west wall", Some(photo())),
+            (
+                MIRA_LAPTOP,
+                "The west wall, before the lights went up and the last two frames were moved",
+                Some(photo()),
+            ),
             (MIRA, "", Some(file())),
+            (MIRA_LAPTOP, "And the tall one by the stairs", Some(tall())),
             (ME_STORED, "", Some(voice())),
             (ME, "", Some(photo())),
             (ME, "", Some(file())),
@@ -852,10 +858,12 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, media: bool) {
             (ME_STORED, "Around four would be perfect.", None),
             (ME, "reply", None),
             (ME, "I'll bring the tripod", None),
+            (ME, "The map: https://example.invalid/studio/map", None),
             (ME, "Ok", None),
             (KAI, "call", None),
             (KAI, "Sorry, wrong button", None),
             (KAI, "See you at four", None),
+            (MIRA_LAPTOP, "business", None),
         ]
     };
     let now = wacore::time::now_utc();
@@ -885,6 +893,20 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, media: bool) {
                     sender_name: "Mira".into(),
                     preview: "Lunch?".into(),
                     kind: None,
+                });
+            }
+            "business" => {
+                msg.content = "The prints are packed and at the front desk.".into();
+                msg.business = Some(velo_core::BusinessContent {
+                    kind: velo_core::BusinessKind::Template,
+                    header: "Your order is ready".into(),
+                    body: msg.content.clone(),
+                    footer: "Studio Eight".into(),
+                    buttons: vec![velo_core::BusinessButton {
+                        label: "Track order".into(),
+                        action: velo_core::BusinessAction::OpenLink,
+                    }],
+                    notice: None,
                 });
             }
             "I'll bring the tripod" => {

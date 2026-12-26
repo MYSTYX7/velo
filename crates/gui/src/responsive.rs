@@ -80,6 +80,7 @@ pub struct ResponsiveLayout {
     show_details: bool,
     rail_expanded: bool,
     rail_fraction: f32,
+    beside_avatar: bool,
 }
 
 impl ResponsiveLayout {
@@ -102,7 +103,14 @@ impl ResponsiveLayout {
             show_details: false,
             rail_expanded: false,
             rail_fraction: 0.,
+            beside_avatar: false,
         }
+    }
+
+    /// The layout of a bubble that shares its row with its sender's picture.
+    pub fn with_sender_avatar(mut self) -> Self {
+        self.beside_avatar = true;
+        self
     }
 
     /// The side rail is expanded, labels and all.
@@ -293,7 +301,15 @@ impl ResponsiveLayout {
             Breakpoint::Mobile => (self.viewport.width * Self::MAX_BUBBLE_WIDTH_MOBILE_RATIO)
                 .min(self.metrics.bubble_max_width_phone()),
         };
-        upper.min((self.conversation_width() - self.conversation_padding() * 2.0).max(Pixels::ZERO))
+        let avatar = if self.beside_avatar {
+            self.metrics.avatar_inline() + self.metrics.space_md()
+        } else {
+            Pixels::ZERO
+        };
+        upper.min(
+            (self.conversation_width() - self.conversation_padding() * 2.0 - avatar)
+                .max(Pixels::ZERO),
+        )
     }
 
     pub fn max_media_size(&self) -> f32 {
@@ -469,6 +485,20 @@ mod sticker_tests {
         assert!(narrow.max_media_size() <= narrow.message_list_width());
         assert!(narrow.max_video_size() >= narrow.max_media_size());
         assert!(narrow.max_video_size() <= f32::from(narrow.max_bubble_width()));
+    }
+
+    #[test]
+    fn a_bubble_beside_an_avatar_stays_inside_the_gutter() {
+        let metrics = Metrics::default();
+        for width in [320., 400., 700., 900., 960., 1400.] {
+            let layout =
+                ResponsiveLayout::new(size(px(width), px(900.0)), MobilePanel::Chat, metrics);
+            let beside = layout.with_sender_avatar();
+            assert!(beside.max_bubble_width() <= layout.max_bubble_width());
+            let row = beside.max_bubble_width() + metrics.avatar_inline() + metrics.space_md();
+            let room = px(layout.chat_area_width()) - layout.conversation_padding() * 2.0;
+            assert!(row <= room + px(0.01), "{row:?} in {room:?} at {width}");
+        }
     }
 
     #[test]

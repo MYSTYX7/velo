@@ -571,6 +571,9 @@ tokens! {
 
     media_max_size = scaled(300.0);
     media_max_size_compact = scaled(280.0);
+    /// The narrowest photo or video with words above or under it: below this
+    /// a caption is one or two words a line.
+    media_min_width_captioned = scaled(240.0);
 
     /// A sticker's square canvas, compact like WhatsApp Web rather than
     /// matching full-size photo/GIF bubbles.
