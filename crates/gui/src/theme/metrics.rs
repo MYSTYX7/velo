@@ -574,6 +574,12 @@ tokens! {
     /// The narrowest photo or video with words above or under it: below this
     /// a caption is one or two words a line.
     media_min_width_captioned = scaled(240.0);
+    /// The smallest photo or video on its own: room for the time, its ticks
+    /// and the control over it.
+    media_min_width = scaled(140.0);
+    media_min_height = scaled(104.0);
+    /// Between a photo or video and the edge of its bubble, on every side.
+    media_inset = dense(4.0);
 
     /// A sticker's square canvas, compact like WhatsApp Web rather than
     /// matching full-size photo/GIF bubbles.

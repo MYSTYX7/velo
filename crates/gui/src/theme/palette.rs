@@ -244,6 +244,21 @@ fn lift_to_contrast(colour: Rgb, target: Rgb, ground: Rgb, floor: f32) -> Rgb {
     colour.mix(target, high)
 }
 
+/// Lighten `colour` in its own hue only as far as `floor` requires against a
+/// dark `ground`: brighter first, and paler only when that is not enough.
+fn lighten_to_contrast(colour: Rgb, ground: Rgb, floor: f32) -> Rgb {
+    let channel = |shift: u32| ((colour.0 >> shift) & 0xff) as f32;
+    let (r, g, b) = (channel(16), channel(8), channel(0));
+    let peak = r.max(g).max(b).max(1.0);
+    let scale = |c: f32| (c * 255.0 / peak).round() as u32;
+    let vivid = Rgb((scale(r) << 16) | (scale(g) << 8) | scale(b));
+    if vivid.contrast(ground) >= floor {
+        lift_to_contrast(colour, vivid, ground, floor)
+    } else {
+        lift_to_contrast(vivid, Rgb(0xffffff), ground, floor)
+    }
+}
+
 /// Pull a colour away from its own mean, clamped to the sRGB cube.
 fn saturate(colour: Rgb, amount: f32) -> Rgb {
     let channel = |shift: u32| ((colour.0 >> shift) & 0xff) as f32;
@@ -324,6 +339,23 @@ impl Palette {
             }
         }
         best.map_or(widest, |(colour, _)| colour)
+    }
+
+    /// The read tick over a picture: the one on a sent bubble, `sent`, in the
+    /// same hue and only as much lighter as the dark `ground` there needs.
+    ///
+    /// Some presets draw it nearly white on their bubble, where the dull
+    /// delivered tick sets it apart. Over a picture `delivered` is light too,
+    /// so those take the hue of `info` instead, a little stronger if needed.
+    pub fn picture_read_tick(&self, sent: Rgb, ground: Rgb, delivered: Rgb) -> Rgb {
+        [sent, self.info, saturate(self.info, 1.25)]
+            .into_iter()
+            .map(|ink| lighten_to_contrast(ink, ground, READ_TICK_CONTRAST))
+            .find(|ink| {
+                ink.contrast(ground) >= READ_TICK_CONTRAST
+                    && ink.distance(delivered) >= READ_TICK_SEPARATION
+            })
+            .unwrap_or_else(|| self.read_tick(ground, delivered))
     }
 
     /// The foreground that reads on `surface`, chosen by *measuring* both

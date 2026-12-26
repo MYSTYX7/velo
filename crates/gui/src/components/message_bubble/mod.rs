@@ -56,7 +56,9 @@ use crate::app::{
     can_delete_sent,
 };
 use crate::components::parts;
-use crate::components::{Avatar, BubbleText, ProductIcon, bubble_status_ticks, render_rich_text};
+use crate::components::{
+    Avatar, BubbleText, ProductIcon, bubble_status_ticks, picture_status_ticks, render_rich_text,
+};
 use crate::responsive::ResponsiveLayout;
 use crate::theme::{ActiveProductTheme as _, Metrics};
 use crate::utils::format_time_local;
@@ -207,37 +209,36 @@ pub fn render_message_bubble(
         .media
         .as_ref()
         .filter(|_| !crate::labs::hidden_by_delete(&message));
-    let lone_media = visible_media.filter(|_| props.album.is_none()).cloned();
     let sticker_chrome = visible_media
         .is_some_and(|media| media.media_type == velo_core::MediaType::Sticker)
         && message.business.is_none()
         && message.poll.is_none()
         && content.is_empty();
-    let media_flush = message.quoted.is_none()
-        && message.business.is_none()
-        && visible_media.is_some_and(|media| {
+    // A photo or video sits in its bubble with one small inset on every side,
+    // whatever else the message holds. Words around it keep the distance to
+    // the bubble's edge they have in any other message.
+    let words_over_picture = has_sender_name
+        || message.quoted.is_some()
+        || message
+            .business
+            .as_ref()
+            .is_some_and(|business| !business.header.is_empty());
+    let words_under_picture = !content.is_empty() || message.business.is_some();
+    let picture_size = visible_media
+        .filter(|media| {
             matches!(
                 media.media_type,
                 velo_core::MediaType::Image | velo_core::MediaType::Video
             )
+        })
+        .map(|media| match &props.album {
+            Some(album) => album::album_size(album, &layout),
+            None => media::picture_size(media, &layout, words_over_picture || words_under_picture),
         });
-    // Words above or under a flush picture keep to its width.
-    let min_picture_width = if media_flush && (has_sender_name || !content.is_empty()) {
-        f32::from(metrics.media_min_width_captioned())
-    } else {
-        0.0
-    };
-    let picture_width = visible_media
-        .filter(|_| min_picture_width > 0.0)
-        .map(|media| {
-            media::picture_size(
-                media,
-                layout.max_media_size(),
-                layout.max_video_size(),
-                min_picture_width,
-            )
-            .0
-        });
+    let has_picture = picture_size.is_some();
+    let time_on_picture = has_picture && !words_under_picture;
+    let words_x = metrics.bubble_padding_x() - metrics.media_inset();
+    let words_y = metrics.bubble_padding_y() - metrics.media_inset();
     let can_double_click_reply = !props.selecting
         && !crate::labs::hidden_by_delete(&message)
         && !props.chat_jid.ends_with("@newsletter");
@@ -424,10 +425,6 @@ pub fn render_message_bubble(
                         let person_name = name.to_string();
                         let dm = entity.clone();
                         div()
-                            .when(media_flush, |el| {
-                                el.px(metrics.bubble_padding_x())
-                                    .pt(metrics.bubble_padding_y())
-                            })
                             .id(SharedString::from(format!("sender-{message_id}")))
                             .text_size(metrics.text_small())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -462,6 +459,19 @@ pub fn render_message_bubble(
                             cx,
                         )
                     });
+                    let header_el = message
+                        .business
+                        .as_ref()
+                        .filter(|business| !has_picture || !business.header.is_empty())
+                        .map(|_| {
+                            business::render_header(
+                                content.business(),
+                                props.selection_order,
+                                link_ink,
+                                metrics,
+                                cx,
+                            )
+                        });
                     let has_sticker_header =
                         sticker_chrome && (sender_el.is_some() || quote_el.is_some());
 
@@ -473,7 +483,11 @@ pub fn render_message_bubble(
                             .when(cfg!(test), move |el| {
                                 el.debug_selector(move || text_wrap_selector.to_string())
                             })
-                            .when(media_flush, |el| el.pt(metrics.space_sm()))
+                            // The row it shares with the time has the padding,
+                            // except on a business card, where it is alone.
+                            .when(has_picture && message.business.is_some(), |el| {
+                                el.px(words_x)
+                            })
                             // A flex item's minimum is its *min-content* width
                             // unless told otherwise, and for one unbroken
                             // 60-character word that is the whole word. The
@@ -516,15 +530,25 @@ pub fn render_message_bubble(
                         // With no text beside it the time still ends the row.
                         .justify_end()
                         .gap(metrics.space_md())
-                        .when(media_flush && !sticker_chrome, |el| {
-                            el.px(metrics.bubble_padding_x()).pt(metrics.space_xs())
+                        .when(has_picture && !time_on_picture, |el| {
+                            el.px(words_x).pb(words_y)
+                        })
+                        .when(time_on_picture, |el| {
+                            el.px(metrics.space_sm())
+                                .py(metrics.space_xxs())
+                                .rounded_full()
+                                .bg(parts::picture_backing(cx))
                         })
                         .when_some(line_text, |el, text| el.child(text.flex_1()))
                         .when(props.pinned, |el| {
                             el.child(
                                 gpui_component::Icon::new(crate::components::ProductIcon::Pin)
                                     .size(metrics.icon_small())
-                                    .text_color(parts::subtle(cx)),
+                                    .text_color(if time_on_picture {
+                                        parts::on_scrim(cx)
+                                    } else {
+                                        parts::subtle(cx)
+                                    }),
                             )
                         })
                         // Inline links handle pointer input. One keyboard route to
@@ -567,6 +591,7 @@ pub fn render_message_bubble(
                             status,
                             is_from_me,
                             edited.then(|| ids.edited.clone()),
+                            time_on_picture,
                             metrics,
                             cx,
                         ))
@@ -585,6 +610,12 @@ pub fn render_message_bubble(
                                 cx,
                             )
                         });
+
+                    let (picture_time, meta_row) = if time_on_picture {
+                        (Some(meta_row), None)
+                    } else {
+                        (None, Some(meta_row))
+                    };
 
                     div()
                         .id(bubble_id)
@@ -609,11 +640,14 @@ pub fn render_message_bubble(
                             // with an unbreakable token, a URL, or a caption, it
                             // is painted inside the bubble or not at all.
                             el.overflow_hidden()
-                                .when(!media_flush, |el| {
-                                    el.px(metrics.bubble_padding_x())
-                                        .py(metrics.bubble_padding_y())
+                                .map(|el| {
+                                    if has_picture {
+                                        el.p(metrics.media_inset())
+                                    } else {
+                                        el.px(metrics.bubble_padding_x())
+                                            .py(metrics.bubble_padding_y())
+                                    }
                                 })
-                                .when(media_flush, |el| el.pb(metrics.bubble_padding_y()))
                                 .map(|el| {
                                     let el = rounded_corners(el, corners);
                                     style_bubble_surface(
@@ -628,7 +662,7 @@ pub fn render_message_bubble(
                         })
                         .child(
                             v_flex()
-                                .when_some(picture_width, |el, width| el.w(px(width)))
+                                .when_some(picture_size, |el, (width, _)| el.w(px(width)))
                                 .gap(if sticker_chrome {
                                     metrics.space_xs()
                                 } else {
@@ -663,19 +697,24 @@ pub fn render_message_bubble(
                                                     .children(quote_el),
                                             ),
                                         )
+                                    } else if has_picture {
+                                        el.when(words_over_picture, |el| {
+                                            el.child(
+                                                v_flex()
+                                                    .gap(metrics.space_md())
+                                                    .px(words_x)
+                                                    .pt(words_y)
+                                                    .children(sender_el)
+                                                    .children(quote_el)
+                                                    .children(header_el),
+                                            )
+                                        })
                                     } else {
-                                        el.children(sender_el).children(quote_el)
+                                        el.children(sender_el)
+                                            .children(quote_el)
+                                            .children(header_el)
                                     }
                                 })
-                                .children(message.business.as_ref().map(|_| {
-                                    business::render_header(
-                                        content.business(),
-                                        props.selection_order,
-                                        link_ink,
-                                        metrics,
-                                        cx,
-                                    )
-                                }))
                                 .children(message.poll.as_ref().map(|poll| {
                                     render_poll(
                                         poll,
@@ -707,74 +746,95 @@ pub fn render_message_bubble(
                                         cx,
                                     )
                                 }))
-                                .children(props.album.as_ref().map(|album| {
-                                    render_album(
-                                        album,
-                                        &props.chat_jid,
-                                        selecting,
-                                        entity.clone(),
-                                        layout,
-                                        cx,
-                                    )
-                                }))
-                                .when_some(lone_media, |el, media_content| {
-                                    render_media_content(
-                                        el,
-                                        media_content,
-                                        message_id.clone(),
-                                        is_playing,
-                                        entity.clone(),
-                                        MediaProps {
-                                            chat_jid: props.chat_jid.clone(),
-                                            video_player_state: props.video_player_state,
-                                            video_frame: props.video_frame.clone(),
-                                            decoded_image: props.decoded_image.clone(),
-                                            audio: props.audio,
-                                            playback_speed: props.playback_speed,
-                                            listened: audio::played_label(
-                                                message.is_from_me,
-                                                message.status,
-                                            ),
-                                            is_downloading: props.is_downloading,
-                                            is_preparing: props.is_preparing,
-                                            saved_document_path: props.saved_document_path.clone(),
-                                            max_media_size: layout.max_media_size(),
-                                            max_video_size: layout.max_video_size(),
-                                            sticker_size: layout.sticker_size(),
-                                            min_picture_width,
-                                            // The time is always under it, and
-                                            // a name can be over it. An edge
-                                            // inside the bubble is cut straight.
-                                            flush_corners: media_flush.then(|| {
-                                                let square = Pixels::ZERO;
-                                                Corners {
-                                                    bottom_left: square,
-                                                    bottom_right: square,
-                                                    ..if has_sender_name {
-                                                        Corners::all(square)
-                                                    } else {
-                                                        corners
-                                                    }
-                                                }
-                                            }),
-                                        },
-                                        cx,
-                                    )
+                                .when_some(visible_media.cloned(), |el, media_content| {
+                                    // A picture gets a box of its own, which
+                                    // the time can be placed against.
+                                    let (bubble, el) = if has_picture {
+                                        let boxed = div()
+                                            .relative()
+                                            .debug_selector(|| format!("picture-{message_id}"));
+                                        (Some(el), boxed)
+                                    } else {
+                                        (None, el)
+                                    };
+                                    let corners = picture_corners(
+                                        corners,
+                                        words_over_picture,
+                                        words_under_picture,
+                                        metrics,
+                                    );
+                                    let drawn = if let Some(album) = props.album.as_ref() {
+                                        el.child(render_album(
+                                            album,
+                                            &props.chat_jid,
+                                            selecting,
+                                            corners,
+                                            entity.clone(),
+                                            layout,
+                                            cx,
+                                        ))
+                                    } else {
+                                        render_media_content(
+                                            el,
+                                            media_content,
+                                            message_id.clone(),
+                                            is_playing,
+                                            entity.clone(),
+                                            MediaProps {
+                                                chat_jid: props.chat_jid.clone(),
+                                                video_player_state: props.video_player_state,
+                                                video_frame: props.video_frame.clone(),
+                                                decoded_image: props.decoded_image.clone(),
+                                                audio: props.audio,
+                                                playback_speed: props.playback_speed,
+                                                listened: audio::played_label(
+                                                    message.is_from_me,
+                                                    message.status,
+                                                ),
+                                                is_downloading: props.is_downloading,
+                                                is_preparing: props.is_preparing,
+                                                saved_document_path: props
+                                                    .saved_document_path
+                                                    .clone(),
+                                                sticker_size: layout.sticker_size(),
+                                                picture_size: picture_size.unwrap_or_default(),
+                                                picture_corners: corners,
+                                            },
+                                            cx,
+                                        )
+                                    };
+                                    let Some(bubble) = bubble else {
+                                        return drawn;
+                                    };
+                                    bubble.child(drawn.when_some(picture_time, |el, time| {
+                                        el.child(
+                                            div()
+                                                .absolute()
+                                                .bottom(metrics.space_sm())
+                                                .right(metrics.space_sm())
+                                                .debug_selector(|| {
+                                                    format!("picture-time-{message_id}")
+                                                })
+                                                .child(time),
+                                        )
+                                    }))
                                 })
                                 .children(card_text)
                                 .children(message.business.as_ref().map(|business| {
-                                    business::render_footer(
-                                        business,
-                                        content.business(),
-                                        props.selection_order,
-                                        link_ink,
-                                        metrics,
-                                        cx,
+                                    div().when(has_picture, |el| el.px(words_x)).child(
+                                        business::render_footer(
+                                            business,
+                                            content.business(),
+                                            props.selection_order,
+                                            link_ink,
+                                            metrics,
+                                            cx,
+                                        ),
                                     )
                                 }))
                                 // Text and its trailing meta share one line
                                 // box, so a short message is a short bubble.
-                                .child(meta_row),
+                                .children(meta_row),
                         )
                 })
                 .when(can_retry, |el| {
@@ -1247,6 +1307,42 @@ fn bubble_corners(
     }
 }
 
+/// The corners of a photo or video in a bubble with these corners.
+///
+/// They run parallel to the bubble's own, so the edge between the two is even
+/// around the curve. Beside words there is no curve to follow, and they are
+/// the tail's. None is quite square, not even where the run is tightest.
+fn picture_corners(
+    bubble: Corners<Pixels>,
+    words_over: bool,
+    words_under: bool,
+    metrics: Metrics,
+) -> Corners<Pixels> {
+    let inset = metrics.media_inset();
+    let inner = |radius: Pixels| (radius - inset).max(inset * 0.5);
+    let beside_words = inner(metrics.radius_bubble_tail());
+    let over = |radius| {
+        if words_over {
+            beside_words
+        } else {
+            inner(radius)
+        }
+    };
+    let under = |radius| {
+        if words_under {
+            beside_words
+        } else {
+            inner(radius)
+        }
+    };
+    Corners {
+        top_left: over(bubble.top_left),
+        top_right: over(bubble.top_right),
+        bottom_left: under(bubble.bottom_left),
+        bottom_right: under(bubble.bottom_right),
+    }
+}
+
 fn rounded_corners<E: Styled>(el: E, corners: Corners<Pixels>) -> E {
     el.rounded_tl(corners.top_left)
         .rounded_tr(corners.top_right)
@@ -1288,12 +1384,14 @@ fn style_bubble_surface<E: Styled>(
 
 /// The time and, on our own messages, its tick; what it was sent from before
 /// them, where that is shown.
+#[allow(clippy::too_many_arguments)]
 fn render_meta(
     device: Option<(velo_core::SenderDevice, &str)>,
     time: SharedString,
     status: Option<velo_core::MessageStatus>,
     is_from_me: bool,
     edited: Option<SharedString>,
+    on_picture: bool,
     metrics: Metrics,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -1301,7 +1399,9 @@ fn render_meta(
     // On the sent bubble the meta uses the delivered tick's resolved ink: it
     // lifts out of the bubble's own hue on solid themes and follows the
     // glass rule on translucent ones.
-    let colour = if is_from_me {
+    let colour = if on_picture {
+        parts::on_scrim(cx)
+    } else if is_from_me {
         product.hsla(product.ticks.sent.delivered)
     } else {
         parts::subtle(cx)
@@ -1328,7 +1428,14 @@ fn render_meta(
                 .text_color(colour)
                 .child(time),
         )
-        .children(status.map(|status| bubble_status_ticks(status, metrics.icon_small(), cx)))
+        .children(status.map(|status| {
+            let size = metrics.icon_small();
+            if on_picture {
+                picture_status_ticks(status, size, cx).into_any_element()
+            } else {
+                bubble_status_ticks(status, size, cx).into_any_element()
+            }
+        }))
 }
 
 #[cfg(test)]
@@ -1357,6 +1464,26 @@ mod tests {
             let received = bubble_corners(false, starts_run, ends_run, metrics);
             assert_eq!((received.top_left, received.bottom_left), (top, bottom));
             assert_eq!((received.top_right, received.bottom_right), (round, round));
+        }
+    }
+
+    #[test]
+    fn a_picture_follows_the_corners_of_its_bubble() {
+        for rem in [12.0, 16.0, 24.0] {
+            for density in Density::ALL {
+                let metrics = Metrics::new(rem, density);
+                let inset = metrics.media_inset();
+                let bubble = bubble_corners(true, false, true, metrics);
+                let alone = picture_corners(bubble, false, false, metrics);
+                assert_eq!(alone.top_left, bubble.top_left - inset);
+                assert_eq!(alone.bottom_right, bubble.bottom_right - inset);
+                // The join is tight, and still a corner.
+                assert!(alone.top_right < alone.bottom_right);
+                assert!(alone.top_right > Pixels::ZERO);
+
+                let between = picture_corners(bubble, true, true, metrics);
+                assert_eq!(between, Corners::all(alone.bottom_right));
+            }
         }
     }
 }
