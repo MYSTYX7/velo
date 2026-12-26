@@ -324,9 +324,7 @@ impl WhatsAppApp {
             vote.voter.clone()
         };
         PollFace {
-            picture: self
-                .find_chat(&jid)
-                .and_then(|chat| chat.avatar_cache_key.clone()),
+            picture: self.person_picture(&jid),
             jid: jid.into(),
         }
     }

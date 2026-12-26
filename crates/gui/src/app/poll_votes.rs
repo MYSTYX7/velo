@@ -46,7 +46,7 @@ impl WhatsAppApp {
             jid: jid.to_owned(),
             message_id: message_id.to_owned(),
         });
-        self.demand_avatars_for(&voters);
+        self.demand_people(voters);
         cx.notify();
     }
 

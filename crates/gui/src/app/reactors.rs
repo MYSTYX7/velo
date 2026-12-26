@@ -98,22 +98,10 @@ impl WhatsAppApp {
             .collect()
     }
 
-    /// The chat that holds a sender's picture. Ours is the one with our own
-    /// number, whichever of its two addresses it is filed under.
-    fn reactor_chat(&self, jid: &str, own: &[String]) -> Option<&Arc<Chat>> {
-        if own.iter().any(|own| own == jid) {
-            own.iter().find_map(|own| self.find_chat(own))
-        } else {
-            self.find_chat(jid)
-        }
-    }
-
-    fn reaction_face(&self, jid: &str, own: &[String]) -> ReactionFace {
+    fn reaction_face(&self, jid: &str) -> ReactionFace {
         ReactionFace {
             jid: jid.to_owned(),
-            picture: self
-                .reactor_chat(jid, own)
-                .and_then(|chat| chat.avatar_cache_key.clone()),
+            picture: self.person_picture(jid),
         }
     }
 
@@ -135,7 +123,7 @@ impl WhatsAppApp {
                 let faces = in_order(senders, &own)
                     .into_iter()
                     .take(FACES)
-                    .map(|jid| self.reaction_face(jid, &own))
+                    .map(|jid| self.reaction_face(jid))
                     .collect();
                 (emoji.clone(), faces)
             })
@@ -150,36 +138,10 @@ impl WhatsAppApp {
         if faces.is_empty() {
             return Vec::new();
         }
-        let (epoch, asked) = &self.asked_reactors;
-        let current = *epoch == self.avatar_manager.demand_epoch();
-        faces
-            .values()
-            .flatten()
-            .filter(|face| !current || !asked.contains(&face.jid))
-            .map(|face| face.jid.clone())
-            .collect()
+        self.unasked_people(faces.values().flatten().map(|face| &face.jid))
     }
 
-    /// Ask for these people's pictures the way a chat row asks for its own,
-    /// once each until the avatar cache says that something changed.
-    pub(crate) fn demand_reactor_avatars(&mut self, jids: Vec<String>) {
-        let epoch = self.avatar_manager.demand_epoch();
-        if self.asked_reactors.0 != epoch {
-            self.asked_reactors = (epoch, HashSet::new());
-        }
-        let own = self.own_addresses();
-        let mut chats = Vec::new();
-        for jid in jids {
-            if self.asked_reactors.1.contains(&jid) {
-                continue;
-            }
-            chats.extend(self.reactor_chat(&jid, &own).map(|chat| chat.jid.clone()));
-            self.asked_reactors.1.insert(jid);
-        }
-        self.demand_avatars_for(&chats);
-    }
-
-    fn reactor(&self, chat_jid: &str, jid: &str, own: &[String]) -> Person {
+    fn reactor(&self, chat_jid: &str, jid: &str) -> Person {
         let member = || {
             self.group_members(chat_jid)?
                 .members
@@ -188,7 +150,7 @@ impl WhatsAppApp {
                 .and_then(|member| member.name.clone().or_else(|| member.phone.clone()))
         };
         Person {
-            face: self.reaction_face(jid, own),
+            face: self.reaction_face(jid),
             name: self
                 .reaction_sender_label(jid)
                 .or_else(member)
@@ -219,7 +181,7 @@ impl WhatsAppApp {
             .take(LIST_PICTURES)
             .map(|(jid, _)| jid)
             .collect();
-        self.demand_reactor_avatars(people);
+        self.demand_people(people);
         self.reactors = Some(show.clone());
         cx.notify();
     }
@@ -285,7 +247,7 @@ impl ReactorsCard {
                 .take(CARD_ROWS)
                 .map(str::to_owned)
                 .collect();
-            app.demand_reactor_avatars(people);
+            app.demand_people(people);
         });
         cx.new(|cx| {
             // A picture that arrives, or a reaction taken back, shows while
@@ -319,7 +281,7 @@ impl Render for ReactorsCard {
         let rows: Vec<Person> = people
             .into_iter()
             .take(shown)
-            .map(|jid| app.reactor(&self.chat_jid, jid, &own))
+            .map(|jid| app.reactor(&self.chat_jid, jid))
             .collect();
         // Clear of the chips, so the one beside it stays in sight.
         div()
@@ -448,11 +410,10 @@ pub(super) fn render_reactors(
                     // to five hundred people.
                     gpui::uniform_list("reactors-rows", count, move |range, _, cx| {
                         let state = app.read(cx);
-                        let own = state.own_addresses();
                         range
                             .filter_map(|index| {
                                 let (jid, emoji) = people.get(index)?;
-                                let person = state.reactor(&chat_jid, jid, &own);
+                                let person = state.reactor(&chat_jid, jid);
                                 Some(
                                     render_person(person, metrics).child(
                                         div()
@@ -533,7 +494,7 @@ mod tests {
             assert_eq!(faces["👍"].len(), 3);
             let unasked = app.unasked_reactors(&faces);
             assert_eq!(unasked.len(), 4);
-            app.demand_reactor_avatars(unasked);
+            app.demand_people(unasked);
             assert!(app.unasked_reactors(&faces).is_empty());
             assert!(app.reaction_faces("1@newsletter", &message).is_empty());
         });

@@ -525,7 +525,7 @@ fn render_row(
                 let entity = entity.clone();
                 // Deferred until the list releases its read of the app.
                 cx.defer(move |cx| {
-                    entity.update(cx, |app, _| app.demand_reactor_avatars(unasked));
+                    entity.update(cx, |app, _| app.demand_people(unasked));
                 });
             }
             let app = entity.read(cx);

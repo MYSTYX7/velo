@@ -44,8 +44,8 @@ mod paging;
 pub(crate) mod people;
 mod plugins_ctl;
 pub(crate) mod poll_composer;
-pub(crate) mod reactors;
 pub(crate) mod poll_votes;
+pub(crate) mod reactors;
 mod recording;
 mod recovery;
 pub(crate) mod reminders;
@@ -1280,9 +1280,6 @@ pub struct WhatsAppApp {
     message_info: Option<message_info::MessageInfoPanel>,
     /// The list of everybody who reacted to one message, while it is up.
     reactors: Option<reactors::ShowReactors>,
-    /// Who the timeline has asked a picture for, and the avatar epoch it
-    /// asked in: a row that is drawn again asks for nobody twice.
-    asked_reactors: (u64, HashSet<String>),
     /// Who voted for what in one poll, while that panel is up.
     poll_votes: Option<poll_votes::PollVotesPanel>,
     /// A poll being written, while its composer is open.
@@ -2035,7 +2032,6 @@ impl WhatsAppApp {
             news: whats_new::State::initial(),
             message_info: None,
             reactors: None,
-            asked_reactors: Default::default(),
             poll_votes: None,
             poll_composer: None,
             photo_quality: Default::default(),
@@ -2795,7 +2791,7 @@ impl WhatsAppApp {
         // Once per build of the rows: the people drawn on a poll may be far
         // down the chat list, whose own rows are what ask for pictures.
         if !poll_voters.is_empty() {
-            self.demand_avatars_for(&poll_voters);
+            self.demand_people(poll_voters);
         }
 
         // Asked before the rows are handed over, because the question is
