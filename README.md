@@ -177,7 +177,7 @@ Ask a question with up to 12 options, single or multiple choice, and vote on pol
 <img src="assets/readme/call.svg" width="36" align="left" alt="">
 
 **Voice and video calls**<br>
-Ring with clean, original ringtones, answer with round Accept and Decline buttons, switch microphone and speaker mid-call, and pick one-click HD camera presets. Calls are in beta, so please report what you find.
+Switch your microphone or speaker during a call and choose a camera preset in Settings → Audio & video. Calls are in beta. The HD preset requests a camera mode. The picture the other person sees also depends on device and network conditions.
 
 </td>
 <td valign="top">
@@ -348,10 +348,12 @@ What changed in each version is in the **[release notes](https://github.com/Ruch
 
 ## Is it safe?
 
-- **Your messages stay end-to-end encrypted.** Velo is a *linked device*, exactly like WhatsApp Web, and your phone stays in charge.
-- **Your data stays on your computer.** Your messages go nowhere except to WhatsApp itself. Velo makes two other requests: the update check, which reads this project's public release page and sends nothing about you, and link previews, which open a site when you type a link to it. Links you receive are never opened for a preview, and Settings > Privacy turns the rest off.
-- **Open source, start to finish.** Everything in the installer is built from this repository by a public script.
-- **The honest part:** Velo is *unofficial*. WhatsApp's terms don't love third-party clients, so there is a small but real chance WhatsApp restricts an account that uses one. Use it at your own risk.
+Velo is an unofficial linked device. It is independent of WhatsApp and Meta. Using a third-party client can put your account at risk of restriction. No setting in Velo can guarantee otherwise.
+
+- **Review before sending.** Check the selected chats before forwarding. Send only to people who expect your messages and respect requests to stop.
+- **Protect your device.** The background service stores your linked session and chat history on this computer. Review linked devices on your phone and unlink computers you no longer use.
+- **Choose how previews work.** When you type a link, Velo may contact that site to generate a preview. Turn this off in Settings → Privacy. For received links, larger preview pictures come from WhatsApp’s media servers.
+- **Voice typing runs locally.** The first use requires a model download. Update checks also contact GitHub.
 
 ## How it works
 
