@@ -499,7 +499,7 @@ fn render_row(
         TimelineItem::Message {
             ix,
             starts_run,
-            ends_run,
+            ends_run: _,
             album,
             meets_above,
             meets_below,
@@ -610,7 +610,6 @@ fn render_row(
                     .is_some_and(|quote| quote.sender == "Me" || app.is_own_number(&quote.sender)),
                 starts_run: *starts_run,
                 picture_place,
-                ends_run: *ends_run,
                 meets_above: *meets_above,
                 meets_below: *meets_below,
                 video_player_state: app.video_player_state(message_id),

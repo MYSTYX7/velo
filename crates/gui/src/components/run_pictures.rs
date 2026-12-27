@@ -317,6 +317,8 @@ mod tests {
                     ix: messages.len(),
                     starts_run: before != who,
                     ends_run: false,
+                    meets_above: before == who,
+                    meets_below: false,
                     album: Arc::default(),
                 });
                 messages.push(Arc::new(if who == 'm' {

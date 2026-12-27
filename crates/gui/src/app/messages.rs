@@ -533,7 +533,6 @@ mod tests {
                         quoted_sender_is_self: false,
                         starts_run: true,
                         picture_place: None,
-                        ends_run: true,
                         meets_above: false,
                         meets_below: false,
                         video_player_state: None,
@@ -1056,7 +1055,11 @@ mod tests {
         }
         let window = cx.open_window(gpui::size(gpui::px(700.), gpui::px(1200.)), |window, cx| {
             let app = cx.new(WhatsAppApp::new);
-            let fixture = cx.new(|_| EditedBubbleFixture { app, rows });
+            let fixture = cx.new(|_| EditedBubbleFixture {
+                app,
+                rows,
+                picture: None,
+            });
             gpui_component::Root::new(fixture, window, cx)
         });
         let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);

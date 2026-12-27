@@ -99,9 +99,6 @@ pub struct BubbleProps {
     /// Told where the row keeps room for the sender's picture, which
     /// `run_pictures` draws.
     pub picture_place: Option<PicturePlace>,
-    /// Last message of a run by this author, which is the bubble that keeps
-    /// the tight authored corner.
-    pub ends_run: bool,
     /// Whether the bubble meets another of its run above or below. There the
     /// gap is narrow and the corners are tight.
     pub meets_above: bool,
