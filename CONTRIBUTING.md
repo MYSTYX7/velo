@@ -4,7 +4,8 @@ Thanks for wanting to help. Velo is a native WhatsApp client for Windows, Linux 
 
 ## Ways to help
 
-- **Report a bug.** [Open an issue](https://github.com/Ruchin-Audichya/velo/issues/new/choose) with what you did, what you expected and what happened. A screenshot helps a lot.
+- **Report a bug.** [Open an issue](https://github.com/Ruchin-Audichya/velo/issues/new/choose) with a synthetic example, your operating system, package and reproduction steps.
+- **Help translate the interface.** Start with [localization](docs/localization.md) and check longer strings in a narrow window.
 - **Suggest a feature.** Use the feature request form. Say what problem it solves for you, not only what it should look like.
 - **Pick up an issue.** Anything labelled [`good first issue`](https://github.com/Ruchin-Audichya/velo/labels/good%20first%20issue) is a gentle way in. Comment on it first so two people don't do the same work.
 - **Ask or share ideas** in [Discussions](https://github.com/Ruchin-Audichya/velo/discussions) or on the [Velo Discord](https://discord.gg/BaYD2g4WCP).
@@ -55,7 +56,11 @@ Start with [docs/engineering-rules.md](docs/engineering-rules.md). It is short a
 - **Colours come from the theme** (`cx.theme()`), and **sizes come from the rem-based `Metrics`**, never hard-coded pixels.
 - **A platform difference is a module** (`mod imp` for Windows and web), not `#[cfg]` sprinkled through the code.
 - **No real personal data in tests:** no real phone numbers, names or captured messages.
-- **Respect the budget.** Velo idles at around 136 MB. A change that adds memory, startup time or background CPU needs a good reason, and a measurement.
+- **Measure performance changes.** Compare the same build profile and workload. Separate the daemon from the window and include regressions. See [benchmarks](docs/benchmarks.md).
+
+## Working together
+
+Review the change, explain the concrete impact and give the author a reproducible way to check a proposed fix. Credit the original author when building on their work. Respect draft and pause requests. Keep private conversations, contact details and session files out of issues, fixtures and screenshots.
 
 ## Security
 

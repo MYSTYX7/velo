@@ -13,6 +13,8 @@
 - [ ] `cargo test --workspace --all-features`
 - [ ] Tried it in the running app
 
+List the OS, package and commands you actually tested. Identify any device, account or platform checks still needed. For a performance claim include the baseline, workload and before/after measurements.
+
 ## Screenshots
 
-<!-- Before and after, for anything visible. Blur anything private. -->
+<!-- Before and after, for anything visible. Use synthetic data. Check keyboard navigation, larger text and reduced motion. -->

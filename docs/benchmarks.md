@@ -65,7 +65,20 @@ The daemon bridge replay processes 75,703 synthetic messages across 1,032 chats 
 | Read | 6,168,798 | 62,717 |
 | Headless | 14,938,062 | 62,729 |
 
-For a separate chat-store workload with 30 chats × 50 messages and 150 reactions, one run took 216.3 ms for per-message reaction lookups and 7.4 ms for per-chat lookups. Page loading took 54.3 ms per-chat in aggregate and 35.3 ms in one read. These are alternative query strategies in one debug build. No version-to-version speedup is inferred.
+### Database latency
+
+On cad99a8, launch the history_hydration_costs test executable with --ignored --exact history_hydration_costs --nocapture in 31 fresh processes. Discard the first warm-up run. For each operation sort the 30 measurements, average positions 15 and 16 for the median and use position 29 for nearest-rank p95. The synthetic store holds 30 chats × 50 messages plus 150 reactions.
+
+| Operation | Median ms | p95 ms |
+| --- | ---: | ---: |
+| Materialize 1,650 events | 744.85 | 1,020.79 |
+| Look up reactions per message | 215.53 | 270.41 |
+| Look up reactions per chat | 8.87 | 11.62 |
+| Read 30 pages separately | 44.41 | 54.54 |
+| Batch the same pages | 39.88 | 50.40 |
+| Attach with 8 rows per chat | 11.88 | 15.65 |
+
+The fixture compares strategies in a fixed order within each debug process, so later reads may benefit from warm caches. The test checks equivalent page sizes and reaction counts. Timings exclude network and rendering. They do not measure a change between releases.
 
 ~~~powershell
 $env:CARGO_PROFILE_DEV_DEBUG = '0'

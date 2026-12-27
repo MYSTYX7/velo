@@ -17,7 +17,7 @@ body:
     id: whatsapp
     attributes:
       label: How does WhatsApp do it?
-      description: Optional. A screenshot of the official app is very useful.
+      description: Optional. Describe the interaction or use a screenshot containing only test data.
   - type: dropdown
     id: help
     attributes:
