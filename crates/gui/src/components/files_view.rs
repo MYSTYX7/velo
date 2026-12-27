@@ -800,8 +800,14 @@ impl FilesView {
                                         tile.child(
                                             div()
                                                 .absolute()
-                                                .top(metrics.space_xs())
-                                                .right(metrics.space_xs())
+                                                .top(metrics.space_sm())
+                                                .right(metrics.space_sm())
+                                                .size(metrics.space_xxl())
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded_full()
+                                                .bg(scrim.opacity(0.76))
                                                 .child(
                                                     gpui_component::Icon::new(crate::components::ProductIcon::Play)
                                                         .size(metrics.icon_small())

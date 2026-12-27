@@ -402,6 +402,7 @@ hindi_catalog! {
     NothingHereUnderTheCurrentFilter => "इस फ़िल्टर में यहाँ कुछ नहीं है।";
     ShowAllChats => "सारी चैट दिखाएँ";
     NoChannelsYet => "अभी कोई चैनल नहीं";
+    ChannelsYouFollowAppearHere => "आप जिन चैनलों को फ़ॉलो करते हैं, वे यहाँ दिखते हैं।";
     NoCommunitiesYet => "अभी कोई कम्युनिटी नहीं";
     NoChatsYet => "अभी कोई चैट नहीं";
     ConversationsAppearHereOnceYourPhoneFinishesSyncing => "फ़ोन से सिंक पूरा होते ही बातचीत यहाँ दिखेंगी।";
@@ -557,6 +558,7 @@ hindi_catalog! {
     Sat => "शनि";
     Sun => "रवि";
     SearchChats => "चैट खोजें";
+    SearchChannels => "चैनल खोजें";
     PrivacyGuidance => "संदेश एंड-टू-एंड एन्क्रिप्टेड हैं। कुंजियाँ इसी डिवाइस में रहती हैं और कभी बाहर नहीं जातीं।";
     CacheGuidance => "कैश साफ़ करने से कोई संदेश नहीं मिटता। जो भी फिर खोलेंगे, वह फिर से डाउनलोड होगा।";
     ThisDevice => "यह डिवाइस";
