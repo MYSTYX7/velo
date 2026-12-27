@@ -24,7 +24,7 @@ use crate::{
     KeyUpEvent, KeyboardButton, KeyboardClickEvent, LayoutId, LongPressEvent,
     ModifiersChangedEvent, MouseButton, MouseClickEvent, MouseDownEvent, MouseExitEvent,
     MouseMoveEvent, MousePressureEvent, MouseUpEvent, OngoingScroll, Overflow, ParentElement,
-    PinchEvent, Pixels, Point, Render, ScrollEvent, SharedString, Size, Style, StyleRefinement,
+    PinchEvent, Pixels, Point, Render, ScrollDelta, ScrollEvent, ScrollTarget, SharedString, Size, Style, StyleRefinement,
     Styled, Task, TooltipId, TouchPhase, Visibility, Window, WindowControlArea, point, px, size,
 };
 use collections::HashMap;
@@ -2218,6 +2218,8 @@ pub struct Interactivity {
     pub(crate) tracked_scroll_handle: Option<ScrollHandle>,
     pub(crate) scroll_anchor: crate::fast::interactivity::Rare<ScrollAnchor>,
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
+    /// How far it can be scrolled, as last prepainted.
+    pub(crate) scroll_max: std::cell::Cell<Point<Pixels>>,
     pub(crate) ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
     pub(crate) group: Option<SharedString>,
     /// The base style of the element, before any modifications are applied
@@ -2556,6 +2558,7 @@ impl Interactivity {
             let scroll_max = Point::from(padded_content_size - bounds.size)
                 .map(round_to_two_decimals)
                 .max(&Default::default());
+            self.scroll_max.set(scroll_max);
             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
             // were removed or the bounds became larger).
             let mut scroll_offset = scroll_offset.borrow_mut();
@@ -3434,11 +3437,47 @@ impl Interactivity {
             let restrict_scroll_to_axis = style.restrict_scroll_to_axis;
             let line_height = window.line_height();
             let hitbox = hitbox.clone();
+            let scroll_max = self.scroll_max.get();
             let current_view = window.current_view();
             let subtrees = crate::fast::retained::enclosing_retained_subtrees(window);
             let fast_container = crate::fast::layers::invalidate::painted_container(window, self);
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
+                    if let ScrollDelta::Lines(lines) = event.delta {
+                        // On the axes the delta is given to further down.
+                        let along = |own: Overflow, other: Overflow, lines: f32, others: f32| {
+                            let borrows = !restrict_scroll_to_axis && other != Overflow::Scroll;
+                            match own {
+                                Overflow::Scroll if lines != 0. => lines,
+                                Overflow::Scroll if borrows => others,
+                                _ => 0.,
+                            }
+                        };
+                        let mut along = point(
+                            along(overflow.x, overflow.y, lines.x, lines.y),
+                            along(overflow.y, overflow.x, lines.y, lines.x),
+                        );
+                        if !allow_concurrent_scroll && along.x != 0. && along.y != 0. {
+                            if along.x.abs() > along.y.abs() {
+                                along.y = 0.;
+                            } else {
+                                along.x = 0.;
+                            }
+                        }
+                        let target = || {
+                            ScrollTarget::area(crate::fast::wheel_turn::Area {
+                                offset: scroll_offset.clone(),
+                                max: scroll_max,
+                                page: hitbox.bounds.size,
+                                view: current_view,
+                                subtrees: subtrees.clone(),
+                                container: fast_container.clone(),
+                            })
+                        };
+                        if crate::fast::wheel_turn::offered(along, event, target, window, cx) {
+                            return;
+                        }
+                    }
                     let mut scroll_offset = scroll_offset.borrow_mut();
                     let old_scroll_offset = *scroll_offset;
                     let mut delta = event.delta.pixel_delta(line_height);

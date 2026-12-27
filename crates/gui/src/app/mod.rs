@@ -709,6 +709,7 @@ actions!(calls, [AcceptCall, DeclineCall]);
 
 /// Initialize chat list and call popup key bindings
 pub fn init_app_bindings(cx: &mut gpui::App) {
+    crate::glide::install(cx);
     crate::components::InputAreaView::init_bindings(cx);
     // `secondary` is Command on macOS and Control elsewhere, which is what
     // makes one binding table correct on every platform.
@@ -6004,6 +6005,7 @@ impl Render for WhatsAppApp {
             // outlives the branch below: a phone ringing while Settings is
             // open is still a phone ringing.
             .relative()
+            .child(crate::glide::ends_on_click())
             .on_action(cx.listener(|app, _: &FocusSearch, window, cx| {
                 app.focus_search(window, cx);
             }))
