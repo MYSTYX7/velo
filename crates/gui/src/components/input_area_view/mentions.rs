@@ -3,7 +3,7 @@ use crate::components::{jid_user, member_label};
 use gpui_component::input::{InlineToken, InputContent};
 use std::collections::HashMap;
 use std::ops::Range;
-use velo_core::{GroupMember, GroupRoster, OutgoingMentions};
+use velo_core::{GroupMember, GroupRoster, MentionedText, OutgoingMentions, literal_name};
 
 /// The most people the picker lists at once. It draws every row it holds, and
 /// a community can have thousands of members.
@@ -104,6 +104,32 @@ impl Picker {
                 .map(|(_, _, jid, name)| InlineToken::new(jid, format!("@{name}"))),
         );
         matches
+    }
+
+    /// The message as its own bubble shows it until the store answers: the
+    /// names as they will read then, and where they are.
+    fn shown(&self, content: &InputContent, text: &str) -> MentionedText {
+        let mut shown = String::with_capacity(text.len());
+        let mut mentions = Vec::new();
+        let mut rest = 0;
+        // A quick reply went out in place of what was typed.
+        let typed = text == content.text().as_str();
+        for span in content.tokens().iter().filter(|_| typed) {
+            if !self.allows(span.token().id().as_str()) {
+                continue;
+            }
+            let range = span.range();
+            shown.push_str(&text[rest..range.start]);
+            let start = shown.len();
+            shown.push_str(&literal_name(&text[range.start..range.end]));
+            mentions.push(start..shown.len());
+            rest = range.end;
+        }
+        shown.push_str(&text[rest..]);
+        MentionedText {
+            text: shown,
+            mentions: Some(mentions),
+        }
     }
 
     fn encode(&self, content: &InputContent, text: &mut String) -> OutgoingMentions {
@@ -243,6 +269,10 @@ impl InputAreaView {
             }
         });
         window.focus(&self.focus_handle(cx), cx);
+    }
+
+    pub(super) fn shown_mentions(&self, text: &str, cx: &App) -> MentionedText {
+        self.mentions.shown(&self.input.read(cx).content(), text)
     }
 
     pub(super) fn encode_mentions(&self, text: &mut String, cx: &App) -> OutgoingMentions {
@@ -414,6 +444,34 @@ mod tests {
         picker.members[0].is_admin = true;
         assert!(picker.allows("@all"));
         assert_eq!(picker.search("all").len(), 1);
+    }
+
+    #[test]
+    fn the_sent_bubble_knows_where_its_tags_are() {
+        let picker = group(3);
+        let text = "🙂 @Ana _Lima_ and @Ana, @noon @all";
+        let at = |tag: &str| {
+            let start = text.find(tag).unwrap();
+            start..start + tag.len()
+        };
+        let content = InputContent::new(text)
+            .with_token(at("@Ana _Lima_"), InlineToken::new("1@lid", "@Ana _Lima_"))
+            .unwrap()
+            .with_token(at("@all"), InlineToken::new("@all", "@all"))
+            .unwrap();
+        let shown = picker.shown(&content, text);
+        assert_eq!(shown.text, "🙂 @Ana ＿Lima＿ and @Ana, @noon @all");
+        let tags: Vec<_> = shown
+            .mentions
+            .iter()
+            .flatten()
+            .map(|span| &shown.text[span.clone()])
+            .collect();
+        assert_eq!(tags, ["@Ana ＿Lima＿", "@all"]);
+
+        let replaced = picker.shown(&content, "On my way @noon");
+        assert_eq!(replaced.text, "On my way @noon");
+        assert_eq!(replaced.mentions, Some(Vec::new()));
     }
 
     #[test]

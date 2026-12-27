@@ -610,6 +610,9 @@ fn message_bytes(message: &velo_core::ChatMessage) -> usize {
             .map(string_bytes)
             .unwrap_or_default()
         + string_bytes(&message.content)
+        + message.mentions.as_ref().map_or(0, |mentions| {
+            mentions.capacity() * std::mem::size_of::<std::ops::Range<usize>>()
+        })
         + message.business.as_ref().map_or(0, |business| {
             string_bytes(&business.header)
                 + string_bytes(&business.body)

@@ -6,6 +6,7 @@
 //! photos of an album.
 //! VELO_REVIEW_DEVICES marks what messages were sent from: `group`, `direct`,
 //! `info` for Message info, or with VELO_REVIEW_LABS the switch itself.
+//! VELO_REVIEW_CHAT=mentions shows tags of long names, sent and received.
 use super::*;
 use crate::theme::{self, Preset, ThemeSettings};
 use gpui::{Bounds, WindowBounds, WindowOptions, px, size};
@@ -683,6 +684,15 @@ fn review_chat_polish(
                 }
             }
         }
+        "mentions" => {
+            seed_mentions_review_chat(app);
+            app.select_chat(
+                "review-mentions@g.us".into(),
+                ChatOpen::ToCompose,
+                window,
+                cx,
+            );
+        }
         "poll" | "poll-votes" => {
             seed_poll_review_chat(app);
             app.select_chat("review-poll@g.us".into(), ChatOpen::ToCompose, window, cx);
@@ -696,6 +706,64 @@ fn review_chat_polish(
         }
         _ => {}
     }
+}
+
+/// Tags of a two-word and a three-word name in a received message, a sent one
+/// and a caption, and a word after an `@` that tags nobody.
+fn seed_mentions_review_chat(app: &mut WhatsAppApp) {
+    let jid = "review-mentions@g.us";
+    let mut group = Chat::new(jid.into());
+    group.is_group = true;
+    group.name = "Weekend walks".into();
+    let now = wacore::time::now_utc();
+    let people = [("9990001", "Leela Raman"), ("9990002", "Ana Maria Lima")];
+    let rows = [
+        (
+            "Mira",
+            "Is @9990001 coming too? @9990002 has the *big* tent.",
+        ),
+        ("", "@9990002 and @9990001: we leave from the station."),
+        ("Kai", "See you @noon, nobody is tagged here."),
+        ("Kai", "The view @9990002 told us about"),
+    ];
+    let last = rows.len() - 1;
+    for (i, (name, body)) in rows.into_iter().enumerate() {
+        let id = format!("review-mentions-{i}");
+        let tagged: Vec<_> = people
+            .iter()
+            .copied()
+            .filter(|(user, _)| body.contains(&format!("@{user}")))
+            .collect();
+        let named = velo_core::name_mentions(body, &tagged, false, false);
+        let mut msg = if name.is_empty() {
+            ChatMessage::new_outgoing(id, named.text)
+        } else {
+            let sender = format!("{}@example.invalid", name.to_lowercase());
+            ChatMessage::new_incoming(id, sender, named.text)
+        };
+        msg.mentions = named.mentions;
+        if name.is_empty() {
+            msg.status = velo_core::MessageStatus::Read;
+        } else {
+            msg.sender_name = Some(name.into());
+        }
+        if i == last {
+            let mut photo = velo_core::MediaContent::image(
+                Arc::new(include_bytes!("../../assets/wallpapers/alpine-dawn.jpg").to_vec()),
+                "image/jpeg".into(),
+                false,
+            );
+            photo.width = Some(1600);
+            photo.height = Some(1000);
+            photo.caption = Some(msg.content.clone());
+            msg.is_text = false;
+            msg.media = Some(photo);
+        }
+        msg.timestamp = now - chrono::TimeDelta::minutes(10 - i as i64);
+        group.messages.push(msg);
+    }
+    app.chats.push(Arc::new(group));
+    app.invalidate_chat_cache();
 }
 
 /// Three polls: one choice with our vote in it, several choices with enough

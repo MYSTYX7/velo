@@ -23,7 +23,7 @@ use gpui_component::ActiveTheme as _;
 use crate::components::rich_text_selection::{MessageSelection, SelectableRichText};
 use crate::theme::ActiveProductTheme as _;
 
-use velo_core::{Emphasis, LinkSpan, find_links_in, parse_rich_text};
+use velo_core::{Emphasis, LinkSpan, find_links_in, guess_mentions, parse_rich_text};
 
 /// One message's text, parsed once.
 ///
@@ -59,7 +59,7 @@ pub struct BubbleText {
     /// `SharedString` on every frame copied peer-controlled text with the
     /// message length, over and over, for no new information.
     link_targets: Arc<[SharedString]>,
-    /// `@Name` tokens left after mentions were formatted for display.
+    /// The people tagged, each from the `@` to the end of the name.
     mentions: Arc<[Range<usize>]>,
     business: Option<Arc<super::message_bubble::business::BusinessText>>,
 }
@@ -67,6 +67,12 @@ pub struct BubbleText {
 impl BubbleText {
     /// Parse `source` once, for the timeline that will draw it many times.
     pub fn of(source: &str) -> Self {
+        Self::with_mentions(source, None)
+    }
+
+    /// [`Self::of`], given where `source` tags somebody. `None` is a text that
+    /// does not say, where anything that looks like a tag is taken for one.
+    fn with_mentions(source: &str, mentions: Option<&[Range<usize>]>) -> Self {
         let rich = parse_rich_text(source);
         // Against the parsed text, not the source: the ranges describe what
         // the reader sees, and the span edges count as boundaries where a
@@ -78,7 +84,12 @@ impl BubbleText {
             .map(|link| SharedString::from(link.target.as_str()))
             .collect();
         let leading = crate::theme::metrics::message_leading(&rich.text);
-        let mentions = find_mention_spans(&rich.text).into();
+        let mentions = mentions
+            .map_or_else(
+                || guess_mentions(&rich.text),
+                |known| rich.locate_mentions(source, known),
+            )
+            .into();
         if rich.is_plain() {
             return Self {
                 text: rich.text.into(),
@@ -105,11 +116,20 @@ impl BubbleText {
     /// Parse every displayed text field once, when a timeline is rebuilt.
     pub fn of_message(message: &velo_core::ChatMessage) -> Self {
         if message.revoked && !crate::labs::hidden_by_delete(message) {
-            return Self::of(&if message.content.is_empty() {
-                "⊘ Deleted".to_string()
-            } else {
-                format!("⊘ Deleted · {}", message.content)
+            if message.content.is_empty() {
+                return Self::of("⊘ Deleted");
+            }
+            let label = "⊘ Deleted · ";
+            let mentions: Option<Vec<_>> = message.mentions.as_ref().map(|mentions| {
+                mentions
+                    .iter()
+                    .map(|span| span.start + label.len()..span.end + label.len())
+                    .collect()
             });
+            return Self::with_mentions(
+                &format!("{label}{}", message.content),
+                mentions.as_deref(),
+            );
         }
         if message.revoked {
             return Self::of(if message.is_from_me {
@@ -118,7 +138,7 @@ impl BubbleText {
                 crate::tr!(MessageDeleted)
             });
         }
-        let mut parsed = Self::of(&message.content);
+        let mut parsed = Self::with_mentions(&message.content, message.mentions.as_deref());
         parsed.business = message.business.as_ref().map(|business| {
             Arc::new(super::message_bubble::business::BusinessText::new(
                 &message.id,
@@ -388,36 +408,6 @@ fn render_with_links(
     )
 }
 
-/// `@Name` spans in already-formatted message text.
-fn find_mention_spans(text: &str) -> Vec<Range<usize>> {
-    let mut spans = Vec::new();
-    let bytes = text.as_bytes();
-    let mut ix = 0;
-    while ix < bytes.len() {
-        if bytes[ix] == b'@' {
-            let before_ok = ix == 0
-                || !text[..ix]
-                    .chars()
-                    .next_back()
-                    .is_some_and(|ch| ch.is_alphanumeric());
-            let rest = &text[ix + 1..];
-            let len = rest
-                .char_indices()
-                .take_while(|(_, ch)| !ch.is_whitespace())
-                .last()
-                .map(|(at, ch)| at + ch.len_utf8())
-                .unwrap_or(0);
-            if before_ok && len > 0 {
-                spans.push(ix..ix + 1 + len);
-                ix += 1 + len;
-                continue;
-            }
-        }
-        ix += 1;
-    }
-    spans
-}
-
 /// One run's appearance inside a link: its own emphasis, inked and underlined
 /// as a link. The ink is the theme's rather than the bubble's, so an address
 /// reads as one on every ground a bubble paints.
@@ -458,6 +448,36 @@ mod tests {
         {
             assert!(BubbleText::of(source).leading > compact);
         }
+    }
+
+    /// What is coloured is the name that went in, not the text up to the next
+    /// space, and nothing else where the message lists its tags.
+    #[test]
+    fn a_tag_is_coloured_to_the_end_of_the_name() {
+        let named = velo_core::name_mentions(
+            "*oi* @9991 e @9992, até @amanhã",
+            &[("9991", "Cardinal Hills"), ("9992", "Ana 🌿 O'Neil Lima")],
+            false,
+            false,
+        );
+        let mut message = velo_core::ChatMessage::new_outgoing("m".into(), named.text);
+        message.mentions = named.mentions;
+        let tags = |message: &velo_core::ChatMessage| {
+            let parsed = BubbleText::of_message(message);
+            parsed
+                .mentions
+                .iter()
+                .map(|span| parsed.text[span.clone()].to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(tags(&message), ["@Cardinal Hills", "@Ana 🌿 O'Neil Lima"]);
+
+        message.mentions = Some(Vec::new());
+        assert!(tags(&message).is_empty());
+
+        // Nothing says whom this one tags, so it is still a guess.
+        message.mentions = None;
+        assert_eq!(tags(&message), ["@Cardinal", "@Ana", "@amanhã"]);
     }
 
     /// Links are resolved where the rows are built, beside the markup — so a

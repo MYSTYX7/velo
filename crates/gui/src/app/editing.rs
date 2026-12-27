@@ -187,8 +187,7 @@ impl WhatsAppApp {
                                 if let Some(message) = chat.messages.iter_mut().find(|message| {
                                     message.id == id && message.is_from_me && !message.revoked
                                 }) {
-                                    message.content = text;
-                                    message.edited = true;
+                                    message.apply_edit(text);
                                 }
                             }
                             if same_draft {
