@@ -593,6 +593,7 @@ impl WhatsAppApp {
                         Self::next_local_id("local"),
                         None,
                         velo_core::OutgoingMentions::default(),
+                        None,
                     );
                 }
             }
