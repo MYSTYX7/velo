@@ -89,6 +89,21 @@ foreach ($case in 'attached','groups','read','headless') {
 cargo test --locked -p velo-chat-store --all-features --test history_sync -- --ignored --nocapture history_hydration_costs
 ~~~
 
+## Release downloads
+
+The table compares bytes on GitHub for the same package type and architecture. Every 1.8.0 download grew. These are compressed downloads, not installed size or RAM. To reproduce, compare the asset size fields for [1.7.2](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.7.2) and [1.8.0](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.8.0) using `gh release view TAG --json assets`.
+
+| File | 1.7.2 bytes | 1.8.0 bytes | Change |
+| --- | ---: | ---: | ---: |
+| Velo-1.8.0-macos-arm64.dmg | 43,452,486 | 47,482,490 | +9.3% |
+| Velo-1.8.0-macos-arm64.zip | 40,599,200 | 43,730,653 | +7.7% |
+| Velo-1.8.0-x64-portable.zip | 43,703,948 | 47,597,745 | +8.9% |
+| Velo-Setup-1.8.0-x64.exe | 55,606,784 | 59,581,440 | +7.1% |
+| velo-1.8.0-1-x86_64.pkg.tar.zst | 48,723,510 | 52,295,151 | +7.3% |
+| velo-1.8.0-1.x86_64.rpm | 49,776,425 | 53,358,286 | +7.2% |
+| velo-1.8.0-linux-x86_64.tar.gz | 49,832,456 | 53,428,571 | +7.2% |
+| velo_1.8.0_amd64.deb | 41,287,054 | 44,468,768 | +7.7% |
+
 ## Limits
 
 Cold and warm time to first interactive frame, sustained real chat activity, download throughput, battery use, active calls and multi-hour stability remain unverified. No comparable live workloads were run against Velo 1.7.x, WhatsApp Desktop, WhatsApp Web or other clients. For that comparison use the same test account, message and attachment set, scaling and power mode. Record all service, renderer and GPU processes separately, and report shared memory without counting it twice.

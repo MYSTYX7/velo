@@ -130,13 +130,6 @@ function upgrade(release) {
   });
   all('[data-release]').forEach(link => link.href = releaseBase + 'tag/v' + next);
   all('[data-version]').forEach(label => label.textContent = 'v' + next);
-  if (next.startsWith('1.8.') || Number(next.split('.')[0]) > 1 || Number(next.split('.')[1]) > 8) {
-    find('figcaption b').textContent = 'Velo 1.8';
-    find('.measure h3').textContent = 'Link preview cache · 1.8';
-    find('#faq details:nth-of-type(4) summary').textContent = 'What changed in 1.8?';
-    find('#faq details:nth-of-type(4) p').firstChild.textContent =
-      'Velo 1.8 added multi-chat forwarding, keyboard navigation for Status and recent and favourite stickers. ';
-  }
   suggestPackage();
 }
 
