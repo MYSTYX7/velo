@@ -74,6 +74,12 @@ pub fn on_scrim(cx: &App) -> Hsla {
     cx.product().hsla(cx.product().palette.on_scrim)
 }
 
+/// What a label or control sits on over a picture, dark enough for
+/// [`on_scrim`] on any photograph.
+pub fn picture_backing(cx: &App) -> Hsla {
+    scrim(cx).opacity(crate::theme::PICTURE_BACKING)
+}
+
 // ---- element openers ----------------------------------------------------
 
 /// The column beside a picture: a name over a line about it.

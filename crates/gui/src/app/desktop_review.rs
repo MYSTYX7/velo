@@ -7,7 +7,10 @@
 //! VELO_REVIEW_DEVICES marks what messages were sent from: `group`, `direct`,
 //! `info` for Message info, or with VELO_REVIEW_LABS the switch itself.
 //! VELO_REVIEW_CHAT=mentions shows tags of long names, sent and received.
+//! VELO_REVIEW_PHOTOS=1 and =2 show photos and videos in every kind of bubble
+//! side by side: 1 has the ordinary messages, 2 loading, failure and controls.
 use super::*;
+use crate::components::{BubbleText, message_bubble::BubbleProps};
 use crate::theme::{self, Preset, ThemeSettings};
 use gpui::{Bounds, WindowBounds, WindowOptions, px, size};
 
@@ -122,6 +125,34 @@ fn review_images() -> Vec<Arc<Vec<u8>>> {
             Arc::new(bytes)
         })
         .collect()
+}
+
+/// Something that looks like a photo, unlike the gradients above.
+fn review_photo() -> Arc<Vec<u8>> {
+    Arc::new(include_bytes!("../../assets/wallpapers/golden-coast.jpg").to_vec())
+}
+
+/// Snow under a pale sky: the hardest ground for what is drawn on a picture.
+fn review_snow() -> Arc<Vec<u8>> {
+    use image::ImageEncoder as _;
+    let pixels = image::RgbImage::from_fn(800, 500, |x, y| {
+        let (x, y) = (x as f32, y as f32);
+        let far = 230. + (x / 90.).sin() * 26. + (x / 37.).sin() * 9.;
+        let near = 350. + (x / 160. + 2.).sin() * 40.;
+        let shade = if y > near {
+            [255, 255, 255]
+        } else if y > far {
+            [214, 224, 236]
+        } else {
+            [238, 243, 248]
+        };
+        image::Rgb(shade)
+    });
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut bytes)
+        .write_image(pixels.as_raw(), 800, 500, image::ExtendedColorType::Rgb8)
+        .expect("fixture JPEG");
+    Arc::new(bytes)
 }
 
 fn seed_chats(app: &mut WhatsAppApp) {
@@ -875,10 +906,10 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, mode: &str) {
     let mut group = Chat::new(jid.into());
     group.is_group = true;
     group.name = "Studio collective".into();
-    let picture = review_images().swap_remove(3);
+    let picture = review_photo();
     let photo = || {
         MediaContent::image(picture.clone(), "image/jpeg".into(), false)
-            .with_size(Some(320), Some(180))
+            .with_size(Some(1586), Some(992))
     };
     let tall = || photo().with_size(Some(180), Some(390));
     let sticker = || MediaContent::sticker(picture.clone(), "image/jpeg".into(), false, false);
@@ -1347,6 +1378,10 @@ fn synthetic_desktop() {
                 return cx.new(|cx| gpui_component::Root::new(grid, window, cx));
             }
             let app = cx.new(WhatsAppApp::new);
+            if let Ok(page) = std::env::var("VELO_REVIEW_PHOTOS") {
+                let sheet = cx.new(|_| PhotoSheet::new(app, &page));
+                return cx.new(|cx| gpui_component::Root::new(sheet, window, cx));
+            }
             app.update(cx, |app, cx| {
                 if let Ok(stage) = std::env::var("VELO_REVIEW_START") {
                     app.app_state = match stage.as_str() {
@@ -1706,6 +1741,259 @@ fn sample_switches(
         }
         sample_switches(window, app, samples, scroll);
     });
+}
+
+/// Photos and videos in every kind of bubble, in columns that are each as
+/// narrow as a phone. The bubbles are the timeline's own.
+struct PhotoSheet {
+    app: Entity<WhatsAppApp>,
+    columns: Vec<Vec<PhotoRow>>,
+}
+
+struct PhotoRow {
+    message: Arc<ChatMessage>,
+    picture: Option<RetainedImage>,
+    is_group: bool,
+    adjust: fn(&mut BubbleProps),
+}
+
+impl PhotoSheet {
+    fn new(app: Entity<WhatsAppApp>, page: &str) -> Self {
+        use velo_core::{BusinessContent, BusinessKind, MediaContent, MessageStatus};
+        const MIRA: &str = "sample1@example.invalid";
+        const KAI: &str = "sample2@example.invalid";
+        const ME: &str = "Me";
+        const LONG: &str =
+            "The bay just before the lights went up, from the path behind the studio";
+        const RTL: &str = "الخليج قبل الغروب بقليل";
+
+        let (coast, snow) = (review_photo(), review_snow());
+        let photo = |width, height| {
+            MediaContent::image(coast.clone(), "image/jpeg".into(), false)
+                .with_size(Some(width), Some(height))
+        };
+        let bright = || {
+            MediaContent::image(snow.clone(), "image/jpeg".into(), false)
+                .with_size(Some(800), Some(500))
+        };
+        let video =
+            || MediaContent::video(coast.clone(), Some(75)).with_size(Some(1600), Some(900));
+        let remote = |mut media: MediaContent, preview: bool| {
+            media.downloadable = Some(velo_core::DownloadableMedia {
+                direct_path: "/synthetic".into(),
+                media_key: vec![],
+                file_enc_sha256: vec![],
+                file_sha256: vec![],
+                static_url: None,
+                is_thumbnail: false,
+                file_length: 2_457_600,
+                mime_type: media.mime_type.clone(),
+                duration_secs: None,
+                download_type: wacore::download::MediaType::Image,
+            });
+            media.data_is_preview = preview;
+            if !preview {
+                media.data = Arc::new(vec![]);
+            }
+            media
+        };
+        let mut count = 0;
+        let mut row = |sender: &str, text: &str, media: Option<MediaContent>| {
+            count += 1;
+            let id = format!("photo-{count}");
+            let mut message = ChatMessage::new_incoming(id, sender.into(), text.into());
+            message.is_from_me = sender == ME;
+            message.status = MessageStatus::Read;
+            message.sender_name = Some(if sender == KAI { "Kai" } else { "Mira" }.into());
+            let picture = media
+                .as_ref()
+                .filter(|media| !media.data.is_empty())
+                .map(|media| {
+                    RetainedImage::new(gpui::Image::from_bytes(
+                        gpui::ImageFormat::Jpeg,
+                        media.data.to_vec(),
+                    ))
+                });
+            message.media = media;
+            PhotoRow {
+                message: Arc::new(message),
+                picture,
+                is_group: false,
+                adjust: |_| {},
+            }
+        };
+        let edit = |row: &mut PhotoRow, change: &dyn Fn(&mut ChatMessage)| {
+            change(Arc::make_mut(&mut row.message));
+        };
+        let quote = |message: &mut ChatMessage| {
+            message.quoted = Some(velo_core::QuotedMessage {
+                message_id: "photo-1".into(),
+                sender: MIRA.into(),
+                sender_name: "Mira".into(),
+                preview: "Which one shall we print for the entrance?".into(),
+                kind: None,
+            });
+        };
+
+        let columns = if page == "2" {
+            let mut loading = row(MIRA, "", Some(remote(photo(1600, 1000), true)));
+            loading.adjust = |props| props.is_downloading = true;
+            let waiting = vec![
+                row(MIRA, "", Some(remote(photo(1600, 1000), false))),
+                row(MIRA, "", Some(remote(photo(1600, 1000), true))),
+                loading,
+                row(MIRA, "", Some(remote(photo(120, 90), true))),
+            ];
+
+            let mut buffering = row(ME, "", Some(video()));
+            buffering.adjust = |props| {
+                props.video_player_state = Some(VideoPlayerState::Downloading);
+            };
+            let mut broken = row(ME, "", Some(remote(video(), true)));
+            broken.adjust = |props| props.video_player_state = Some(VideoPlayerState::Error);
+            let mut gif = video();
+            gif.is_animated = true;
+            let clips = vec![
+                row(ME, "", Some(remote(video(), true))),
+                buffering,
+                broken,
+                row(ME, "The moment itself", Some(gif)),
+            ];
+
+            let mut sending = row(ME, "", Some(photo(1600, 1000)));
+            edit(&mut sending, &|m| m.status = MessageStatus::Pending);
+            let mut failed = row(ME, "", Some(photo(1600, 1000)));
+            edit(&mut failed, &|m| m.status = MessageStatus::Failed);
+            let mut chosen = row(ME, "", Some(photo(1600, 1000)));
+            chosen.adjust = |props| props.selected = true;
+            let states = vec![sending, failed, chosen, row(ME, "", Some(bright()))];
+
+            let mut card = row(
+                MIRA,
+                "Your print is at the front desk.",
+                Some(photo(1600, 1000)),
+            );
+            edit(&mut card, &|m| {
+                m.business = Some(BusinessContent {
+                    kind: BusinessKind::Template,
+                    header: "Ready to collect".into(),
+                    body: m.content.clone(),
+                    footer: "Studio Eight".into(),
+                    buttons: Vec::new(),
+                    notice: None,
+                });
+            });
+            let file =
+                MediaContent::document("application/pdf".into(), Some("Floor plan.pdf".into()));
+            let others = vec![
+                card,
+                row(KAI, "Words keep this distance to the edge", None),
+                row(KAI, "And these the same one", Some(bright())),
+                row(KAI, "", Some(file)),
+            ];
+            vec![waiting, clips, states, others]
+        } else {
+            let mut group = vec![
+                row(MIRA, "", Some(photo(1600, 1000))),
+                row(MIRA, "", Some(bright())),
+                row(MIRA, "The west side", Some(photo(1600, 1000))),
+                row(KAI, "", Some(photo(900, 1600))),
+            ];
+            for row in &mut group {
+                row.is_group = true;
+            }
+            let run = vec![
+                row(ME, "", Some(photo(1600, 1000))),
+                row(ME, "", Some(bright())),
+                row(ME, "", Some(photo(4000, 500))),
+                row(ME, "", Some(photo(120, 90))),
+                row(ME, "The west side", Some(photo(1600, 1000))),
+            ];
+            let shapes = vec![
+                row(MIRA, "", Some(photo(900, 1600))),
+                row(MIRA, LONG, Some(photo(900, 1600))),
+                row(MIRA, RTL, Some(photo(1600, 1000))),
+            ];
+            let mut reply = row(ME, "", Some(photo(1600, 1000)));
+            edit(&mut reply, &quote);
+            let mut captioned = row(ME, "This one, from the hill", Some(photo(1600, 1000)));
+            edit(&mut captioned, &quote);
+            let mut marked = row(ME, "", Some(photo(1600, 1000)));
+            marked.adjust = |props| props.pinned = true;
+            edit(&mut marked, &|m| {
+                m.edited = true;
+                m.reactions.insert("👍".into(), vec![MIRA.into()]);
+            });
+            vec![group, run, shapes, vec![reply, captioned, marked]]
+        };
+        Self { app, columns }
+    }
+}
+
+impl Render for PhotoSheet {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_component::ActiveTheme as _;
+        let metrics = cx.product().metrics;
+        let mut column = window.viewport_size();
+        column.width /= self.columns.len() as f32;
+        let layout = ResponsiveLayout::new(column, MobilePanel::Chat, metrics);
+        div()
+            .size_full()
+            .flex()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .children(self.columns.iter().map(|rows| {
+                let from = |ix: usize| rows.get(ix).map(|row| &row.message.sender);
+                div()
+                    .w(column.width)
+                    .flex_shrink_0()
+                    .px(layout.conversation_padding())
+                    .children(rows.iter().enumerate().map(|(ix, row)| {
+                        let mut props = BubbleProps {
+                            reaction_at: None,
+                            sender_device: velo_core::SenderDevice::of(&row.message),
+                            chat_jid: "photos@example.invalid".into(),
+                            ids: BubbleIds::of(&row.message),
+                            selection_order: ix as u64,
+                            text: BubbleText::of_message(&row.message),
+                            message: row.message.clone(),
+                            poll_marks: Default::default(),
+                            playing_message_id: None,
+                            is_group: row.is_group,
+                            is_own_number: false,
+                            quoted_sender_is_self: false,
+                            starts_run: ix == 0 || from(ix - 1) != from(ix),
+                            sender_picture: None,
+                            ends_run: from(ix + 1) != from(ix),
+                            video_player_state: None,
+                            video_frame: None,
+                            decoded_image: row.picture.clone(),
+                            card_image: None,
+                            album: None,
+                            audio: None,
+                            playback_speed: 1.0,
+                            is_downloading: false,
+                            is_preparing: false,
+                            saved_document_path: None,
+                            reaction_picker_for: None,
+                            reaction_picker_full: false,
+                            reaction_picker_query: String::new(),
+                            reaction_picker_search: None,
+                            pinned: false,
+                            selecting: false,
+                            selected: false,
+                            reaction_faces: HashMap::new(),
+                        };
+                        (row.adjust)(&mut props);
+                        crate::components::render_message_bubble(
+                            props,
+                            self.app.clone(),
+                            layout,
+                            cx,
+                        )
+                    }))
+            }))
+    }
 }
 
 /// Render the same five placements with and without the renderer extension.

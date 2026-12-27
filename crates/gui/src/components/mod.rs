@@ -59,6 +59,6 @@ pub use rich_text::{BubbleText, render_rich_text};
 pub use status::{
     StatusListProps, StatusSelection, StatusViewProps, render_status_list, render_status_view,
 };
-pub use status_ticks::{bubble_status_ticks, status_ticks};
+pub use status_ticks::{bubble_status_ticks, picture_status_ticks, status_ticks};
 #[cfg(not(target_family = "wasm"))]
 pub use window_bar::render_window_bar;

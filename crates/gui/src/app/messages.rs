@@ -157,7 +157,7 @@ pub struct BubbleIds {
 }
 
 impl BubbleIds {
-    fn of(message: &ChatMessage) -> Self {
+    pub(super) fn of(message: &ChatMessage) -> Self {
         let id = &message.id;
         Self {
             row: format!("row-{id}").into(),
@@ -488,6 +488,7 @@ mod tests {
     use crate::components::message_bubble::BubbleProps;
     use crate::components::{BubbleText, render_message_bubble};
     use crate::responsive::{MobilePanel, ResponsiveLayout};
+    use crate::retained_image::RetainedImage;
     use crate::theme::ActiveProductTheme as _;
     use chrono::TimeZone;
     use gpui::{AppContext as _, ParentElement as _, Styled as _};
@@ -496,6 +497,8 @@ mod tests {
     struct EditedBubbleFixture {
         app: gpui::Entity<WhatsAppApp>,
         rows: Vec<(String, bool, ChatMessage)>,
+        /// Drawn as every row's photo or poster.
+        picture: Option<RetainedImage>,
     }
 
     impl gpui::Render for EditedBubbleFixture {
@@ -535,7 +538,7 @@ mod tests {
                         meets_below: false,
                         video_player_state: None,
                         video_frame: None,
-                        decoded_image: None,
+                        decoded_image: self.picture.clone(),
                         card_image: None,
                         album: None,
                         audio: None,
@@ -1203,7 +1206,11 @@ mod tests {
         }
         let window = cx.open_window(gpui::size(gpui::px(1000.), gpui::px(800.)), |window, cx| {
             let app = cx.new(WhatsAppApp::new);
-            let fixture = cx.new(|_| EditedBubbleFixture { app, rows });
+            let fixture = cx.new(|_| EditedBubbleFixture {
+                app,
+                rows,
+                picture: None,
+            });
             gpui_component::Root::new(fixture, window, cx)
         });
         let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
@@ -1250,7 +1257,11 @@ mod tests {
         let rows = vec![(fixtures::PEER.into(), true, message)];
         let window = cx.open_window(gpui::size(gpui::px(480.), gpui::px(800.)), |window, cx| {
             let app = cx.new(WhatsAppApp::new);
-            let fixture = cx.new(|_| EditedBubbleFixture { app, rows });
+            let fixture = cx.new(|_| EditedBubbleFixture {
+                app,
+                rows,
+                picture: None,
+            });
             gpui_component::Root::new(fixture, window, cx)
         });
         let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
@@ -1286,7 +1297,11 @@ mod tests {
             .collect();
         let window = cx.open_window(gpui::size(gpui::px(1000.), gpui::px(800.)), |window, cx| {
             let app = cx.new(WhatsAppApp::new);
-            let fixture = cx.new(|_| EditedBubbleFixture { app, rows });
+            let fixture = cx.new(|_| EditedBubbleFixture {
+                app,
+                rows,
+                picture: None,
+            });
             gpui_component::Root::new(fixture, window, cx)
         });
         let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
@@ -1300,6 +1315,144 @@ mod tests {
             assert!(cx.debug_bounds(known).is_some(), "{known}");
         }
         assert!(cx.debug_bounds("device-UNKNOWN").is_none());
+    }
+
+    #[gpui::test]
+    fn a_picture_has_the_same_edge_in_every_bubble(cx: &mut gpui::TestAppContext) {
+        use velo_core::{BusinessContent, BusinessKind, MediaContent, QuotedMessage};
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::theme::init(cx);
+        });
+        // One real file for all, so its own shape differs from most boxes.
+        let mut file = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(16, 10)
+            .write_to(&mut file, image::ImageFormat::Png)
+            .unwrap();
+        let file = Arc::new(file.into_inner());
+        let picture = RetainedImage::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Png,
+            file.to_vec(),
+        ));
+        let photo = |width, height| {
+            MediaContent::image(file.clone(), "image/png".into(), false)
+                .with_size(Some(width), Some(height))
+        };
+        let received = |id: &str, caption: &str, media: MediaContent| {
+            let mut message = fixtures::message(id, fixtures::PEER, caption);
+            message.media = Some(media);
+            message
+        };
+        let sent = |id: &str, caption: &str, media: MediaContent| {
+            let mut message = fixtures::outgoing(id, caption);
+            message.media = Some(media);
+            message
+        };
+        let long = "The west wall, before the lights went up and the last two frames were moved";
+        let mut quoting = sent("QUOTE", "", photo(1600, 1000));
+        quoting.quoted = Some(QuotedMessage {
+            message_id: "EARLIER".into(),
+            sender: fixtures::PEER.into(),
+            sender_name: "Mira".into(),
+            preview: long.into(),
+            kind: None,
+        });
+        let mut card = received("CARD", "It is at the front desk.", photo(1600, 1000));
+        card.business = Some(BusinessContent {
+            kind: BusinessKind::Template,
+            header: "Your order is ready".into(),
+            body: card.content.clone(),
+            footer: String::new(),
+            buttons: Vec::new(),
+            notice: None,
+        });
+        let video = MediaContent::video(file.clone(), Some(75)).with_size(Some(4000), Some(200));
+        // The message, whether it is in a group, and whether words are over
+        // and under its picture.
+        let cases = [
+            (sent("SENT", "", photo(1600, 1000)), false, false, false),
+            (received("GOT", "", photo(1600, 1000)), false, false, false),
+            (received("NAMED", "", photo(1600, 1000)), true, true, false),
+            (quoting, false, true, false),
+            (sent("SHORT", "Ok", photo(1600, 1000)), false, false, true),
+            (received("LONG", long, photo(900, 1600)), true, true, true),
+            (sent("TINY", "", photo(12, 12)), false, false, false),
+            (sent("FLAT", "", photo(4000, 200)), false, false, false),
+            (received("VIDEO", "", video), false, false, false),
+            (card, false, true, true),
+        ];
+        let rows = cases
+            .iter()
+            .map(|(message, is_group, ..)| (fixtures::PEER.into(), *is_group, message.clone()))
+            .collect();
+        let shown = picture.clone();
+        let window = cx.open_window(
+            gpui::size(gpui::px(1400.), gpui::px(5000.)),
+            |window, cx| {
+                let app = cx.new(WhatsAppApp::new);
+                let fixture = cx.new(|_| EditedBubbleFixture {
+                    app,
+                    rows,
+                    picture: Some(shown),
+                });
+                gpui_component::Root::new(fixture, window, cx)
+            },
+        );
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        // Once to ask for the file and again to lay out what was decoded.
+        for _ in 0..2 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+        }
+        assert!(cx.update(|_, cx| picture.decoded(false, cx)).is_some());
+        let metrics = cx.update(|_, cx| cx.product().metrics);
+        let inset = metrics.media_inset();
+        for (message, _, over, under) in cases {
+            let id = message.id;
+            let mut bounds = |part: &str| cx.debug_bounds(format!("{part}-{id}").leak());
+            let bubble = bounds("msg").expect("bubble");
+            let picture = bounds("picture").expect("picture");
+            let near = |what: &str, a: gpui::Pixels, b: gpui::Pixels| {
+                assert!(
+                    (a - b).abs() < gpui::px(0.6),
+                    "{id}: {what}, {a:?} and {b:?}"
+                );
+            };
+            let image = bounds("picture-image").expect("decoded picture");
+            near("image, left", image.left(), picture.left());
+            near("image, right", image.right(), picture.right());
+            near("image, top", image.top(), picture.top());
+            near("image, bottom", image.bottom(), picture.bottom());
+            // A theme with bordered bubbles adds its hairline to the inset.
+            let edge = picture.left() - bubble.left();
+            assert!(
+                edge >= inset - gpui::px(0.6) && edge <= inset + gpui::px(1.6),
+                "{id}: {edge:?}"
+            );
+            near("right edge", bubble.right() - picture.right(), edge);
+            if over {
+                assert!(picture.top() - bubble.top() > metrics.bubble_padding_y());
+            } else {
+                near("top edge", picture.top() - bubble.top(), edge);
+            }
+            let time = bounds("picture-time");
+            if under {
+                assert!(time.is_none(), "{id}: the time belongs beside the words");
+                let text = bounds("message-text-wrap").expect("caption");
+                assert!(text.top() > picture.bottom(), "{id}");
+                assert!(text.right() < bubble.right(), "{id}");
+            } else {
+                near("bottom edge", bubble.bottom() - picture.bottom(), edge);
+                let time = time.expect("the time over the picture");
+                let gap = metrics.space_sm();
+                near("time, right", picture.right() - time.right(), gap);
+                near("time, bottom", picture.bottom() - time.bottom(), gap);
+                assert!(time.left() >= picture.left(), "{id}");
+            }
+        }
     }
 
     fn typing(names: &[&str]) -> TypingSummary {
@@ -1339,7 +1492,11 @@ mod tests {
         let rows = vec![(fixtures::PEER.into(), false, message)];
         let window = cx.open_window(gpui::size(gpui::px(1000.), gpui::px(800.)), |window, cx| {
             let app = cx.new(WhatsAppApp::new);
-            let fixture = cx.new(|_| EditedBubbleFixture { app, rows });
+            let fixture = cx.new(|_| EditedBubbleFixture {
+                app,
+                rows,
+                picture: None,
+            });
             gpui_component::Root::new(fixture, window, cx)
         });
         let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
