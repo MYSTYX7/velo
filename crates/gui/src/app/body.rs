@@ -1143,6 +1143,23 @@ pub(super) mod tests {
     }
 
     #[gpui::test]
+    fn chat_rows_span_a_window_that_shows_only_the_list(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = connected_app_fixture(cx);
+        cx.update(|_, cx| app.update(cx, |app, cx| app.navigate_back(cx)));
+        for width in [360., 580.] {
+            cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
+            cx.update(|_, cx| app.update(cx, |_, cx| cx.notify()));
+            cx.run_until_parked();
+            let row = cx.debug_bounds("chat-row").expect("chat row");
+            assert!(
+                f32::from(row.size.width) > width * 0.9,
+                "row is {} wide at {width}",
+                row.size.width
+            );
+        }
+    }
+
+    #[gpui::test]
     fn unread_badges_fit_the_row_and_label_at_narrow_widths(cx: &mut gpui::TestAppContext) {
         let (mut cx, app) = connected_app_fixture(cx);
         cx.update(|window, cx| {
