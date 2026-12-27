@@ -30,7 +30,11 @@ function Test-VeloInstall {
 function Test-VeloRemoval {
     Invoke-QuietSetup "$dir\uninstall.exe" '--uninstall --quiet'
     for ($i=0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep -Seconds 1 }
-    if ((Test-Path $arp) -or (Test-Path $dir)) { throw 'Silent uninstall incomplete' }
+    if (Test-Path $arp) { throw 'Silent uninstall left an Apps & Features record' }
+    if (Test-Path $dir) {
+        Get-ChildItem -Force -LiteralPath $dir | Select-Object Name,Length | Out-Host
+        throw 'Silent uninstall left its installation directory'
+    }
     if ((Get-Content $marker) -ne 'synthetic marker') { throw 'Profile marker lost' }
 }
 if ((Test-Path $dir) -or (Test-Path $arp)) { throw 'Expected a clean runner' }
