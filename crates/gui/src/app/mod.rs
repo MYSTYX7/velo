@@ -3598,7 +3598,7 @@ impl WhatsAppApp {
                     .as_ref()
                     .map(|d| d.file_sha256.as_slice())
                     .filter(|hash| !hash.is_empty())
-                    .unwrap_or_else(|| message.id.as_bytes());
+                    .unwrap_or(message.id.as_bytes());
                 if sticker && message.starred {
                     favourites.insert(identity);
                 }
