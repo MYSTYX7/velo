@@ -48,7 +48,7 @@ fn valid_code(code: &str) -> Option<String> {
 }
 
 fn query_code(input: &str) -> Option<String> {
-    let query = input.split('?').nth(1)?;
+    let (_, query) = input.split('#').next()?.split_once('?')?;
     for pair in query.split('&') {
         if let Some(value) = strip_prefix_ci(pair, "code=") {
             return valid_code(value);
@@ -69,10 +69,10 @@ pub fn parse_whatsapp_invite(input: &str) -> Option<WhatsAppInvite> {
         if let Some(code) = strip_prefix_ci(rest, "channel/") {
             return valid_code(code).map(WhatsAppInvite::Channel);
         }
-        if strip_prefix_ci(rest, "chat").is_some() {
+        if strip_prefix_ci(rest, "chat?").is_some() || strip_prefix_ci(rest, "chat/?").is_some() {
             return query_code(input).map(WhatsAppInvite::Group);
         }
-        if strip_prefix_ci(rest, "channel").is_some() {
+        if strip_prefix_ci(rest, "channel?").is_some() {
             return query_code(input).map(WhatsAppInvite::Channel);
         }
         return None;
@@ -80,11 +80,9 @@ pub fn parse_whatsapp_invite(input: &str) -> Option<WhatsAppInvite> {
 
     let after_scheme =
         strip_prefix_ci(input, "https://").or_else(|| strip_prefix_ci(input, "http://"))?;
-    let scheme_len = input.len() - after_scheme.len();
     let host_end = after_scheme.find('/').unwrap_or(after_scheme.len());
     let host = &after_scheme[..host_end];
     let path = &after_scheme[host_end..];
-    let _ = scheme_len;
 
     if host.eq_ignore_ascii_case("www.whatsapp.com") || host.eq_ignore_ascii_case("whatsapp.com") {
         let code = strip_prefix_ci(path, "/channel/")?;
@@ -95,7 +93,9 @@ pub fn parse_whatsapp_invite(input: &str) -> Option<WhatsAppInvite> {
         let raw = strip_prefix_ci(raw, "invite/").unwrap_or(raw);
         return valid_code(raw).map(WhatsAppInvite::Group);
     }
-    if host.eq_ignore_ascii_case("web.whatsapp.com") && path.starts_with("/accept") {
+    if host.eq_ignore_ascii_case("web.whatsapp.com")
+        && matches!(path.split_once('?')?.0, "/accept" | "/accept/")
+    {
         return query_code(input).map(WhatsAppInvite::Group);
     }
     None
@@ -142,6 +142,23 @@ mod tests {
         assert_eq!(
             parse_whatsapp_invite("whatsapp://channel?code=0029VaBc"),
             Some(WhatsAppInvite::Channel("0029VaBc".into()))
+        );
+    }
+
+    #[test]
+    fn only_exact_invite_routes_can_supply_query_codes() {
+        for url in [
+            "whatsapp://chat.example?code=Test",
+            "whatsapp://channel-other?code=Test",
+            "whatsapp://chat?other=1#fragment&code=Test",
+            "https://web.whatsapp.com/accepting?code=Test",
+            "https://web.whatsapp.com/accept#fragment?code=Test",
+        ] {
+            assert_eq!(parse_whatsapp_invite(url), None, "{url}");
+        }
+        assert_eq!(
+            parse_whatsapp_invite("whatsapp://CHAT/?code=Test#fragment"),
+            Some(WhatsAppInvite::Group("Test".into()))
         );
     }
 

@@ -8,7 +8,9 @@
 
 use std::sync::Mutex;
 
-static QUEUED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+// Only one prompt can be displayed. Keep the last parsed code and discard URL parameters.
+static QUEUED: Mutex<Option<velo_core::WhatsAppInvite>> = Mutex::new(None);
+static READY: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// The first command-line argument that is a WhatsApp invite link.
 pub fn startup_link() -> Option<String> {
@@ -19,18 +21,21 @@ pub fn startup_link() -> Option<String> {
 
 /// Queue `url` for the prompt when it parses as a WhatsApp invite.
 pub fn queue(url: &str) {
-    if velo_core::parse_whatsapp_invite(url).is_some()
+    if let Some(invite) = velo_core::parse_whatsapp_invite(url)
         && let Ok(mut queued) = QUEUED.lock()
     {
-        queued.push(url.to_string());
+        *queued = Some(invite);
+        READY.notify_one();
     }
 }
 
-/// Every queued link, leaving the queue empty.
-pub fn take_queued() -> Vec<String> {
-    QUEUED
-        .lock()
-        .map_or_else(|_| Vec::new(), |mut queued| std::mem::take(&mut *queued))
+pub async fn next_invite() -> velo_core::WhatsAppInvite {
+    loop {
+        READY.notified().await;
+        if let Some(invite) = QUEUED.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            return invite;
+        }
+    }
 }
 
 /// Receive `whatsapp://` links sent to the running app, where the
@@ -46,13 +51,14 @@ mod imp {
     use objc2::AllocAnyThread as _;
     use objc2::define_class;
     use objc2::msg_send;
+    use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, NSObject};
     use objc2::sel;
     use objc2_foundation::{NSAppleEventManager, NSString};
 
     use super::queue;
 
-    /// 'GURL': both the event class and the keyword carrying the URL.
+    /// 'GURL': the event class and event ID.
     const GET_URL: u32 = u32::from_be_bytes(*b"GURL");
 
     define_class!(
@@ -62,10 +68,12 @@ mod imp {
         impl VeloUrlHandler {
             #[unsafe(method(handleGetURLEvent:withReplyEvent:))]
             fn handle_get_url(&self, event: &AnyObject, _reply: &AnyObject) {
-                let descriptor: &AnyObject =
-                    unsafe { msg_send![event, paramDescriptorForKeyword: GET_URL] };
-                let text: &NSString = unsafe { msg_send![descriptor, stringValue] };
-                queue(&text.to_string());
+                // The direct object uses keyDirectObject. Both Cocoa lookups can return nil.
+                let descriptor: Option<Retained<AnyObject>> =
+                    unsafe { msg_send![event, paramDescriptorForKeyword: u32::from_be_bytes(*b"----")] };
+                let Some(descriptor) = descriptor else { return };
+                let text: Option<Retained<NSString>> = unsafe { msg_send![&*descriptor, stringValue] };
+                if let Some(text) = text { queue(&text.to_string()); }
             }
         }
     );
@@ -96,4 +104,17 @@ mod imp {
 #[cfg(not(target_os = "macos"))]
 mod imp {
     pub(super) fn install_url_handler() {}
+}
+
+#[test]
+fn startup_keeps_the_last_valid_invite_before_a_window_exists() {
+    queue("whatsapp://chat?code=Earlier");
+    queue("whatsapp://channel/Test?ignored=1");
+    queue("whatsapp://chat.invalid?code=Bad");
+    let mut next = Box::pin(next_invite());
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    assert_eq!(
+        next.as_mut().poll(&mut cx),
+        std::task::Poll::Ready(velo_core::WhatsAppInvite::Channel("Test".into()))
+    );
 }

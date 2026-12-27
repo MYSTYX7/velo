@@ -838,9 +838,7 @@ impl WhatsAppClient {
     pub fn get_channel(&self, channel_jid: String) -> Task<Result<ChannelView, String>> {
         let session = self.session.clone();
         self.exec.spawn(async move {
-            let channel: Jid = channel_jid
-                .parse()
-                .map_err(|_| "not a channel address".to_string())?;
+            let channel = channel_address(&channel_jid)?;
             let Some(live) = session.lock().await.clone() else {
                 return Err("no session yet".to_string());
             };
@@ -878,26 +876,26 @@ impl WhatsAppClient {
                 .channel_mute_snapshot()
                 .await
                 .map_err(|e| e.to_string())?;
-            let mut meta = tokio::time::timeout(
-                std::time::Duration::from_secs(15),
+            let mut meta = velo_platform::with_timeout(
                 live.client
                     .newsletter()
                     .get_metadata_by_invite(&invite_code),
+                std::time::Duration::from_secs(15),
             )
             .await
-            .map_err(|_| "channel invite preview timed out".to_string())?
+            .ok_or_else(|| "channel invite preview timed out".to_string())?
             .map_err(|e| format!("invite preview failed: {e}"))?;
             // The INVITE query can answer as a guest even when this account
             // follows the channel. Ask by JID for the viewer's real role before
             // saying "Follow channel", and treat a confirmed follow as the
             // authoritative metadata (it also carries the name and mute state).
             if !channel_is_subscribed(meta.role.as_ref()) {
-                let by_jid = tokio::time::timeout(
-                    std::time::Duration::from_secs(15),
+                let by_jid = velo_platform::with_timeout(
                     live.client.newsletter().get_metadata(&meta.jid),
+                    std::time::Duration::from_secs(15),
                 )
                 .await;
-                if let Ok(Ok(followed)) = by_jid
+                if let Some(Ok(followed)) = by_jid
                     && channel_is_subscribed(followed.role.as_ref())
                 {
                     meta = followed;
@@ -917,9 +915,7 @@ impl WhatsAppClient {
     pub fn join_channel(&self, channel_jid: String) -> Task<Result<ChannelView, String>> {
         let session = self.session.clone();
         self.exec.spawn(async move {
-            let channel: Jid = channel_jid
-                .parse()
-                .map_err(|_| "not a channel address".to_string())?;
+            let channel = channel_address(&channel_jid)?;
             let Some(live) = session.lock().await.clone() else {
                 return Err("no session yet".to_string());
             };
@@ -955,9 +951,7 @@ impl WhatsAppClient {
     pub fn leave_channel(&self, channel_jid: String) -> Task<Result<(), String>> {
         let session = self.session.clone();
         self.exec.spawn(async move {
-            let channel: Jid = channel_jid
-                .parse()
-                .map_err(|_| "not a channel address".to_string())?;
+            let channel = channel_address(&channel_jid)?;
             let Some(live) = session.lock().await.clone() else {
                 return Err("no session yet".to_string());
             };
@@ -1381,6 +1375,22 @@ fn poll_view_of(stored: velo_chat_store::StoredMessage) -> Option<PollView> {
     })
 }
 
+fn channel_address(input: &str) -> Result<Jid, String> {
+    input
+        .parse::<Jid>()
+        .ok()
+        .filter(|jid| jid.is_newsletter() && !jid.user.is_empty())
+        .ok_or_else(|| "not a channel address".to_string())
+}
+
+#[test]
+fn channel_actions_require_a_newsletter_address() {
+    assert!(channel_address("123@newsletter").is_ok());
+    for invalid in ["123@g.us", "123@s.whatsapp.net", "@newsletter", ""] {
+        assert!(channel_address(invalid).is_err());
+    }
+}
+
 /// Whether a channel metadata role means this account follows the channel.
 /// Guest access is not a follow.
 pub(super) fn channel_is_subscribed(
@@ -1423,10 +1433,10 @@ const CHANNEL_HISTORY_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 async fn request_channel_backfill(client: &std::sync::Arc<whatsapp_rust::Client>, channel: &Jid) {
     let now = wacore::time::now_utc().timestamp_millis();
     let request = client.fetch_message_history(channel, "", false, now, 50);
-    match tokio::time::timeout(CHANNEL_HISTORY_TIMEOUT, request).await {
-        Ok(Ok(_)) => log::debug!("requested channel history from phone for {channel}"),
-        Ok(Err(e)) => log::warn!("phone history request failed for {channel}: {e}"),
-        Err(_) => log::warn!("phone history request timed out for {channel}"),
+    match velo_platform::with_timeout(request, CHANNEL_HISTORY_TIMEOUT).await {
+        Some(Ok(_)) => log::debug!("requested channel history from phone"),
+        Some(Err(_)) => log::warn!("phone history request failed"),
+        None => log::warn!("phone history request timed out"),
     }
 }
 
@@ -1438,19 +1448,19 @@ pub(super) async fn fetch_channel_history(
     channel: &Jid,
 ) {
     let newsletter = client.newsletter();
-    let fetched = tokio::time::timeout(
-        CHANNEL_HISTORY_TIMEOUT,
+    let fetched = velo_platform::with_timeout(
         newsletter.get_messages(channel, 50, None),
+        CHANNEL_HISTORY_TIMEOUT,
     )
     .await;
     let messages = match fetched {
-        Ok(Ok(messages)) => messages,
-        Ok(Err(e)) => {
-            log::warn!("channel history fetch failed for {channel}: {e}");
+        Some(Ok(messages)) => messages,
+        Some(Err(_)) => {
+            log::warn!("channel history fetch failed");
             return;
         }
-        Err(_) => {
-            log::warn!("channel history fetch timed out for {channel}");
+        None => {
+            log::warn!("channel history fetch timed out");
             return;
         }
     };
