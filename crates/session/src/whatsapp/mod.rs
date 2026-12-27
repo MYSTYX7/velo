@@ -72,6 +72,24 @@ use paging::{participant_keyed_chat, read_message_range};
 use ui_queue::Sender as UiEventSender;
 pub use ui_queue::{Receiver as UiEventReceiver, TryRecvError as UiEventTryRecvError};
 
+/// Why media could not be fetched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadFailed {
+    pub detail: String,
+    /// The media servers refused the address itself, also after asking for a
+    /// new one: what it named is not there any more.
+    pub gone: bool,
+}
+
+impl From<String> for DownloadFailed {
+    fn from(detail: String) -> Self {
+        Self {
+            detail,
+            gone: false,
+        }
+    }
+}
+
 /// How far back a read receipt reaches: the last row a front end was shown,
 /// and the ids it is bounded by. Written in `paging`, beside the cursors.
 pub use groups::{
@@ -3044,7 +3062,7 @@ impl WhatsAppClient {
     pub fn download_downloadable_media(
         &self,
         downloadable: DownloadableMedia,
-    ) -> tokio::sync::oneshot::Receiver<Result<Vec<u8>, String>> {
+    ) -> tokio::sync::oneshot::Receiver<Result<Vec<u8>, DownloadFailed>> {
         self.download_observed(downloadable, None)
     }
 
@@ -3054,7 +3072,7 @@ impl WhatsAppClient {
         &self,
         downloadable: DownloadableMedia,
         progress: Option<Box<dyn Fn(u32, u64) + Send>>,
-    ) -> tokio::sync::oneshot::Receiver<Result<Vec<u8>, String>> {
+    ) -> tokio::sync::oneshot::Receiver<Result<Vec<u8>, DownloadFailed>> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let session = self.session.clone();
 
@@ -3070,7 +3088,9 @@ impl WhatsAppClient {
                     "Downloading media: {} bytes expected",
                     downloadable.file_length
                 );
-                let limits = if downloadable.is_channel_preview_candidate() {
+                let limits = if downloadable.is_channel_preview_candidate()
+                    || downloadable.is_link_picture()
+                {
                     crate::net::channel_image_limits(if downloadable.is_thumbnail {
                         DownloadableMedia::CHANNEL_THUMBNAIL_BYTES
                     } else {
@@ -3100,11 +3120,17 @@ impl WhatsAppClient {
                     }
                     Err(e) => {
                         error!("Failed to download media: {}", e);
-                        let _ = tx.send(Err(e.to_string()));
+                        let _ = tx.send(Err(DownloadFailed {
+                            gone: matches!(
+                                e,
+                                whatsapp_rust::download::ClientDownloadError::ReferenceRejected(_)
+                            ),
+                            detail: e.to_string(),
+                        }));
                     }
                 }
             } else {
-                let _ = tx.send(Err("Client not available".to_string()));
+                let _ = tx.send(Err("Client not available".to_string().into()));
             }
         });
 

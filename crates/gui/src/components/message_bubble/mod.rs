@@ -109,6 +109,8 @@ pub struct BubbleProps {
     pub decoded_image: Option<RetainedImage>,
     /// The picture a location or a link preview carried with it.
     pub card_image: Option<RetainedImage>,
+    /// The larger picture of a link, where there is one.
+    pub link_picture: Option<crate::app::link_pictures::LinkPicture>,
     /// The photos this row draws together, when it draws more than one. This
     /// message is the first of them, and the row's own commands are its.
     pub album: Option<Album>,
@@ -769,6 +771,7 @@ pub fn render_message_bubble(
                                         preview,
                                         &message,
                                         props.card_image.clone(),
+                                        props.link_picture.clone(),
                                         entity.clone(),
                                         layout,
                                         cx,

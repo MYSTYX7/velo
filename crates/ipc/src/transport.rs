@@ -322,7 +322,11 @@ use std::path::PathBuf;
 /// `VotePoll` carry no option to take a vote back. A v56 daemon would refuse
 /// that ballot and never say who voted, and a v56 window would fail to read
 /// the event.
-pub const PROTOCOL_VERSION: u32 = 57;
+///
+/// 58 adds `LinkPreview.picture`, the larger picture of a link on WhatsApp's
+/// media servers. A v57 daemon would never name one, and would not say when
+/// one is gone for good.
+pub const PROTOCOL_VERSION: u32 = 58;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

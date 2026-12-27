@@ -2702,15 +2702,28 @@ impl Bridge {
             return too_busy();
         };
         if let Some(owner) = owner {
+            let link_picture = media
+                .is_link_picture()
+                .then(|| media.content_hash().to_vec());
             let bytes = if report_progress {
                 client.download_observed(media, Some(owner.reporter()))
             } else {
                 client.download_downloadable_media(media)
             };
             velo_session::spawn(async move {
-                let result = finish_download(bytes.await, |bytes| {
+                let fetched = bytes.await;
+                let gone = matches!(&fetched, Ok(Err(failed)) if failed.gone);
+                let mut result = finish_download(fetched, |bytes| {
                     account_media.put_owned_since(epoch, &local_key, bytes)
                 });
+                // Most links are old and so are their pictures. The message
+                // is drawn without one from now on, and nobody asks again.
+                if gone && let Some(hash) = link_picture {
+                    account_media.remember_gone(epoch, &hash);
+                    if let Err(ProtocolError::Failed { retryable, .. }) = &mut result {
+                        *retryable = false;
+                    }
+                }
                 owner.finish(result);
             });
         }
@@ -2924,7 +2937,10 @@ fn answer_now(answer_to: &Outbox, frame: String) {
 /// cannot be provoked from a test — a disk with nothing left on it — is still
 /// the failure this classifies.
 fn finish_download(
-    fetched: Result<Result<Vec<u8>, String>, tokio::sync::oneshot::error::RecvError>,
+    fetched: Result<
+        Result<Vec<u8>, velo_session::DownloadFailed>,
+        tokio::sync::oneshot::error::RecvError,
+    >,
     store: impl FnOnce(Vec<u8>) -> anyhow::Result<String>,
 ) -> Result<String, ProtocolError> {
     match fetched {
@@ -2940,11 +2956,10 @@ fn finish_download(
             retryable: false,
         }),
         // The network, or the server, or the media having expired on it. The
-        // first two are worth another go and the third is not, but nothing
-        // this side holds can tell them apart, and a download that is offered
-        // again costs one tap.
-        Ok(Err(detail)) => Err(ProtocolError::Failed {
-            detail,
+        // first two are worth another go. So is the third where somebody
+        // pressed for it: one more go costs one tap.
+        Ok(Err(failed)) => Err(ProtocolError::Failed {
+            detail: failed.detail,
             retryable: true,
         }),
         // The session went away mid-download: its sender was dropped with it.
@@ -3712,9 +3727,10 @@ mod tests {
     /// distinction the front end had no way to make.
     #[test]
     fn a_download_that_failed_on_the_network_is_worth_asking_again() {
-        let answer = finish_download(Ok(Err("connection reset by peer".to_string())), |_| {
-            panic!("nothing was downloaded, so nothing is written")
-        });
+        let answer = finish_download(
+            Ok(Err("connection reset by peer".to_string().into())),
+            |_| panic!("nothing was downloaded, so nothing is written"),
+        );
         assert_eq!(
             answer,
             Err(ProtocolError::Failed {
@@ -3728,7 +3744,8 @@ mod tests {
     /// account is back, which is what `NoSession` says everywhere else.
     #[test]
     fn a_session_that_went_away_mid_download_is_no_session() {
-        let (tx, rx) = tokio::sync::oneshot::channel::<Result<Vec<u8>, String>>();
+        let (tx, rx) =
+            tokio::sync::oneshot::channel::<Result<Vec<u8>, velo_session::DownloadFailed>>();
         drop(tx);
         let answer = finish_download(rx.blocking_recv(), |_| panic!("nothing to write"));
         assert!(

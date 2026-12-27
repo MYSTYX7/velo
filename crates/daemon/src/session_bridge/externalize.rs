@@ -27,7 +27,8 @@ pub(crate) fn externalize_media(hub: &StateHub, event: &mut UiEvent) {
     let epoch = media.epoch();
     match event {
         UiEvent::MessageReceived { message, .. } => {
-            cache_media(&media, epoch, &message.id, &mut message.media)
+            cache_media(&media, epoch, &message.id, &mut message.media);
+            forget_lost_picture(&media, message);
         }
         UiEvent::HistoryLoaded { chats, .. } => {
             for chat in chats {
@@ -54,6 +55,18 @@ pub(super) fn externalize_messages(
     for message in messages {
         let id = message.id.clone();
         cache_media(media, epoch, &id, &mut message.media);
+        forget_lost_picture(media, message);
+    }
+}
+
+/// Leave out a link's picture that the servers have already said is gone, so
+/// that no place is kept for it.
+fn forget_lost_picture(account_media: &AccountMedia, message: &mut ChatMessage) {
+    if let Some(preview) = &mut message.link_preview
+        && let Some(picture) = &preview.picture
+        && account_media.is_gone(picture.content_hash())
+    {
+        preview.picture = None;
     }
 }
 
@@ -210,6 +223,37 @@ mod tests {
             full.preview_cache_key.is_none(),
             "cached original takes precedence"
         );
+    }
+
+    #[test]
+    fn a_link_picture_the_servers_lost_is_left_out_the_next_time() {
+        let cache = AccountMedia::new(velo_core::AccountId::new(732).unwrap());
+        let mut hash = vec![0x3c; 32];
+        hash[..4].copy_from_slice(&std::process::id().to_be_bytes());
+        let picture: DownloadableMedia = serde_json::from_value(serde_json::json!({
+            "direct_path":"/v/link-picture", "media_key":[1], "file_enc_sha256":hash,
+            "file_length":0, "mime_type":"image/jpeg", "duration_secs":null,
+            "is_thumbnail":true, "download_type":"link_thumbnail"
+        }))
+        .unwrap();
+        let mut message =
+            ChatMessage::new_incoming("LINK".into(), "a@lid".into(), "https://example.com".into());
+        message.link_preview = velo_core::LinkPreview::new("https://example.com", "Example", "")
+            .map(|preview| preview.with_picture(Some(picture)));
+        let mut page = [message];
+        externalize_messages(&cache, cache.epoch(), &mut page);
+        assert!(page[0].link_preview.as_ref().unwrap().picture.is_some());
+
+        cache.remember_gone(cache.epoch(), &hash);
+        externalize_messages(&cache, cache.epoch(), &mut page);
+        let preview = page[0].link_preview.as_ref().unwrap();
+        assert_eq!(preview.picture, None);
+        assert_eq!(preview.title, "Example", "the words stay");
+
+        // A copy that did arrive counts for more than the answer.
+        let key = crate::media::download_key(&hash).unwrap();
+        cache.put_owned(&key, vec![1]).unwrap();
+        assert!(!cache.is_gone(&hash));
     }
 
     #[test]

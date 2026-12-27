@@ -39,7 +39,7 @@ pub enum InputAreaEvent {
         String,
         velo_core::OutgoingMentions,
         velo_core::MentionedText,
-        Option<velo_core::LinkPreview>,
+        Option<Box<velo_core::LinkPreview>>,
     ),
     /// A link was written: ask its site what it is, for the preview.
     PreviewLink(String),
@@ -554,7 +554,10 @@ impl InputAreaView {
         });
         self.stop_typing_internal(cx);
         cx.emit(InputAreaEvent::SendMessage(
-            text, mentions, display, preview,
+            text,
+            mentions,
+            display,
+            preview.map(Box::new),
         ));
     }
 

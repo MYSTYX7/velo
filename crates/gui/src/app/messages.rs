@@ -540,6 +540,7 @@ mod tests {
                         video_frame: None,
                         decoded_image: self.picture.clone(),
                         card_image: None,
+                        link_picture: None,
                         album: None,
                         audio: None,
                         playback_speed: 1.0,

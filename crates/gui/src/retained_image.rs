@@ -109,7 +109,14 @@ fn scaled_photo(bytes: &[u8], edge: u32) -> image::ImageResult<Arc<RenderImage>>
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
-    let mut pixels = reader.decode()?.thumbnail(edge, edge).into_rgba8();
+    let picture = reader.decode()?;
+    // A small one is not made larger here: the GPU does that as well.
+    let mut pixels = if picture.width().max(picture.height()) > edge {
+        picture.thumbnail(edge, edge)
+    } else {
+        picture
+    }
+    .into_rgba8();
     for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
