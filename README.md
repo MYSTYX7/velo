@@ -44,7 +44,7 @@ The downloads above are for [1.7.2](https://github.com/Ruchin-Audichya/velo/rele
 - **Write or dictate.** Double-click beside a message to reply. Voice typing turns speech into an editable draft on your computer. The first use downloads a model of about 560 MB.
 - **Make Velo yours.** Choose a doodle wallpaper, try a translucent window, or follow the system accent colour on Windows and macOS. Settings switches are easier to see when turned off.
 
-Thanks to [@wachi35676](https://github.com/wachi35676) for the care that went into group conversations, polls and the details of the chat layout. [@ok-rupesh](https://github.com/ok-rupesh) made replying a double-click away and added media download controls. Thanks also to [@yugdabgar21](https://github.com/yugdabgar21) for making update progress visible and letting you forward a selection of messages to several chats at once.
+Thanks to [@wachi35676](https://github.com/wachi35676) for the care that went into group conversations, polls and the details of the chat layout. [@ok-rupesh](https://github.com/ok-rupesh) made replying a double-click away and added media download controls. Thanks also to [@yugdabgar21](https://github.com/yugdabgar21) for making update progress visible and adding multi-chat forwarding. You can review up to five destinations before sending.
 
 [Full changelog](CHANGELOG.md) · [Contribute to Velo](#contribute-to-velo-)
 

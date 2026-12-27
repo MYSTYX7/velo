@@ -5,7 +5,7 @@ Every release, newest first. The full notes, with downloads, are on the
 
 ## 1.8.0 (unreleased)
 
-- Forward a selection of messages to several chats with an optional note. Thanks to @yugdabgar21. (#98)
+- Choose up to five chats and forward selected messages with an optional note. Check the message and chat counts before sending. Thanks to @yugdabgar21. (#98)
 - An @ marks unread mentions and replies in groups. Thanks to @wachi35676. (#94)
 - The chat list fills narrow windows and shows document names and call icons. Quick search fits short windows, and the scrollbar stops above the composer. (#76, #81, #82, #84, #85)
 - Select messages in the chat header. Long notices wrap and can be dismissed. Dialogs and settings use consistent spacing. (#80, #83, #86, #87, #88)

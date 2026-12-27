@@ -913,6 +913,31 @@ mod tests {
     }
 
     #[gpui::test]
+    fn forwarding_limits_recipients_and_allows_replacement(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = delete_fixture(cx);
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.begin_selection("peer@example.invalid", "SENT-1", cx);
+                app.forward_selected(window, cx);
+                for n in 0..6 {
+                    app.pick_chat(format!("{n}@example.invalid"), window, cx);
+                }
+                app.pick_chat("0@example.invalid".into(), window, cx);
+                app.pick_chat("replacement@example.invalid".into(), window, cx);
+                let forward::Purpose::Forward { recipients, .. } =
+                    &app.forward_picker.as_ref().unwrap().purpose
+                else {
+                    panic!("expected forwarding mode")
+                };
+                assert_eq!(recipients.len(), 5);
+                assert!(!recipients.iter().any(|jid| jid == "5@example.invalid"));
+                assert_eq!(recipients.last().unwrap(), "replacement@example.invalid");
+                assert_eq!(app.message_selection.len(), 1);
+            });
+        });
+    }
+
+    #[gpui::test]
     fn forwarding_keeps_timeline_order_and_backs_out_one_step_at_a_time(
         cx: &mut gpui::TestAppContext,
     ) {

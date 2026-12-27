@@ -9,6 +9,9 @@ use gpui_component::FocusTrapElement as _;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 
+// Keep the recipients small enough to review before sending.
+const MAX_FORWARD_CHATS: usize = 5;
+
 /// Start selection with the message under the context menu.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = message, no_json)]
@@ -410,6 +413,13 @@ impl WhatsAppApp {
             Some(Purpose::Forward { recipients, .. }) => {
                 if let Some(index) = recipients.iter().position(|jid| jid == &target) {
                     recipients.remove(index);
+                } else if recipients.len() >= MAX_FORWARD_CHATS {
+                    self.notify_user(
+                        crate::tr!(forward_chat_limit, MAX_FORWARD_CHATS),
+                        notices::Tone::Problem,
+                        cx,
+                    );
+                    return;
                 } else {
                     recipients.push(target);
                 }
@@ -666,7 +676,10 @@ impl WhatsAppApp {
         let forwarding = matches!(picker.purpose, Purpose::Forward { .. });
         let footer = match &picker.purpose {
             Purpose::Forward {
-                recipients, note, ..
+                recipients,
+                note,
+                message_ids,
+                ..
             } if !recipients.is_empty() => {
                 let names = recipients
                     .iter()
@@ -683,6 +696,12 @@ impl WhatsAppApp {
                         .p(metrics.space_lg())
                         .border_t_1()
                         .border_color(theme.border)
+                        .child(crate::tr!(
+                            forward_summary,
+                            message_ids.len(),
+                            recipients.len(),
+                            MAX_FORWARD_CHATS
+                        ))
                         .child(Input::new(note).w_full())
                         .child(
                             div()
