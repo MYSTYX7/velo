@@ -7,7 +7,7 @@
 <p align="center">
   <b>WhatsApp for your desktop, built with Rust and GPUI.</b><br>
   An unofficial native client for Windows, Linux and Apple Silicon Macs.<br>
-  <a href="#install">Install</a> · <a href="#whats-coming-in-velo-18">What’s new</a> · <a href="#everything-velo-does">Features</a> · <a href="docs/building.md">Build from source</a> · <a href="https://discord.gg/BaYD2g4WCP">Discord</a>
+  <a href="https://ruchin-audichya.github.io/velo/">Download page</a> · <a href="#install">Install</a> · <a href="#whats-coming-in-velo-18">What’s new</a> · <a href="#everything-velo-does">Features</a> · <a href="docs/benchmarks.md">Benchmarks</a> · <a href="docs/building.md">Build from source</a> · <a href="CONTRIBUTING.md">Contribute</a> · <a href="https://discord.gg/BaYD2g4WCP">Discord</a>
 </p>
 
 <p align="center">
