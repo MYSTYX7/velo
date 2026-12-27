@@ -86,6 +86,14 @@ jobs:
             if ($missing) { throw "$($file.Name) needs $($missing -join ', ')" }
           }
 
+      - name: Verify unattended installation, removal and upgrade from 1.7.2
+        if: ${{ !inputs.reuse_161 }}
+        shell: pwsh
+        timeout-minutes: 8
+        env:
+          VELO_RUNNER_TYPE: ${{ runner.environment }}
+        run: ./packaging/windows/test-unattended.ps1
+
       # A separate process named velo.exe reproduces the parent/child
       # relationship of a running client with an unresponsive shutdown pipe.
       - name: Prepare a running client for the in-app upgrade test

@@ -89,7 +89,9 @@ fn same_path(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
 }
 
-pub fn install(options: Options, progress: &dyn Fn(Step)) -> Result<(), String> {
+/// Silent installs have no interactive choices. Leave the desktop and
+/// sign-in preferences untouched, including on upgrades.
+pub fn install(options: Option<Options>, progress: &dyn Fn(Step)) -> Result<(), String> {
     let entries = payload::entries()?;
     if entries.is_empty() {
         return Err("This copy of Velo Setup was built without Velo inside it.".into());
@@ -148,14 +150,18 @@ pub fn install(options: Options, progress: &dyn Fn(Step)) -> Result<(), String> 
     let window = dir.join(WINDOW_EXE);
     repoint_pins(&dir, &window);
     shortcut(&start_menu_link(), &window)?;
-    if options.desktop_shortcut {
-        shortcut(&desktop_link(), &window)?;
-    } else {
-        remove_link_into(&desktop_link(), &dir);
+    if let Some(options) = &options {
+        if options.desktop_shortcut {
+            shortcut(&desktop_link(), &window)?;
+        } else {
+            remove_link_into(&desktop_link(), &dir);
+        }
     }
 
     progress(Step::Registering);
-    set_start_at_sign_in(options.start_at_sign_in, &dir.join(DAEMON_EXE))?;
+    if let Some(options) = options {
+        set_start_at_sign_in(options.start_at_sign_in, &dir.join(DAEMON_EXE))?;
+    }
     register_uninstaller(&dir, &entries)?;
     register_whatsapp_handler(&dir);
     // Before the first toast: Settings lists Velo by name and logo, and the
@@ -274,11 +280,12 @@ pub fn uninstall(remove_data: bool, progress: &dyn Fn(Step)) -> Result<(), Strin
     // running, showing "removed", until the person closes it, and the
     // directory cannot go while it does. One attempt after a fixed pause
     // left the folder behind whenever the window stayed open.
-    let quoted = dir.display().to_string();
-    let _ = std::process::Command::new("cmd")
-        .raw_arg(format!(
-            "/d /c for /l %i in (1,1,600) do @(ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{quoted}\" 2>nul & if not exist \"{quoted}\" exit /b)"
-        ))
+    // Do not let a delayed cleanup remove a new installation. Only remove
+    // this uninstaller and the directory if empty. Never interpolate a
+    // profile path into shell source.
+    let _ = std::process::Command::new("cmd.exe")
+        .env("VELO_REMOVE_DIR", &dir)
+        .raw_arg(r#"/d /v:off /c for /l %i in (1,1,600) do @(ping -n 2 127.0.0.1 >nul & if exist "%VELO_REMOVE_DIR%\velo.exe" exit /b & del /q "%VELO_REMOVE_DIR%\uninstall.exe" 2>nul & rmdir "%VELO_REMOVE_DIR%" 2>nul & if not exist "%VELO_REMOVE_DIR%\uninstall.exe" exit /b)"#)
         .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
         .spawn();
     Ok(())
