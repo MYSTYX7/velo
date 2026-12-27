@@ -8,9 +8,9 @@
 
 use std::sync::Arc;
 
-use velo_chat_store::{MessageKind, MessageStatus};
+use velo_chat_store::{ChatStore, MessageKind, MessageStatus};
 
-use whatsapp_rust::wacore::types::events::{Event, UserStatusMuteUpdate};
+use whatsapp_rust::wacore::types::events::{ArchiveUpdate, Event, UserStatusMuteUpdate};
 use whatsapp_rust::wacore_binary::jid::{Jid, JidExt as _, observe_str};
 use whatsapp_rust::waproto::{buffa::MessageField, whatsapp as wa};
 
@@ -37,6 +37,49 @@ pub(super) async fn delete_and_record<T, E: std::fmt::Display>(
         log::warn!("delete succeeded remotely but could not be saved locally: {e}");
     }
     Ok(())
+}
+
+/// When an archiving made on this device counts as decided.
+///
+/// Not by this computer's clock: a fast one would put the decision ahead of
+/// the messages that come next, and hold the chat in the archive until the
+/// server's time caught up. The library measures the offset between the two
+/// but keeps it to itself, so the time follows from the chat instead. Only a
+/// chat without any incoming message or earlier decision takes the clock.
+pub(super) async fn own_archive_time(
+    store: &ChatStore,
+    chat: &Jid,
+) -> chrono::DateTime<chrono::Utc> {
+    match store.next_archive_time(chat).await {
+        Ok(Some(at)) => return at,
+        Ok(None) => {}
+        Err(e) => log::warn!("could not read what the archiving follows: {e}"),
+    }
+    whatsapp_rust::wacore::time::now_utc()
+}
+
+/// Tell the store what this device just did to the archive, and when.
+///
+/// The server does not echo our own patch back, so without this the store
+/// would keep the old answer, and would not know that messages from before
+/// this moment are older than it.
+pub(super) fn record_own_archive(
+    store: &ChatStore,
+    chat: Jid,
+    archived: bool,
+    at: chrono::DateTime<chrono::Utc>,
+) {
+    let mut action = wa::sync_action_value::ArchiveChatAction::default();
+    action.archived = Some(archived);
+    store.handler().handle_event(Arc::new(Event::ArchiveUpdate(
+        ArchiveUpdate::builder()
+            .jid(chat)
+            .timestamp(at)
+            .maybe_action_timestamp(Some(at))
+            .action(Box::new(action))
+            .from_full_sync(false)
+            .build(),
+    )));
 }
 
 /// `named` is what the front end calls the people the original tags.
@@ -742,17 +785,22 @@ impl WhatsAppClient {
                 return Err("no session yet".to_string());
             };
             let actions = live.client.chat_actions();
-            if archive {
-                actions
-                    .archive_chat(&chat, None)
-                    .await
-                    .map_err(|e| e.to_string())
+            // Taken before the request: a message that arrives while it is on
+            // its way is newer than the decision.
+            let at = own_archive_time(&live.chat_store, &chat).await;
+            let accepted = if archive {
+                actions.archive_chat(&chat, None).await
             } else {
-                actions
-                    .unarchive_chat(&chat, None)
-                    .await
-                    .map_err(|e| e.to_string())
+                actions.unarchive_chat(&chat, None).await
+            };
+            accepted.map_err(|e| e.to_string())?;
+            // WhatsApp has accepted it, so a local failure must not read as a
+            // refusal.
+            record_own_archive(&live.chat_store, chat, archive, at);
+            if let Err(e) = live.chat_store.flush().await {
+                log::warn!("the archive change was accepted but not saved locally: {e}");
             }
+            Ok(())
         })
     }
 

@@ -272,6 +272,30 @@ fn an_archived_message_does_not_enter_the_active_snapshot() {
     );
 }
 
+/// A load names a chat that was just archived so that windows move it. The
+/// daemon's own snapshot is the active list, so there it leaves, also when the
+/// load is one page of a longer list and its absences prove nothing.
+#[test]
+fn a_loaded_archived_chat_leaves_the_active_snapshot() {
+    let jid = "1@s.whatsapp.net";
+    let load = |archived: bool| {
+        let mut chat = stored_chat(jid, 0, Vec::new());
+        chat.archived = archived;
+        UiEvent::HistoryLoaded {
+            chats: vec![chat],
+            complete: false,
+            next: None,
+        }
+    };
+    let mut bridge = bridge();
+    bridge.observe(load(false));
+    assert!(bridge.hub.chat(jid).is_some());
+    bridge.observe(load(true));
+    assert!(bridge.hub.chat(jid).is_none());
+    bridge.observe(load(false));
+    assert!(bridge.hub.chat(jid).is_some(), "and it can come back");
+}
+
 /// A message can arrive before the active page has hydrated the conversation.
 /// The store-backed conversation name must replace both a generated fallback
 /// and a participant label in the daemon snapshot.

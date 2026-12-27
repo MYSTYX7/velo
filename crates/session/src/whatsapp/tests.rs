@@ -2620,6 +2620,133 @@ async fn a_scoped_load_skips_an_archived_chat() {
     assert!(restored.archived, "archive state survives hydration");
 }
 
+/// On an account with more chats than one page, a chat missing from the load
+/// proves nothing. One that was just archived therefore comes along, marked,
+/// and one that came back is an ordinary row again.
+#[tokio::test]
+async fn a_chat_that_enters_or_leaves_the_archive_is_told_to_every_window() {
+    use whatsapp_rust::wacore::types::events::UnarchiveChatsSettingUpdate;
+
+    let (chat_store, client) = test_session("archive-moves").await;
+    let peer = "559900000017@s.whatsapp.net";
+    feed(
+        &chat_store,
+        incoming_in(peer, wa::Message::text("oi"), "MSG-BEFORE", 1_700_000_000),
+    )
+    .await;
+    let mut changes = chat_store.subscribe();
+    let at = whatsapp_rust::wacore::time::from_secs(1_700_000_050).expect("test timestamp");
+    super::mutations::record_own_archive(&chat_store, peer.parse().expect("test JID"), true, at);
+    chat_store.flush().await.expect("flush");
+
+    let load = async |scope: &ReloadScope| {
+        WhatsAppClient::load_history_for_scope(
+            &chat_store,
+            &client,
+            scope,
+            &book(),
+            WhatsAppClient::HISTORY_CHAT_LIMIT as usize,
+            50,
+        )
+        .await
+        .expect("history loads")
+        .chats
+    };
+    let mut scope = ReloadScope::empty();
+    while let Ok(change) = changes.try_recv() {
+        scope.widen(Some(&change));
+    }
+    assert!(scope.everything(), "the list lost a chat");
+    let chats = load(&scope).await;
+    assert_eq!(chats.len(), 1);
+    assert!(chats[0].archived, "named, and marked as archived");
+
+    // The phone keeps no chat archived once a message comes.
+    feed(
+        &chat_store,
+        Event::UnarchiveChatsSettingUpdate(
+            UnarchiveChatsSettingUpdate::builder()
+                .unarchive_chats(true)
+                .timestamp(
+                    whatsapp_rust::wacore::time::from_secs(1_600_000_000).expect("test timestamp"),
+                )
+                .action(Box::default())
+                .from_full_sync(false)
+                .build(),
+        ),
+    )
+    .await;
+    // From before our own archiving: it stays.
+    feed(
+        &chat_store,
+        incoming_in(peer, wa::Message::text("oi"), "MSG-LATE", 1_700_000_040),
+    )
+    .await;
+    assert!(load(&scope).await[0].archived);
+
+    feed(
+        &chat_store,
+        incoming_in(peer, wa::Message::text("oi"), "MSG-AFTER", 1_700_000_060),
+    )
+    .await;
+    let chats = load(&scope).await;
+    assert_eq!(chats.len(), 1);
+    assert!(!chats[0].archived);
+    // What the notification for that same message is decided on.
+    let metadata = chat_store
+        .notification_metadata(&peer.parse().expect("test JID"))
+        .await
+        .expect("metadata loads")
+        .expect("the chat has a row");
+    assert!(metadata.allowed);
+}
+
+/// The messages here are years older than this computer's clock, which is
+/// what a clock that runs fast looks like. The next message still brings the
+/// chat back.
+#[tokio::test]
+async fn a_fast_clock_does_not_hold_a_chat_in_the_archive() {
+    use whatsapp_rust::wacore::types::events::UnarchiveChatsSettingUpdate;
+
+    let (chat_store, _client) = test_session("archive-fast-clock").await;
+    let peer = "559900000018@s.whatsapp.net";
+    let chat: Jid = peer.parse().expect("test JID");
+    let setting = UnarchiveChatsSettingUpdate::builder()
+        .unarchive_chats(true)
+        .timestamp(whatsapp_rust::wacore::time::from_secs(1_600_000_000).expect("test timestamp"))
+        .action(Box::default())
+        .from_full_sync(false)
+        .build();
+    feed(&chat_store, Event::UnarchiveChatsSettingUpdate(setting)).await;
+    feed(
+        &chat_store,
+        incoming_in(peer, wa::Message::text("oi"), "BEFORE", 1_700_000_000),
+    )
+    .await;
+    let archived = async || {
+        chat_store
+            .notification_metadata(&chat)
+            .await
+            .expect("metadata loads")
+            .expect("the chat has a row")
+            .archived
+    };
+
+    // Twice: the message in between is a decision of its own to follow.
+    for (id, sent) in [("NEXT", 1_700_000_001), ("LAST", 1_700_000_002)] {
+        let at = super::mutations::own_archive_time(&chat_store, &chat).await;
+        super::mutations::record_own_archive(&chat_store, chat.clone(), true, at);
+        chat_store.flush().await.expect("flush");
+        assert!(archived().await, "the messages before it do not undo it");
+        feed(
+            &chat_store,
+            incoming_in(peer, wa::Message::text("oi"), id, sent),
+        )
+        .await;
+        assert!(!archived().await, "{id} is newer");
+    }
+}
+
 #[tokio::test]
 async fn history_hydration_carries_persisted_group_hierarchy_to_core_chat() {
     let (chat_store, client) = test_session("group-hierarchy-hydration").await;

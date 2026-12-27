@@ -38,6 +38,21 @@ diesel::table! {
         address_book_fallback -> Nullable<Text>,
         group_hierarchy -> Nullable<Text>,
         unread_initialized -> Bool,
+        archive_decided_ms -> BigInt,
+    }
+}
+
+diesel::table! {
+    archive_settings (device_id) {
+        device_id -> Integer,
+        unarchive_chats -> Bool,
+        decided_at_ms -> BigInt,
+    }
+}
+
+diesel::table! {
+    archive_replayed (device_id) {
+        device_id -> Integer,
     }
 }
 

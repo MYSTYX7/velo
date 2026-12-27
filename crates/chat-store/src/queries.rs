@@ -227,6 +227,8 @@ struct ChatRow {
     group_hierarchy: Option<String>,
     #[allow(dead_code)]
     unread_initialized: bool,
+    #[allow(dead_code)]
+    archive_decided_ms: i64,
 }
 
 impl From<ChatRow> for ChatEntry {
@@ -2019,6 +2021,64 @@ impl ChatStore {
             .run(move |conn| {
                 diesel::insert_or_ignore_into(schema::status_mute_seeded::table)
                     .values(schema::status_mute_seeded::device_id.eq(device))
+                    .execute(conn)
+                    .map(|_| ())
+                    .map_err(db_err)
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// The time to give a chat that is archived, or taken out, here and now.
+    ///
+    /// Message times come from the server and this computer's clock may be
+    /// wrong, so the two cannot be compared. The answer is one step after what
+    /// the chat already holds: older messages stay older than the decision,
+    /// and the next one is newer. `None` for a chat that holds nothing to go
+    /// by.
+    pub async fn next_archive_time(&self, chat: &Jid) -> Result<Option<DateTime<Utc>>> {
+        let device_id = self.device_id();
+        let chat = chat.to_string();
+        let at_ms = self
+            .db()
+            .read(move |conn| {
+                let keys =
+                    crate::lid::chat_key_candidates(conn, device_id, &chat).map_err(db_err)?;
+                crate::store::archive::next_decision_ms(conn, device_id, &keys).map_err(db_err)
+            })
+            .await?;
+        Ok(at_ms.and_then(ms_to_utc))
+    }
+
+    /// Whether the archive has been read from the server again since this
+    /// store learned to keep the "Keep chats archived" setting and the time of
+    /// each archiving. The server sends neither twice by itself, so the session
+    /// asks once per account and then never again.
+    pub async fn archive_replayed(&self) -> Result<bool> {
+        let device = self.device_id();
+        let replayed = self
+            .db()
+            .read(move |conn| {
+                schema::archive_replayed::table
+                    .filter(schema::archive_replayed::device_id.eq(device))
+                    .select(schema::archive_replayed::device_id)
+                    .first::<i32>(conn)
+                    .optional()
+                    .map(|row| row.is_some())
+                    .map_err(db_err)
+            })
+            .await?;
+        Ok(replayed)
+    }
+
+    /// Record that the archive was read again and everything it held is in
+    /// the store.
+    pub async fn mark_archive_replayed(&self) -> Result<()> {
+        let device = self.device_id();
+        self.db()
+            .run(move |conn| {
+                diesel::insert_or_ignore_into(schema::archive_replayed::table)
+                    .values(schema::archive_replayed::device_id.eq(device))
                     .execute(conn)
                     .map(|_| ())
                     .map_err(db_err)
