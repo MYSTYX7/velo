@@ -1,5 +1,10 @@
 # Desktop release verification
 
+The manual `Release` workflow builds generic archives and a web bundle. It does
+not assemble the desktop installers. It requires an existing version tag and
+refuses to replace a release. For a desktop release use the dedicated package
+runs below. Keep the verified artifacts together outside the checkout.
+
 1. Resolve the candidate to a full commit. Require the same commit for CI, Windows package, Linux packages and macOS package. For manual package runs set both the workflow ref and the source ref to the reviewed candidate. Supply the version without a leading v. Never use the historical Windows payload reuse option for a new release.
 2. Check the actual job results, including web tests. Verify the executable versions, archive contents and SHA-256 of every file against each workflow's manifest. Inspect signing separately. Keep the original Linux and macOS checksum lists. The updater expects SHA256SUMS.txt for Windows and SHA256SUMS-linux.txt for Linux.
 3. Test a fresh Windows VM without the VC++ runtime, an upgrade with a disposable profile, startup preferences, silent removal and relaunch. A hosted runner can test quiet registration and marker retention, but comes with developer runtimes. On Linux verify install, desktop launch and removal. On macOS verify architecture, signature, launch policy and URL delivery.
