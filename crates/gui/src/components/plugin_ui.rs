@@ -374,7 +374,8 @@ fn entry(
                 .flex()
                 .flex_col()
                 .gap(metrics.space_md())
-                .p(metrics.space_lg())
+                .px(metrics.space_xl())
+                .py(metrics.space_lg())
                 .child(heading),
         )
         // Each section under its own rule, which is what tells "this is what
@@ -386,7 +387,8 @@ fn entry(
                 .w_full()
                 .border_t_1()
                 .border_color(cx.theme().border)
-                .p(metrics.space_lg())
+                .px(metrics.space_xl())
+                .py(metrics.space_lg())
                 .child(section)
         }))
 }

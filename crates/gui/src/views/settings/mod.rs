@@ -358,7 +358,6 @@ fn render_header(
         .items_center()
         .justify_between()
         .gap(metrics.space_lg())
-        .min_h(metrics.header_height())
         .py(metrics.space_md())
         .px(metrics.space_xxl())
         .border_b_1()
@@ -386,6 +385,11 @@ fn render_header(
                 .min_w_0()
                 .flex()
                 .flex_col()
+                .justify_center()
+                // Room for the title and the line under it on every page, so
+                // the pane does not move between a page with that line and
+                // one without.
+                .min_h(metrics.scaled(48.))
                 .child(
                     div()
                         .min_w_0()
