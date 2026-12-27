@@ -1073,9 +1073,9 @@ pub struct WhatsAppApp {
     /// position, both of which belong to what is on screen. Switching chats
     /// resets it, which is also what puts the reader at the newest message.
     message_list: ListState,
-    /// The reader has scrolled up, away from the newest message; the
-    /// conversation shows a button back down. Set by the list's own scroll
-    /// handler, and only when it flips, so scrolling costs no extra frames.
+    /// The newest message is out of view; the conversation shows a button back
+    /// down. Set from how the timeline was last laid out, and only when it
+    /// flips, so scrolling costs no extra frames.
     pub(crate) away_from_latest: bool,
     /// Messages that arrived after the reader left the latest row.
     jump_new_count: u32,
@@ -1921,30 +1921,7 @@ impl WhatsAppApp {
             viewer_focus_mode: None,
             // The window's own base font is not known until it has been laid
             // out; the reference scale is what it starts from.
-            message_list: {
-                let state = new_timeline_state(0, crate::theme::Metrics::default());
-                let weak = cx.entity().downgrade();
-                state.set_scroll_handler(move |event, _window, cx| {
-                    // A few messages of slack, so the button does not flicker
-                    // in and out at the very foot of the conversation.
-                    let away = event.visible_range.end + 2 < event.count;
-                    let _ = weak.update(cx, |app, cx| {
-                        if app.away_from_latest != away {
-                            app.away_from_latest = away;
-                            if !away {
-                                app.jump_new_count = 0;
-                                if let Some(jid) = app.selected_chat.clone()
-                                    && let Some(chat) = app.find_chat(&jid)
-                                {
-                                    app.latest_seen_messages = chat.messages.len();
-                                }
-                            }
-                            cx.notify();
-                        }
-                    });
-                });
-                state
-            },
+            message_list: new_timeline_state(0, crate::theme::Metrics::default()),
             away_from_latest: false,
             jump_new_count: 0,
             latest_seen_messages: 0,
@@ -2826,7 +2803,6 @@ impl WhatsAppApp {
         {
             self.message_list.scroll_to_reveal_item(row);
             self.pending_unread_scroll = false;
-            self.away_from_latest = true;
         }
         rows
     }
@@ -3968,10 +3944,7 @@ impl WhatsAppApp {
     /// something — sending, or finishing a recording — where following the
     /// message down is what they expect.
     fn scroll_to_last_message(&self) {
-        let count = self.message_list.item_count();
-        if count > 0 {
-            self.message_list.scroll_to_reveal_item(count - 1);
-        }
+        self.message_list.scroll_to_end();
     }
 
     /// Back to the newest message, from the button that shows while the
@@ -4330,11 +4303,9 @@ impl WhatsAppApp {
         self.request_group_members(&jid);
         self.request_channel_info(&jid, cx);
 
-        if self.pending_unread_scroll {
-            // The divider is placed when the timeline is next built. Until
-            // then, stay off the latest row so the jump button can appear.
-            self.away_from_latest = true;
-        } else {
+        // With unread messages the timeline goes to their divider when it is
+        // next built, and laying it out tells whether the newest is in view.
+        if !self.pending_unread_scroll {
             self.scroll_to_last_message();
         }
         if let Some(chat) = self.find_chat(&jid) {

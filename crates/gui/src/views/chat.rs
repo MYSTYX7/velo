@@ -954,7 +954,9 @@ fn render_chat_area(
                                     cx,
                                 ))
                                 // Scrolled up: a round button back to the newest
-                                // message, where WhatsApp keeps its own.
+                                // message. It stands in the gutter beside the
+                                // bubbles, so it covers neither the ticks nor
+                                // the reactions of the messages it floats over.
                                 .when(away_from_latest, |el| {
                                     let jump_tip = if jump_count > 0 {
                                         crate::tr!(jump_new_messages, jump_count)
@@ -964,11 +966,12 @@ fn render_chat_area(
                                     el.child(
                                         div()
                                             .absolute()
-                                            .right(metrics.space_xl())
+                                            .right(metrics.space_xs())
                                             .bottom(metrics.space_lg() + overlap)
                                             .child(crate::motion::pop_in(
                                                 div()
                                                     .relative()
+                                                    .debug_selector(|| "jump-to-latest".into())
                                                     .child(
                                                         gpui_component::button::Button::new(
                                                             "jump-to-latest",
@@ -976,7 +979,7 @@ fn render_chat_area(
                                                         .icon(gpui_component::IconName::ChevronDown)
                                                         .tooltip(jump_tip)
                                                         .rounded_full()
-                                                        .size(metrics.icon_button() * 1.15)
+                                                        .size(metrics.icon_button())
                                                         .shadow_md()
                                                         .on_click(move |_, _, cx| {
                                                             jump_entity.update(cx, |app, cx| {
@@ -987,6 +990,9 @@ fn render_chat_area(
                                                     .when(jump_count > 0, |el| {
                                                         el.child(
                                                             div()
+                                                                .debug_selector(|| {
+                                                                    "jump-to-latest-count".into()
+                                                                })
                                                                 .absolute()
                                                                 .top(metrics.scaled(-4.))
                                                                 .right(metrics.scaled(-4.))
