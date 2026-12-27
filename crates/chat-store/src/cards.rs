@@ -4,7 +4,7 @@
 //! their own, so messages stored before Velo could draw them gain their cards
 //! without a migration.
 
-use velo_core::{AlbumPart, LinkPreview, LocationContent};
+use velo_core::{AlbumPart, DownloadableMedia, LinkPreview, LocationContent};
 use waproto::whatsapp as wa;
 
 /// The place a message shares, fixed or live.
@@ -63,7 +63,45 @@ pub fn link_preview(message: &wa::Message) -> Option<LinkPreview> {
         text.title.as_deref().unwrap_or_default(),
         text.description.as_deref().unwrap_or_default(),
     )?;
-    Some(preview.with_thumbnail(text.jpeg_thumbnail.as_deref()))
+    Some(
+        preview
+            .with_thumbnail(text.jpeg_thumbnail.as_deref())
+            .with_picture(link_picture(text)),
+    )
+}
+
+/// The larger picture of a link, as WhatsApp's media servers know it.
+///
+/// Most are encrypted with a key in the message. Some have none and are
+/// checked by the hash of the picture itself, like a channel's previews.
+fn link_picture(text: &wa::message::ExtendedTextMessage) -> Option<DownloadableMedia> {
+    let hash = |bytes: &Option<Vec<u8>>| bytes.clone().filter(|bytes| bytes.len() == 32);
+    let path = text
+        .thumbnail_direct_path
+        .as_deref()
+        .filter(|path| path.starts_with('/'))?;
+    let key = text.media_key.clone().filter(|key| !key.is_empty());
+    let (media_key, file_enc_sha256) = match key {
+        Some(key) => (key, hash(&text.thumbnail_enc_sha256)?),
+        None => (Vec::new(), Vec::new()),
+    };
+    let file_sha256 = hash(&text.thumbnail_sha256);
+    if media_key.is_empty() && file_sha256.is_none() {
+        return None;
+    }
+    Some(DownloadableMedia {
+        direct_path: path.to_owned(),
+        media_key,
+        file_enc_sha256,
+        file_sha256: file_sha256.unwrap_or_default(),
+        static_url: None,
+        is_thumbnail: true,
+        // The message does not say. The download is bounded instead.
+        file_length: 0,
+        mime_type: "image/jpeg".into(),
+        duration_secs: None,
+        download_type: wacore::download::MediaType::LinkThumbnail,
+    })
 }
 
 /// Whether a message opens a photo album or belongs to one.
@@ -175,6 +213,54 @@ mod tests {
         let preview = link_preview(&message).unwrap();
         assert_eq!(preview.title, "Example");
         assert_eq!(preview.url, "https://example.com");
+    }
+
+    fn link_with_picture() -> wa::message::ExtendedTextMessage {
+        let mut text = wa::message::ExtendedTextMessage::default();
+        text.text = Some("https://example.com".into());
+        text.matched_text = Some("https://example.com".into());
+        text.title = Some("Example".into());
+        text.thumbnail_direct_path = Some("/v/t62/picture.enc?oe=1".into());
+        text.thumbnail_sha256 = Some(vec![1; 32]);
+        text.thumbnail_enc_sha256 = Some(vec![2; 32]);
+        text.media_key = Some(vec![3; 32]);
+        text
+    }
+
+    fn preview_of(text: wa::message::ExtendedTextMessage) -> LinkPreview {
+        let mut message = wa::Message::default();
+        message.extended_text_message = MessageField::some(text);
+        link_preview(&message).unwrap()
+    }
+
+    #[test]
+    fn a_large_picture_is_named_with_its_key() {
+        let preview = preview_of(link_with_picture());
+        let picture = preview.picture.unwrap();
+        assert!(picture.is_link_picture());
+        assert_eq!(picture.content_hash(), [2; 32]);
+        assert_eq!(picture.media_key, [3; 32]);
+    }
+
+    #[test]
+    fn a_large_picture_without_a_key_is_checked_by_its_own_hash() {
+        let mut text = link_with_picture();
+        text.media_key = None;
+        let preview = preview_of(text.clone());
+        let picture = preview.picture.unwrap();
+        assert_eq!(picture.content_hash(), [1; 32]);
+        assert!(picture.media_key.is_empty() && picture.file_enc_sha256.is_empty());
+        text.thumbnail_sha256 = None;
+        assert!(preview_of(text).picture.is_none(), "nothing to check it by");
+    }
+
+    #[test]
+    fn a_large_picture_is_only_a_path_on_the_media_servers() {
+        for path in ["https://example.com/a.jpg", "@example.com/a.jpg", ""] {
+            let mut text = link_with_picture();
+            text.thumbnail_direct_path = Some(path.into());
+            assert_eq!(preview_of(text).picture, None);
+        }
     }
 
     fn picture_in(album: &str) -> wa::Message {

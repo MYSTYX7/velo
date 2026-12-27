@@ -31,6 +31,7 @@ mod frame_cost;
 pub(crate) mod global_search;
 pub(crate) mod group_actions;
 pub(crate) mod invite_prompt;
+pub(crate) mod link_pictures;
 mod media;
 pub(crate) mod media_ctl;
 mod media_materialization;
@@ -1051,6 +1052,8 @@ pub struct WhatsAppApp {
     /// daemon may refuse it, so the bubble marks it as requested and a tap
     /// asks again.
     pending_ballots: std::collections::HashMap<(String, String), Vec<u32>>,
+    /// The larger pictures of the links on screen.
+    link_pictures: link_pictures::LinkPictures,
     /// Where both paged lists continue, and whether either is asking. See
     /// [`paging`].
     pages: Entity<paging::Pages>,
@@ -1915,6 +1918,7 @@ impl WhatsAppApp {
             archived_scan: std::collections::HashSet::new(),
             owed_reads: std::collections::HashSet::new(),
             pending_ballots: std::collections::HashMap::new(),
+            link_pictures: Default::default(),
             pages: cx.new(|_| paging::Pages::new()),
             watched_status: std::collections::HashSet::new(),
             viewer: cx.new(viewer::Viewer::new),
@@ -3345,6 +3349,7 @@ impl WhatsAppApp {
         self.forget_paging(cx);
         self.owed_reads.clear();
         self.pending_ballots.clear();
+        self.link_pictures = Default::default();
         // The reader is a selection too, and a JID-keyed one. Left alone, it
         // pointed the new account at the old account's contact: at their
         // updates if that contact exists there — watched by nobody in this
@@ -4167,6 +4172,7 @@ impl WhatsAppApp {
             self.message_selection.clear();
             self.reaction_picker_for = None;
             self.reaction_picker_full = false;
+            self.link_pictures.retry();
             // The menu was raised over this conversation's rows, so it goes
             // with them.
             self.dismiss_message_menu(window, cx);
@@ -4595,7 +4601,8 @@ impl WhatsAppApp {
                     // draft in place quoted the same message from every
                     // message that followed.
                     let quoted = self.reply_to.take().map(QuotedMessage::from);
-                    self.send_quoted(text, quoted, mentions.clone(), display, preview.clone(), cx);
+                    let preview = preview.as_deref().cloned();
+                    self.send_quoted(text, quoted, mentions.clone(), display, preview, cx);
                 }
             }
             InputAreaEvent::PreviewLink(target) => self.preview_link(target.clone(), cx),

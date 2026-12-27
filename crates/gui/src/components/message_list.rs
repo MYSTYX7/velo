@@ -438,6 +438,10 @@ fn render_row(
                 reaction_at: app.reaction_arrivals.start(chat_jid, message_id),
                 pinned: is_pinned(message_id),
                 card_image: app.card_image(msg),
+                link_picture: msg
+                    .link_preview
+                    .as_ref()
+                    .and_then(|preview| app.link_picture(preview)),
                 album: (!album.is_empty()).then(|| {
                     Album(
                         photos()
@@ -575,6 +579,10 @@ fn request_media(
                 app.maybe_auto_download_message(chat, id, true, cx)
             });
         });
+    }
+    if let Some(picture) = entity.read(cx).unasked_link_picture(msg) {
+        let entity = entity.clone();
+        cx.defer(move |cx| entity.update(cx, |app, cx| app.want_link_picture(picture, cx)));
     }
     if crate::platform::channel_preview::AUTOMATIC
         && !entity.read(cx).awaiting_cached_media(chat_jid, msg)

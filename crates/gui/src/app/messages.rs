@@ -512,6 +512,7 @@ mod tests {
                         video_frame: None,
                         decoded_image: None,
                         card_image: None,
+                        link_picture: None,
                         album: None,
                         audio: None,
                         playback_speed: 1.0,

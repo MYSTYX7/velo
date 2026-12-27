@@ -1,11 +1,14 @@
 //! What a location, a link preview and a photo album say beyond their text.
 //!
-//! Display facts only, read off the message that carried them. Nothing here is
-//! fetched to draw a card: a received preview shows what its sender attached.
+//! Display facts only, read off the message that carried them. The page behind
+//! a received link is never asked: a preview shows what its sender attached,
+//! and a larger picture comes from WhatsApp's media servers like any photo.
 
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+
+use crate::DownloadableMedia;
 
 /// The largest inline picture a card keeps.
 ///
@@ -85,6 +88,10 @@ pub struct LinkPreview {
     pub description: String,
     #[serde(default, skip_serializing_if = "no_bytes", with = "shared_bytes")]
     pub thumbnail: Arc<Vec<u8>>,
+    /// The larger picture, which WhatsApp's media servers hold. `None` once it
+    /// is known to be gone from them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Box<DownloadableMedia>>,
 }
 
 impl LinkPreview {
@@ -100,12 +107,20 @@ impl LinkPreview {
             title,
             description,
             thumbnail: Arc::default(),
+            picture: None,
         })
     }
 
     #[must_use]
     pub fn with_thumbnail(mut self, jpeg: Option<&[u8]>) -> Self {
         self.thumbnail = card_thumbnail(jpeg);
+        self
+    }
+
+    /// The larger picture, as WhatsApp's media servers know it.
+    #[must_use]
+    pub fn with_picture(mut self, picture: Option<DownloadableMedia>) -> Self {
+        self.picture = picture.map(Box::new);
         self
     }
 
@@ -250,6 +265,25 @@ mod tests {
         let mut huge = JPEG.to_vec();
         huge.resize(MAX_CARD_THUMBNAIL_BYTES + 1, 0);
         assert_eq!(with(&huge), 0);
+    }
+
+    fn stored_picture() -> DownloadableMedia {
+        serde_json::from_value(serde_json::json!({
+            "direct_path": "/v/link-picture", "media_key": [1], "file_enc_sha256": [2],
+            "file_length": 0, "mime_type": "image/jpeg", "duration_secs": null,
+            "is_thumbnail": true, "download_type": "link_thumbnail"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_larger_picture_crosses_the_wire_and_costs_nothing_unused() {
+        let plain = LinkPreview::new("https://example.com", "t", "").unwrap();
+        let wire = serde_json::to_value(&plain).unwrap();
+        assert!(wire.get("picture").is_none());
+        let rich = plain.with_picture(Some(stored_picture()));
+        let wire = serde_json::to_string(&rich).unwrap();
+        assert_eq!(serde_json::from_str::<LinkPreview>(&wire).unwrap(), rich);
     }
 
     #[test]

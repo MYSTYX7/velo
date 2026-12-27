@@ -174,6 +174,10 @@ pub(super) fn is_disposable(key: &str) -> bool {
         && !is_staged_upload(key)
 }
 
+fn gone_key(key: &str) -> String {
+    format!("{key}-gone")
+}
+
 /// Account-bound view over the shared media cache.
 ///
 /// The physical directory remains shared, but every durable cache key created
@@ -214,6 +218,25 @@ impl AccountMedia {
     #[must_use]
     pub fn download_key(self, hash: &[u8]) -> Option<String> {
         download_key(hash).map(|key| self.key(&key))
+    }
+
+    /// Whether the servers answered before that this content is not there any
+    /// more, and no copy of it is here.
+    #[must_use]
+    pub fn is_gone(self, hash: &[u8]) -> bool {
+        self.download_key(hash)
+            .is_some_and(|key| self.has(&gone_key(&key)) && !self.has(&key))
+    }
+
+    /// Remember that the servers do not have this content any more. An entry
+    /// of the cache like the others: clearing it asks them once again.
+    pub fn remember_gone(self, epoch: usize, hash: &[u8]) {
+        let Some(key) = download_key(hash) else {
+            return;
+        };
+        if let Err(e) = self.put_since(epoch, &gone_key(&key), b"gone") {
+            log::warn!("could not remember that a picture is gone: {e}");
+        }
     }
 
     #[must_use]

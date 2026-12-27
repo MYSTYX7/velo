@@ -4,6 +4,7 @@
 //! exercises script fallback; VELO_REVIEW_MESSAGE_SCALE uses percentages.
 //! VELO_REVIEW_CARDS ends the first chat with "place", "link", or that many
 //! photos of an album.
+//! VELO_REVIEW_LINK_PICTURES gives the links of "link" their larger pictures.
 //! VELO_REVIEW_DEVICES marks what messages were sent from: `group`, `direct`,
 //! `info` for Message info, or with VELO_REVIEW_LABS the switch itself.
 use super::*;
@@ -296,7 +297,12 @@ fn seed_chats(app: &mut WhatsAppApp) {
         if i == 0
             && let Ok(mode) = std::env::var("VELO_REVIEW_CARDS")
         {
-            for msg in card_messages(&mode, &jid) {
+            for mut msg in card_messages(&mode, &jid) {
+                if std::env::var_os("VELO_REVIEW_LINK_PICTURES").is_some()
+                    && let Some(preview) = &mut msg.link_preview
+                {
+                    app.review_link_picture(preview);
+                }
                 chat.add_message(msg);
             }
         }

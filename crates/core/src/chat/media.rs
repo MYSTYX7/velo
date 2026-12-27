@@ -160,6 +160,11 @@ impl DownloadableMedia {
             && (self.is_thumbnail || (1..=CHANNEL_PREVIEW_BYTES).contains(&self.file_length))
     }
 
+    /// The picture of a link's preview: small, and fetched without asking.
+    pub fn is_link_picture(&self) -> bool {
+        self.is_thumbnail && self.download_type == DownloadMediaType::LinkThumbnail
+    }
+
     /// Identity of the bytes the downloader verifies, shared by cache lookup
     /// and writes. Missing encryption keys must not turn channel media into E2EE.
     pub fn content_hash(&self) -> &[u8] {

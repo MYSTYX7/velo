@@ -1896,7 +1896,7 @@ impl WhatsAppApp {
     }
     /// Identity tuple for a document operation; a message id alone is not
     /// unique across accounts or conversations.
-    fn account_scope(&self) -> String {
+    pub(super) fn account_scope(&self) -> String {
         format!(
             "{}|{}",
             self.account_jid.as_deref().unwrap_or(""),
@@ -3208,7 +3208,7 @@ fn say_if_document_current(
 }
 
 /// Compare the epoch and known account identity; an unset identity may hydrate within its epoch.
-fn document_state_matches(
+pub(super) fn document_state_matches(
     current_generation: u64,
     current_account: &str,
     expected_generation: u64,
@@ -3257,6 +3257,25 @@ async fn hand_to_user(
     } else {
         write()
     }
+}
+
+/// Whether these bytes begin like a picture. The ones that do not would leave
+/// an empty place where one is announced.
+pub(super) fn has_a_size(bytes: &[u8]) -> bool {
+    image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .is_ok_and(|reader| reader.into_dimensions().is_ok())
+}
+
+pub(super) fn retained_picture(bytes: &[u8]) -> RetainedImage {
+    let format = if bytes.starts_with(b"\x89PNG") {
+        gpui::ImageFormat::Png
+    } else if bytes.starts_with(b"RIFF") {
+        gpui::ImageFormat::Webp
+    } else {
+        gpui::ImageFormat::Jpeg
+    };
+    RetainedImage::new(Image::from_bytes(format, bytes.to_vec()))
 }
 
 #[cfg(test)]
