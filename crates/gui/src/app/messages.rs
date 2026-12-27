@@ -532,7 +532,7 @@ mod tests {
                         is_own_number: false,
                         quoted_sender_is_self: false,
                         starts_run: true,
-                        sender_picture: None,
+                        picture_place: None,
                         ends_run: true,
                         meets_above: false,
                         meets_below: false,

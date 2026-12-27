@@ -26,6 +26,7 @@ use crate::app::{MessageListCache, TimelineItem, WhatsAppApp};
 use crate::components::message_bubble::render_encryption_notice;
 use crate::components::message_bubble::{Album, AlbumTile, AudioProgress, BubbleProps};
 use crate::components::parts;
+use crate::components::run_pictures::{self, PicturePlace};
 use crate::components::{Avatar, BubbleText, EmptyState, ProductIcon, render_message_bubble};
 use crate::responsive::ResponsiveLayout;
 use crate::theme::{ActiveProductTheme as _, Metrics};
@@ -184,6 +185,15 @@ pub fn render_message_list(
     let newest_row = items
         .iter()
         .rposition(|item| matches!(item, TimelineItem::Message { .. }));
+    let sender_pictures = is_group.then(|| {
+        run_pictures::layer(
+            &cache,
+            state.clone(),
+            entity.clone(),
+            layout.conversation_gap() + underlap,
+            metrics.avatar_inline(),
+        )
+    });
 
     div()
         .flex_1()
@@ -261,7 +271,13 @@ pub fn render_message_list(
                     _ => Vec::new(),
                 };
                 let is_date = matches!(items.get(ix), Some(TimelineItem::DateDivider(_)));
+                let picture_place = is_group
+                    .then(|| {
+                        run_pictures::place_in(ix, &items, &messages, &ids, &chat_jid, &entity, cx)
+                    })
+                    .flatten();
                 div()
+                    .relative()
                     .w_full()
                     .px(gutter)
                     .when(is_date, |element| {
@@ -291,16 +307,20 @@ pub fn render_message_list(
                         &chat_jid,
                         is_group,
                         is_own_number,
+                        picture_place.clone(),
                         layout,
                         metrics,
                         cx,
                     ))
+                    .children(picture_place.map(PicturePlace::measured))
                     .into_any_element()
             })
             .size_full()
             .pt(layout.conversation_gap())
             .pb(layout.conversation_gap() + underlap),
         )
+        // After the rows, to stand where this frame laid them out.
+        .children(sender_pictures)
         // A conversation scrolls as much as the sidebar does and said so with
         // nothing: how far back a reader is in a history that keeps growing
         // upwards as they page through it is exactly what a scrollbar is for.
@@ -441,6 +461,7 @@ fn render_row(
     chat_jid: &SharedString,
     is_group: bool,
     is_own_number: bool,
+    picture_place: Option<PicturePlace>,
     layout: ResponsiveLayout,
     metrics: Metrics,
     cx: &mut App,
@@ -496,9 +517,7 @@ fn render_row(
                 request_media(photo, chat_jid, entity, cx);
             }
 
-            // The rows that draw an avatar: see `render_message_bubble`.
-            let shows_sender = is_group && *starts_run && !msg.is_from_me && msg.system.is_none();
-            if shows_sender {
+            if picture_place.is_some() {
                 ask_for_people(entity, [&msg.sender], cx);
             }
 
@@ -589,9 +608,7 @@ fn render_row(
                     .as_ref()
                     .is_some_and(|quote| quote.sender == "Me" || app.is_own_number(&quote.sender)),
                 starts_run: *starts_run,
-                sender_picture: shows_sender
-                    .then(|| app.person_picture(&msg.sender))
-                    .flatten(),
+                picture_place,
                 ends_run: *ends_run,
                 meets_above: *meets_above,
                 meets_below: *meets_below,

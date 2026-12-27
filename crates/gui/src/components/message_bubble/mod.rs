@@ -56,9 +56,8 @@ use crate::app::{
     can_delete_sent,
 };
 use crate::components::{emoji_only, parts};
-use crate::components::{
-    Avatar, BubbleText, ProductIcon, bubble_status_ticks, picture_status_ticks, render_rich_text,
-};
+use crate::components::run_pictures::{PicturePlace, picture_room};
+use crate::components::{BubbleText, ProductIcon, bubble_status_ticks, picture_status_ticks, render_rich_text};
 use crate::responsive::ResponsiveLayout;
 use crate::theme::{ActiveProductTheme as _, Metrics};
 use crate::utils::format_time_local;
@@ -95,10 +94,11 @@ pub struct BubbleProps {
     /// First message of a run by this author, which is what earns the sender
     /// name.
     pub starts_run: bool,
-    /// The sender's picture, by its avatar cache key.
-    pub sender_picture: Option<String>,
-    /// Last message of a run by this author, which in a group has the sender's
-    /// picture.
+    /// Told where the row keeps room for the sender's picture, which
+    /// `run_pictures` draws.
+    pub picture_place: Option<PicturePlace>,
+    /// Last message of a run by this author, which is the bubble that keeps
+    /// the tight authored corner.
     pub ends_run: bool,
     /// Whether the bubble meets another of its run above or below. There the
     /// gap is narrow and the corners are tight.
@@ -380,20 +380,7 @@ pub fn render_message_bubble(
             )
         })
         .when(group_avatar, |el| {
-            el.child(if props.ends_run {
-                Avatar::new(
-                    message.sender.clone(),
-                    message.author_label().as_ref(),
-                    metrics.avatar_inline(),
-                )
-                .picture(props.sender_picture, None)
-                .into_any_element()
-            } else {
-                div()
-                    .size(metrics.avatar_inline())
-                    .flex_shrink_0()
-                    .into_any_element()
-            })
+            el.child(picture_room(props.picture_place, metrics))
         })
         .pt(if props.meets_above {
             metrics.bubble_gap_grouped()

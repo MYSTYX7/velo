@@ -16,6 +16,12 @@ Everything here is about right-to-left text (Arabic, Hebrew, Urdu, Persian):
 - src/elements/text.rs and src/fast/ remember the alignment, so a click on
   right-aligned text finds the character under the pointer.
 
+Knowing where the rows of a list were painted:
+
+- src/elements/list.rs has `ListState::placed_items`, the rows in the viewport
+  with the places the last layout gave them, also while the list rests at its
+  end. The sender's picture beside a run of messages is placed by it.
+
 vendor/gpui-fast-windows places each DirectWrite run where DirectWrite says.
 When upgrading, run the tests in bidi.rs and Velo's right-to-left tests on
 Windows, macOS and Linux.
