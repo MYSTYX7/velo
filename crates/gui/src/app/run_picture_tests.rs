@@ -348,6 +348,7 @@ fn a_row_that_grows_and_a_smaller_window_move_it_at_once(cx: &mut gpui::TestAppC
 fn selecting_leaves_the_picture_at_its_messages(cx: &mut gpui::TestAppContext) {
     let mut chat = open(cx, true, &[(BEN, 1), (ANA, 1), (ANA, 2)]);
     let before = *chat.pictures().last().unwrap();
+    let original = chat.bounds("msg-m2".into()).unwrap();
     let app = chat.app.clone();
     app.update(&mut chat.cx, |app, cx| {
         app.toggle_selection(fixtures::GROUP, "m1", cx)
@@ -355,7 +356,19 @@ fn selecting_leaves_the_picture_at_its_messages(cx: &mut gpui::TestAppContext) {
     chat.settle();
     let after = *chat.pictures().last().unwrap();
     let bubble = chat.bounds("msg-m2".into()).unwrap();
-    assert_eq!(after, before);
+    // The selection circle takes a column on the left. The picture must
+    // follow the bubble horizontally without changing its vertical anchor.
+    assert_eq!(after.size, before.size);
+    assert_eq!(after.top(), before.top());
+    assert!(after.left() > before.left());
+    assert!(is_near(
+        after.left() - before.left(),
+        bubble.left() - original.left()
+    ));
     assert!(after.right() < bubble.left());
     assert_eq!(after.bottom(), bubble.bottom());
+    app.update(&mut chat.cx, |app, cx| assert!(app.cancel_selection(cx)));
+    chat.settle();
+    assert_eq!(*chat.pictures().last().unwrap(), before);
+    assert_eq!(chat.bounds("msg-m2".into()).unwrap(), original);
 }
