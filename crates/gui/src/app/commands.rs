@@ -274,7 +274,7 @@ impl WhatsAppApp {
         else {
             return;
         };
-        self.jump_to_message(&target, cx);
+        self.point_out_message(&target, cx);
         cx.notify();
     }
 

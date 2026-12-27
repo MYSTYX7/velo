@@ -10,6 +10,35 @@ pub struct SetPin {
 
 impl WhatsAppApp {
     pub(crate) fn reveal_pinned_message(&mut self, jid: &str, id: &str, cx: &mut Context<Self>) {
+        self.reveal_message(jid, id, "This pinned message is unavailable.", cx);
+    }
+
+    /// Go to the message a reply answers, which can be older than what is
+    /// loaded.
+    pub(crate) fn reveal_quoted_message(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(chat) = self.selected_chat_data() else {
+            return;
+        };
+        // Its place is still in the chat after it was deleted.
+        if chat.messages.iter().any(|message| message.id == id) {
+            self.point_out_message(id, cx);
+            return;
+        }
+        let Some(jid) = self.selected_destination_jid() else {
+            return;
+        };
+        self.reveal_message(&jid, id, "This message is not on this computer.", cx);
+    }
+
+    /// Scroll to a message, loading it first when it has to be. `missing` is
+    /// said when it cannot be found.
+    fn reveal_message(
+        &mut self,
+        jid: &str,
+        id: &str,
+        missing: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         if self.selected_destination_jid().as_deref() != Some(jid) {
             return;
         }
@@ -18,7 +47,7 @@ impl WhatsAppApp {
                 .iter()
                 .any(|message| message.id == id && !message.revoked)
         }) {
-            self.jump_to_message(id, cx);
+            self.point_out_message(id, cx);
             return;
         }
         let Some(client) = &self.client else {
@@ -57,11 +86,7 @@ impl WhatsAppApp {
                     cx.notify();
                 } else {
                     app.global_search.pending_jump = None;
-                    app.notify_user(
-                        "This pinned message is unavailable.",
-                        notices::Tone::Problem,
-                        cx,
-                    );
+                    app.notify_user(missing, notices::Tone::Problem, cx);
                 }
             });
         })

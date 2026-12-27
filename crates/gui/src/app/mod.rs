@@ -842,6 +842,8 @@ pub struct WhatsAppApp {
     backdrop: crate::platform::backdrop::Backdrop,
     pub(crate) arrivals: crate::motion::Arrivals,
     pub(crate) reaction_arrivals: crate::motion::Arrivals,
+    /// The message a jump just led to: its chat, its id, and when.
+    pub(crate) pointed_out: Option<(String, String, wacore::time::Instant)>,
     pub(crate) rail_motion: crate::motion::LayoutSpring,
     pub(crate) shared_files_filter: crate::views::shared_files::Filter,
     pub(crate) shared_files_sort: crate::views::shared_files::Sort,
@@ -1860,6 +1862,7 @@ impl WhatsAppApp {
             rail_motion: Default::default(),
             arrivals: Default::default(),
             reaction_arrivals: Default::default(),
+            pointed_out: None,
             shared_files_filter: Default::default(),
             shared_files_sort: Default::default(),
             global_search: Default::default(),
@@ -3310,6 +3313,7 @@ impl WhatsAppApp {
         self.chats.clear();
         self.arrivals = Default::default();
         self.reaction_arrivals = Default::default();
+        self.pointed_out = None;
         self.collapsed_communities.clear();
         self.selected_chat = None;
         self.visible_chat = None;

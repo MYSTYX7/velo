@@ -96,6 +96,11 @@ pub const SWAP: Duration = Duration::from_millis(120);
 /// One in-and-out of the typing pulse.
 pub const BREATH: Duration = Duration::from_millis(1400);
 
+/// How long the message a jump led to stays marked. Not scaled by
+/// [`duration`]: without motion the mark holds still and then goes, and it
+/// has to be there long enough to be found.
+pub const POINT_OUT: Duration = Duration::from_millis(1800);
+
 /// How recent a message has to be for its row to animate in.
 ///
 /// The list mounts rows as they scroll into view, and an animation keyed to
@@ -370,6 +375,40 @@ pub(crate) fn message_in<E: IntoElement + Styled + 'static>(
         .into_any_element()
 }
 
+/// How strong the mark on a message is, `t` of the way through
+/// [`POINT_OUT`]: it holds, and then fades once.
+fn mark_strength(t: f32) -> f32 {
+    const HOLD: f32 = 0.4;
+    let fading = ((t - HOLD) / (1. - HOLD)).clamp(0., 1.);
+    1. - fading * fading * (3. - 2. * fading)
+}
+
+/// Mark the row a jump led to, so the eye does not have to look for it.
+///
+/// `mark` is laid over the row rather than put around it: the row keeps its
+/// height, its element ids and its clicks. `at` is when the jump happened, so
+/// a row that is drawn again carries on where it was.
+pub(crate) fn pointed_out<E: IntoElement + Styled + 'static>(
+    mark: E,
+    id: impl Into<ElementId>,
+    at: wacore::time::Instant,
+    still: bool,
+) -> gpui::AnyElement {
+    let remaining = POINT_OUT.saturating_sub(at.elapsed());
+    if remaining.is_zero() {
+        return mark.opacity(0.).into_any_element();
+    }
+    if still || level() == MotionLevel::Off {
+        return mark.into_any_element();
+    }
+    mark.with_animation(id, Animation::new(remaining), move |el, _| {
+        el.opacity(mark_strength(
+            at.elapsed().as_secs_f32() / POINT_OUT.as_secs_f32(),
+        ))
+    })
+    .into_any_element()
+}
+
 /// Fade in while rising `distance` into place.
 pub fn rise_in<E>(element: E, id: impl Into<ElementId>, distance: Pixels) -> impl IntoElement
 where
@@ -506,6 +545,15 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mark_holds_and_then_fades_once() {
+        assert_eq!(mark_strength(0.), 1.);
+        assert_eq!(mark_strength(0.4), 1.);
+        assert!(mark_strength(1.) < 0.001);
+        let steps: Vec<f32> = (0..=20).map(|i| mark_strength(i as f32 / 20.)).collect();
+        assert!(steps.is_sorted_by(|a, b| a >= b));
+    }
 
     #[test]
     fn off_and_minimal_have_no_loop_or_cascade() {

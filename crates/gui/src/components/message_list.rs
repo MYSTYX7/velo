@@ -580,6 +580,30 @@ fn render_row(
                 });
             }
             let app = entity.read(cx);
+            let pointed_out = app.pointed_out.as_ref().and_then(|(chat, id, at)| {
+                (chat == chat_jid.as_ref()
+                    && (id == message_id || photos().any(|photo| photo.id == *id)))
+                .then_some(*at)
+            });
+            let bubble = match pointed_out {
+                Some(at) => div()
+                    .relative()
+                    .w_full()
+                    .child(bubble)
+                    .child(crate::motion::pointed_out(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(metrics.radius_lg())
+                            .bg(cx.theme().primary.opacity(0.2))
+                            .debug_selector(|| "pointed-out".into()),
+                        gpui::ElementId::Name(format!("point-out-{message_id}").into()),
+                        at,
+                        cx.reduce_motion(),
+                    ))
+                    .into_any_element(),
+                None => bubble.into_any_element(),
+            };
             if !cx.reduce_motion()
                 && let Some(at) = app.arrivals.start(chat_jid, message_id)
             {
