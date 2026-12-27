@@ -5,6 +5,12 @@ Every release, newest first. The full notes, with downloads, are on the
 
 ## 1.8.0 (unreleased)
 
+- Invite links use stricter route matching, the macOS Apple Event direct object and explicit deadlines for previews and joins. The window wakes when a link arrives instead of polling every 700 ms. Follow-up to #29.
+- Channel operations check for a newsletter address. Channel preview and history timeouts use the shared desktop and browser timer.
+- Windows unattended setup leaves startup and desktop shortcut preferences alone. Delayed removal no longer recursively deletes the installation directory.
+- Missing link pictures now have a separate 256-entry cache bound. See [measurements](docs/benchmarks.md).
+- Update the window and daemon together. The IPC protocol is now version 59.
+
 - Status rings show up to 24 segments. The viewer shows the exact position in a series and supports all four arrow keys. (#44)
 - Recent and Favourites in the sticker picker use loaded chat media. Hidden chats and Status posts stay out of these shelves. The picker skips tile animations when motion is reduced. (#44)
 - Choose up to five chats and forward selected messages with an optional note. Check the message and chat counts before sending. Thanks to @yugdabgar21. (#98)
@@ -36,12 +42,12 @@ Every release, newest first. The full notes, with downloads, are on the
 - Any theme can have a see-through window on Windows, macOS and KDE. It is off by default. Thanks to @wachi35676. (#66)
 - The accent colour can follow the one you chose in Windows or macOS. Thanks to @wachi35676. (#63)
 - A new Labs switch shows whether a message was sent from Android, an Apple device or a computer. It can be wrong, so it is off by default. Thanks to @wachi35676. (#71)
-- Group calls stop ringing once they are over. (#41)
-- Sound stickers play when you tap them. (#39)
+- Handle group call cancellation to stop stale ringing. Real-device confirmation pending. (#41)
+- Added tap-to-play handling for sound stickers. Real-device confirmation pending. (#39)
 - Close a chat from its menu. (#49)
 - The emoji picker fills its width. (#44)
 - Updates show their download progress and can be cancelled. Thanks to @yugdabgar21. (#40)
-- On Windows, Velo starts on a PC that has never had Microsoft's Visual C++ runtime installed. Before, it stopped with "VCRUNTIME140.dll was not found".
+- Windows packaging checks the executables for direct Visual C++ redistributable imports. A clean Windows VM without the runtime still needs verification.
 
 ## 1.7.2
 

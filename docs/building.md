@@ -1,5 +1,7 @@
 # Building & verifying
 
+For desktop release checks, see [Release verification](release-verification.md). For synthetic performance tests, see [Benchmarks](benchmarks.md).
+
 Native builds, ordinary WASM tests and repository tooling use Rust 1.100.0,
 pinned in `rust-toolchain.toml` and CI. The workspace and example compiler
 floor and library MSRV check use the same version. Shared-memory WASM builds

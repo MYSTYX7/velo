@@ -1,6 +1,6 @@
 # Contributing to Velo
 
-Thanks for wanting to help. Velo is a native WhatsApp client for Windows, written in Rust and drawn on the GPU with GPUI. It exists to be fast and light, and contributions of every size are welcome: a typo fix, a bug report, a translation or a whole feature.
+Thanks for wanting to help. Velo is a native WhatsApp client for Windows, Linux and Apple Silicon Macs, written in Rust and drawn on the GPU with GPUI. It exists to be fast and light, and contributions of every size are welcome: a typo fix, a bug report, a translation or a whole feature.
 
 ## Ways to help
 
@@ -13,7 +13,7 @@ For anything big (a new screen, a protocol change, a new dependency), open an is
 
 ## Set up
 
-You need:
+Read [the build guide](docs/building.md) for platform requirements and the separate web toolchain. For native development you need
 
 - **Rust.** The version is pinned in `rust-toolchain.toml`, so `rustup` installs the right one on its own.
 - **On Windows, the MSVC build tools** (Visual Studio Build Tools with "Desktop development with C++").
@@ -22,7 +22,7 @@ You need:
 ```bash
 git clone https://github.com/Ruchin-Audichya/velo
 cd velo
-cargo build
+cargo build --locked
 ./target/debug/velo
 ```
 
@@ -59,7 +59,7 @@ Start with [docs/engineering-rules.md](docs/engineering-rules.md). It is short a
 
 ## Security
 
-Please don't report a security problem in a public issue. Email the maintainer (address on the [GitHub profile](https://github.com/Ruchin-Audichya)) and you'll get a reply.
+Please don't report a security problem in a public issue. Follow [the private reporting guidance](SECURITY.md).
 
 ## Licence
 

@@ -1,0 +1,81 @@
+# Velo 1.8 measurements
+
+Windows 11 Home build 26300, Core i5-11300H (8 logical processors), 16 GB RAM, x64 MSVC Rust 1.100.0. Measurements use synthetic inputs. A MiB is 1,048,576 bytes.
+
+## Window memory and CPU
+
+Four pairs of fresh test processes per scene. Each pair reverses the previous pair's order, beginning with d013c03. All runs are included. The two revisions bracket the invite and installer changes. The window fixture does not start the daemon or the OS link listener. It cannot measure the benefit of eliminating polling.
+
+| Scene | Commit | Private MiB | Working set MiB | Peak working set MiB | Process CPU ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Group | d013c03 | 96.60 | 106.43 | 110.30 | 891 |
+| Group | 483fa1e | 96.51 | 106.45 | 110.28 | 773 |
+| Photo sheet | d013c03 | 96.82 | 100.99 | 110.77 | 1,281 |
+| Photo sheet | 483fa1e | 96.82 | 101.20 | 111.10 | 1,273 |
+
+Each cell is a median at sample 12, about 12 seconds after launch. CPU is cumulative across threads, including initialization. In the group runs it ranged from 703 to 2,656 ms before and 734 to 1,938 ms after. Between samples 5 and 12 the CPU counter advanced by 0–15.625 ms in both versions. The results show similar memory use and too much variability for a CPU speedup claim. The photo sheet renders synthetic photo and video bubbles without network downloads. Neither scene measures full GPU memory.
+
+An earlier five-pair comparison at sample 10 across the sticker and Status changes gave 96.68 to 96.55 MiB private and 106.35 to 106.25 MiB working set in the same group fixture. The earlier baseline was a development build, so use the named revisions above for reproduction.
+
+### Reproduce
+
+Build each revision in its own checkout. Use PowerShell 7.4 or later and save a copy of [measure-window.ps1](measure-window.ps1) outside the checkouts. Use the unit test executable printed by Cargo, never an installed client. Run from a shell without other VELO_REVIEW options. The script gives each process a fresh temporary profile, samples once a second, and stops just that child. Its logs stay under the temporary directory.
+
+~~~powershell
+$env:CARGO_PROFILE_DEV_DEBUG = '0'
+cargo test --locked --workspace --all-features --no-run -j 2
+# Set $fixture to the absolute path of the velo-gui unit test executable.
+./measure-window.ps1 -Fixture $fixture -Mode group | Export-Csv group.csv -Append
+./measure-window.ps1 -Fixture $fixture -Mode photos | Export-Csv photos.csv -Append
+~~~
+
+The fixture uses the passive GPUI window, 1140 × 704 logical units, synthetic conversations, default font and no account. To repeat the two scenes, run all group pairs first and all photo pairs second. Use a separate output file per revision or keep distinct executable names.
+
+## Link preview cache
+
+Compare 258b2fb and afcc68f in crates/gui/src/app/link_pictures.rs. Five alternating fresh processes per revision, compiled with rustc -O. The isolated harness uses the same cache insertion and retry functions with an unused reference-counted byte vector in place of a retained image. Insert 10,000 distinct keys, each the letter d, a hyphen and a zero-padded 32-digit hexadecimal counter starting at zero. Mark each Waiting then Failed with gone set to true. Invoke retry after each 100. Sample GetProcessMemoryInfo PrivateUsage immediately before the loop and again with the cache still alive.
+
+| Failed entries retained | Median private increase | Five increases in KiB |
+| ---: | ---: | --- |
+| 10,000 | 1,588 KiB | 1612, 1588, 1588, 1588, 1604 |
+| 256 | 108 KiB | 100, 108, 108, 124, 100 |
+
+That is a 93.2% smaller median increase for failed-entry bookkeeping. Successful images have a separate limit of 48. These numbers do not predict a percentage reduction for the whole application.
+
+## Timeline allocations
+
+On 483fa1e, run the same GUI test executable with the arguments below.
+
+~~~powershell
+& $fixture --ignored --nocapture frame_cost --test-threads=1
+~~~
+
+Taking the selected chat by shared reference and reading cached rows each allocated zero times for histories of 50, 500 and 5,000 messages. The by-value control made 153, 1,503 and 15,003 allocations respectively. Reusing the element IDs and parsed text of 20 visible rows also made zero allocations. These are specific cache operations, not the cost of painting a complete frame.
+
+## Replay and database checks
+
+On 483fa1e, a separate passive group run took 180 samples over 182.45 seconds. Private memory moved from 101,318,656 bytes at sample 12 to 101,167,104 at sample 180. CPU time advanced by 125 ms across that interval. This is a short idle observation.
+
+The daemon bridge replay processes 75,703 synthetic messages across 1,032 chats with no network, media or account database. Each scenario ran in a fresh all-features debug test process with allocator instrumentation. The peaks below are requested Rust heap bytes. They exclude native allocators, mapped pages and GPU memory. They must not be added to the window measurements to estimate total RAM.
+
+| Scenario | Peak bytes | Live bytes after bridge drop |
+| --- | ---: | ---: |
+| Attached | 29,769,746 | 62,729 |
+| Groups | 14,918,717 | 62,739 |
+| Read | 6,168,798 | 62,717 |
+| Headless | 14,938,062 | 62,729 |
+
+For a separate chat-store workload with 30 chats × 50 messages and 150 reactions, one run took 216.3 ms for per-message reaction lookups and 7.4 ms for per-chat lookups. Page loading took 54.3 ms per-chat in aggregate and 35.3 ms in one read. These are alternative query strategies in one debug build. No version-to-version speedup is inferred.
+
+~~~powershell
+$env:CARGO_PROFILE_DEV_DEBUG = '0'
+$env:VELO_MEMORY_REPORT = '1'
+foreach ($case in 'attached','groups','read','headless') {
+    cargo test --locked -p velo-daemon --lib --all-features -- --ignored --nocapture "account_scale_memory_$case" --test-threads=1
+}
+cargo test --locked -p velo-chat-store --all-features --test history_sync -- --ignored --nocapture history_hydration_costs
+~~~
+
+## Limits
+
+Cold and warm time to first interactive frame, sustained real chat activity, download throughput, battery use, active calls and multi-hour stability remain unverified. No comparable live workloads were run against Velo 1.7.x, WhatsApp Desktop, WhatsApp Web or other clients. For that comparison use the same test account, message and attachment set, scaling and power mode. Record all service, renderer and GPU processes separately, and report shared memory without counting it twice.

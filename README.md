@@ -7,7 +7,7 @@
 <p align="center">
   <b>WhatsApp for your desktop, built with Rust and GPUI.</b><br>
   An unofficial native client for Windows, Linux and Apple Silicon Macs.<br>
-  <a href="#install">Install</a> · <a href="#whats-new-in-172">What’s new</a> · <a href="#everything-velo-does">Features</a> · <a href="docs/building.md">Build from source</a> · <a href="https://discord.gg/BaYD2g4WCP">Discord</a>
+  <a href="#install">Install</a> · <a href="#whats-coming-in-velo-18">What’s new</a> · <a href="#everything-velo-does">Features</a> · <a href="docs/building.md">Build from source</a> · <a href="https://discord.gg/BaYD2g4WCP">Discord</a>
 </p>
 
 <p align="center">
@@ -49,6 +49,17 @@ The downloads above are for [1.7.2](https://github.com/Ruchin-Audichya/velo/rele
 Thanks to [@wachi35676](https://github.com/wachi35676) for the care that went into group conversations, polls and the details of the chat layout. [@ok-rupesh](https://github.com/ok-rupesh) made replying a double-click away and added media download controls. Thanks also to [@yugdabgar21](https://github.com/yugdabgar21) for making update progress visible and adding multi-chat forwarding. You can review up to five destinations before sending.
 
 [Full changelog](CHANGELOG.md) · [Contribute to Velo](#contribute-to-velo-)
+
+![Velo showing a group conversation, mentions and reactions](assets/readme/velo-18-group.png)
+
+<details>
+<summary>Open the sticker picker</summary>
+
+![Sticker tabs, search, Recent and Favourites in Velo](assets/readme/velo-18-stickers.png)
+
+</details>
+
+Both screenshots show Velo’s Windows GPUI preview with synthetic conversations.
 
 ## Highlights
 
@@ -95,26 +106,13 @@ Plus **हिन्दी**, a native **Mac app** for Apple Silicon, and phone n
 
 > **Velo Labs is experimental.** Its switches change how Velo behaves on WhatsApp's network and may stop working at any time. They only affect Velo, not your phone, and every one is off until you turn it on.
 
-## Why Velo?
+## Performance
 
-**WhatsApp Web** lives in a browser tab, somewhere between tab #14 and tab #31, one accidental Ctrl+W away from vanishing. **WhatsApp Desktop** is that same web page in an app costume: slow to open, hungry for memory, and fond of logging you out.
+Velo draws the window with GPUI and keeps the linked session in a separate background process. Closing the window leaves the service running for notifications and calls.
 
-Velo is a **real desktop app**. It links to your phone exactly like WhatsApp Web, with a QR code, and then it simply works: it opens in a blink, stays light, and keeps delivering messages and calls from the tray when the window is closed.
+In a Windows stress test with 10,000 failed link previews, bounding the cache reduced the median private memory allocated during the test from **1,588 KiB to 108 KiB**. In a separate synthetic group chat the window stayed around **97 MiB** of private memory across the sticker and Status changes. A linked account, media playback and the background service will use additional memory.
 
-| | Official WhatsApp app | **Velo** |
-|-|-|-|
-| What it is | WhatsApp Web inside a browser engine | A native app: Rust, drawn on the GPU |
-| Memory when idle | ~1,053 MB across 8 processes | **~136 MB across 2 processes** |
-| Opens in | not measured | **~0.2 s** |
-| Download | Microsoft Store only | **~35 MB, no admin needed** |
-| Linux | no app | **.deb, .rpm, Arch and portable** |
-| Hindi interface | yes | **yes** |
-| Hide online, freeze last seen, view deleted messages | no | **yes, in Velo Labs** |
-| 29 themes and a command palette | no | **yes** |
-| Schedule messages | no | **yes** |
-| Photo preview before downloading | no | **yes** |
-
-<sub>Memory measured with Task Manager on the same laptop and account, both apps idle on the chat list (Intel i5-11300H, Windows 11). Your numbers will vary.</sub>
+[Read the measurements, workload definitions and limitations](docs/benchmarks.md). No comparable measurements of WhatsApp Desktop or Web are available for this release.
 
 ## Everything Velo does
 
@@ -143,7 +141,7 @@ Document, Photos & videos, Camera, Audio, Contact, Poll and New sticker, in What
 <img src="assets/readme/photo.svg" width="36" align="left" alt="">
 
 **Edit photos before sending**<br>
-Rotate, crop to Square, 4:5 or 16:9, add a caption, and send in **Standard or HD**. GIFs and short videos loop, and any image becomes a sticker.
+Rotate, crop to Square, 4:5 or 16:9, add a caption, and send in **Standard or HD**. Attach a GIF or looping video, or make a sticker from an image.
 
 </td>
 <td valign="top">
@@ -169,7 +167,7 @@ Ask a question with up to 12 options, single or multiple choice, and vote on pol
 <img src="assets/readme/sticker.svg" width="36" align="left" alt="">
 
 **Sticker Hub**<br>
-60 original stickers built in (Hinglish, English and memes), plus your own: add packs from `.wastickers` or `.zip` files, pictures, or a link. Emoji, Stickers and GIFs tabs with search.
+60 original stickers built in (Hinglish, English and memes), plus your own: add packs from `.wastickers` or `.zip` files, pictures, or a link. Search stickers by mood or emoji. The GIF tab reuses GIFs from loaded conversations. There is no external GIF search.
 
 </td>
 </tr>
@@ -285,12 +283,15 @@ Record and play on whatever microphone and speakers actually work, your choice i
 
 ## Install
 
+Use the [published GitHub packages](https://github.com/Ruchin-Audichya/velo/releases/latest). [WinGet validation](https://github.com/microsoft/winget-pkgs/pull/483644) is pending. For help with permissions, missing messages or upgrades, see [troubleshooting](docs/desktop-support.md).
+
+
 ### Windows
 
 1. Download **[Velo-Setup-1.7.2-x64.exe](https://github.com/Ruchin-Audichya/velo/releases/download/v1.7.2/Velo-Setup-1.7.2-x64.exe)** and run it. It installs just for you, with no administrator prompt.
 2. Open Velo, then on your phone go to **WhatsApp → Settings → Linked devices → Link a device** and scan the QR code.
 
-That's it: your chats appear and you're in. Prefer no installer? Use the **portable zip** from the [release page](https://github.com/Ruchin-Audichya/velo/releases/latest) and run `velo.exe`.
+Allow time for your linked history to sync. Prefer no installer? Use the **portable zip** from the [release page](https://github.com/Ruchin-Audichya/velo/releases/latest) and run `velo.exe`.
 
 Or install and update with **[Scoop](https://github.com/Ruchin-Audichya/scoop-velo)**:
 
@@ -299,11 +300,11 @@ scoop bucket add velo https://github.com/Ruchin-Audichya/scoop-velo
 scoop install velo
 ```
 
-> **About the Windows warning.** Velo isn't code-signed yet (certificates cost money, and Velo is free), so SmartScreen may show a notice the first time, and PCs with **Smart App Control** turned on won't run it. Every release lists SHA-256 checksums so you can verify your download.
+> **About the Windows warning.** The Windows installer is unsigned. SmartScreen or local policy may restrict it. Compare its SHA-256 with the checksum on the release page and follow your organization’s software policy.
 
 ### Linux
 
-Tested on **Ubuntu 22.04 and 24.04, Debian 12, Fedora and Arch Linux**, with in-app updates, notification sounds, ringing calls and start at sign-in. Arch Linux packaging (`.pkg.tar.zst` and `PKGBUILD`) and in-app `pacman` updates were verified on `archlinux:latest` in CI (run `50640718156`); release `.pkg.tar.zst` assets ship starting after `1.7.0`. A few Windows-only extras (the notification self-check) are listed in [docs/capabilities.md](docs/capabilities.md).
+Packages target Ubuntu 22.04 and 24.04, Debian 12, Fedora and Arch Linux. The [Linux workflow](.github/workflows/linux-packages.yml) checks installation and startup on disposable systems. See [platform capabilities](docs/capabilities.md) for desktop-specific features.
 
 ```bash
 # Ubuntu, Debian, Linux Mint, Pop!_OS
@@ -340,7 +341,7 @@ Or install and upgrade with **[Homebrew](https://github.com/Ruchin-Audichya/home
 brew install --cask Ruchin-Audichya/velo/velo
 ```
 
-> Velo isn't notarised by Apple yet, so macOS may block it the first time. Open **System Settings → Privacy & Security**, choose **Open Anyway** and confirm. After that it opens normally.
+> The app is signed ad hoc and is not notarised by Apple. Check your Mac’s software policy before installing.
 
 ### Updating and removing
 
@@ -356,6 +357,13 @@ Velo is an unofficial linked device. It is independent of WhatsApp and Meta. Usi
 - **Protect your device.** The background service stores your linked session and chat history on this computer. Review linked devices on your phone and unlink computers you no longer use.
 - **Choose how previews work.** When you type a link, Velo may contact that site to generate a preview. Turn this off in Settings → Privacy. For received links, larger preview pictures come from WhatsApp’s media servers.
 - **Voice typing runs locally.** The first use requires a model download. Update checks also contact GitHub.
+
+## Known limitations
+
+- One linked account per profile. Community announcement replies can appear in the main timeline ([#37](https://github.com/Ruchin-Audichya/velo/issues/37)).
+- Linked-device history can be incomplete, including older poll votes. Check your phone before assuming a message has been lost.
+- Calls are in beta. Camera quality and audio routing depend on OS permissions, devices and the negotiated connection.
+- Recent stickers and GIFs depend on media loaded in this window. Velo does not import your phone’s sticker library.
 
 ## How it works
 
@@ -465,10 +473,10 @@ The full guide, with the house rules that keep the code tidy, is in **[CONTRIBUT
 No. Velo is an independent project and isn't affiliated with, endorsed by or sponsored by WhatsApp LLC or Meta Platforms, Inc. "WhatsApp" is their trademark, used only to say what Velo connects to.
 
 **Does my phone need to stay online?**
-No. Like WhatsApp Web, Velo keeps working when your phone is off, for up to about two weeks.
+After linking, Velo can work while your phone is offline. WhatsApp can expire inactive linked devices.
 
 **Can I use it on more than one computer?**
-Yes. Each computer is its own linked device, up to WhatsApp's limit of four.
+Yes. Each computer counts toward the linked-device limit shown on your phone.
 
 **What about Mac?**
 Yes, on Apple Silicon (M1 and later): see [Install → Mac](#mac-apple-silicon). It isn't notarised yet and doesn't update itself yet; [help is welcome](#contribute-to-velo-).
@@ -477,11 +485,11 @@ Yes, on Apple Silicon (M1 and later): see [Install → Mac](#mac-apple-silicon).
 It's short for *velocity*. Also, all the good names were taken by companies with lawyers.
 
 **I found a bug.**
-Of course you did. Please [open an issue](https://github.com/Ruchin-Audichya/velo/issues/new/choose) and say what you did, what you expected and what happened. If you'd rather just talk it through, come to the [Velo Discord](https://discord.gg/BaYD2g4WCP).
+Please [open an issue](https://github.com/Ruchin-Audichya/velo/issues/new/choose) and say what you did, what you expected and what happened. If you'd rather just talk it through, come to the [Velo Discord](https://discord.gg/BaYD2g4WCP).
 
 ## Credits
 
-Velo grew from **[oxidezap/client](https://github.com/oxidezap/client)** by João Lucas de Oliveira Lopes and contributors, and stands on **[whatsapp-rust](https://github.com/oxidezap/whatsapp-rust)**, **[GPUI](https://github.com/zed-industries/zed)** and **[gpui-kit](https://github.com/longbridge/gpui-kit)**. Velo adds the redesign, the logo, the features above, the installers and a great deal of polish. Everything is MIT-licensed; the licences of all 700-odd libraries inside are in [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt).
+Velo grew from **[oxidezap/client](https://github.com/oxidezap/client)** by João Lucas de Oliveira Lopes and contributors, and stands on **[whatsapp-rust](https://github.com/oxidezap/whatsapp-rust)**, **[GPUI](https://github.com/zed-industries/zed)** and **[gpui-kit](https://github.com/longbridge/gpui-kit)**. Velo adds the redesign, the logo, the features above, the installers and a great deal of polish. Velo uses the [MIT license](LICENSE). Dependencies have their own [third-party notices](THIRD-PARTY-NOTICES.txt).
 
 ---
 
