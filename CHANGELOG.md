@@ -3,7 +3,16 @@
 Every release, newest first. The full notes, with downloads, are on the
 [releases page](https://github.com/Ruchin-Audichya/velo/releases).
 
-## Unreleased
+## 1.8.0 (unreleased)
+
+- Forward a selection of messages to several chats with an optional note. Thanks to @yugdabgar21. (#98)
+- An @ marks unread mentions and replies in groups. Thanks to @wachi35676. (#94)
+- The chat list fills narrow windows and shows document names and call icons. Quick search fits short windows, and the scrollbar stops above the composer. (#76, #81, #82, #84, #85)
+- Select messages in the chat header. Long notices wrap and can be dismissed. Dialogs and settings use consistent spacing. (#80, #83, #86, #87, #88)
+- Quoted replies highlight their original message. The floating date avoids the date divider, and the jump button stays clear of read receipts. (#90, #91, #92)
+- One to three emoji appear larger. Photos and videos have even borders, and group pictures stay visible while scrolling. (#74, #75, #97)
+- Multi-word mentions keep their full highlight. Polls can be sent with multiple answers. (#78, #79)
+- Velo follows the phone’s archive settings and can load larger link preview images from WhatsApp. (#89, #96)
 
 - Voice typing. Press the new icon beside the message box and speak, and your words appear as you say them. Press Enter to finish, read it over, then send. Escape takes the words back.
 - Your voice is turned into text on your own computer and is not sent anywhere. The first use downloads a voice model of about 560 MB. Pick your language there or in Settings → Audio & video, where you can also remove the model.

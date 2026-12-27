@@ -35,37 +35,18 @@
 
 ---
 
-## What's new in 1.7.2
+## What's coming in Velo 1.8
 
-**Calls that hear you, and Arabic that reads right.** A brief audio glitch could switch your microphone off for the rest of a call. That's fixed, and the call screen is new.
+The downloads above are for [1.7.2](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.7.2), the latest published version. To try 1.8 before release, [build from source](docs/building.md).
 
-| | What you get |
-| --- | --- |
-| **New call screen** | Camera, microphone, speaker and end call in one row, in voice and video calls. |
-| **Choose your devices** | Pick a microphone and speaker while it rings or mid-call, and test the speaker from the same menu. |
-| **Know you're heard** | Live bars show what your microphone picks up. If it stays silent, Velo says so and offers another one. |
-| **Right-to-left text** | Arabic, Hebrew, Urdu and Persian read in the right order, with numbers, links and English mixed in. |
-| **Group mentions** | Type **@** to mention someone, or **@all** for everyone. |
-| **Invite links** | Open group and channel invite links in Velo. |
+- **Catch up in a group.** Click a quoted reply to highlight the original message. See who reacted, who voted in a poll and who read your message. Group ticks turn blue when everyone has read it.
+- **Read more comfortably.** Photos arrive in albums, a short string of emoji gets room of its own, and the sender’s picture stays in sight as you scroll. In a narrow window the chat list fills the available space.
+- **Write or dictate.** Double-click beside a message to reply. Voice typing turns speech into an editable draft on your computer. The first use downloads a model of about 560 MB.
+- **Make Velo yours.** Choose a doodle wallpaper, try a translucent window, or follow the system accent colour on Windows and macOS. Settings switches are easier to see when turned off.
 
-**Already using Velo?** Windows and Linux offer the update inside the app, and you choose when to install it. On a Mac, replace Velo in Applications using the new disk image. You stay signed in, and **What's new** is always in Advanced settings.
+Thanks to [@wachi35676](https://github.com/wachi35676) for the care that went into group conversations, polls and the details of the chat layout. [@ok-rupesh](https://github.com/ok-rupesh) made replying a double-click away and added media download controls. Thanks also to [@yugdabgar21](https://github.com/yugdabgar21) for making update progress visible and letting you forward a selection of messages to several chats at once.
 
-[Release notes and downloads](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.7.2) · [Full changelog](CHANGELOG.md)
-
-### Coming in 1.7.3
-
-Finished and in the code already, so you can try it today by [building from source](docs/building.md).
-
-| | What you'll get |
-| --- | --- |
-| **Voice typing** | Speak and your words turn into text on your own computer. Nothing is sent anywhere. |
-| **Albums, links and places** | Photos sent together sit in one grid, links show a preview, and locations show as a card. |
-| **See who** | Who reacted, who voted in a poll, who has seen your message, and a face beside each person in a group. |
-| **A new look, if you want it** | Doodle wallpapers, see-through windows in any theme, and your computer's own accent colour. |
-| **Tidier chats** | Messages sent in a row read as one group, and replies quote clearly. Double-click beside a message to reply. |
-| **Fixes** | Velo starts on Windows PCs without the Visual C++ runtime, group calls stop ringing when they end, and group ticks turn blue only when everyone has read. |
-
-Much of this comes from people who sent a pull request: [@wachi35676](https://github.com/wachi35676), [@ok-rupesh](https://github.com/ok-rupesh) and [@yugdabgar21](https://github.com/yugdabgar21). Thank you! [Yours could be next](#contribute-to-velo-).
+[Full changelog](CHANGELOG.md) · [Contribute to Velo](#contribute-to-velo-)
 
 ## Highlights
 

@@ -55,9 +55,11 @@ use crate::app::{
     ReplyToMessage, RetryMessage, SelectMessage, ToggleStarredMessage, WhatsAppApp,
     can_delete_sent,
 };
-use crate::components::{emoji_only, parts};
 use crate::components::run_pictures::{PicturePlace, picture_room};
-use crate::components::{BubbleText, ProductIcon, bubble_status_ticks, picture_status_ticks, render_rich_text};
+use crate::components::{
+    BubbleText, ProductIcon, bubble_status_ticks, picture_status_ticks, render_rich_text,
+};
+use crate::components::{emoji_only, parts};
 use crate::responsive::ResponsiveLayout;
 use crate::theme::{ActiveProductTheme as _, Metrics};
 use crate::utils::format_time_local;

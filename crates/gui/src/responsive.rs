@@ -316,7 +316,10 @@ impl ResponsiveLayout {
             Pixels::ZERO
         };
         upper.min(
-            (self.conversation_width() - self.conversation_padding() * 2.0 - self.bubble_inset - avatar)
+            (self.conversation_width()
+                - self.conversation_padding() * 2.0
+                - self.bubble_inset
+                - avatar)
                 .max(Pixels::ZERO),
         )
     }

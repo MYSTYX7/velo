@@ -14,8 +14,9 @@ use crate::theme::liquid_glass::{self, Surface};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Entity, InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement,
-    SharedString, Styled, canvas, div, list, prelude::FluentBuilder as _, size,
+    AnyElement, App, AvailableSpace, Entity, InteractiveElement as _, IntoElement, ListAlignment,
+    ListState, ParentElement, SharedString, Styled, canvas, div, list, prelude::FluentBuilder as _,
+    size,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::scroll::Scrollbar;
