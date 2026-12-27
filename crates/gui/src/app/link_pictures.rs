@@ -12,6 +12,7 @@ use velo_core::{DownloadableMedia, LinkPreview};
 
 /// Pictures kept. The one not drawn for the longest time goes first.
 const HELD: usize = 48;
+const MISSES: usize = 256;
 /// Fetched at once.
 const AT_ONCE: usize = 3;
 
@@ -77,16 +78,34 @@ impl LinkPictures {
     }
 
     fn put(&mut self, key: String, place: Place) {
-        if self.held.len() >= HELD
-            && !self.held.contains_key(&key)
-            && let Some(oldest) = self
+        // A failed preview must neither evict a useful image nor grow the
+        // map forever. Keep a separate history of misses across chat opens.
+        // Waiting entries are owned by the in-flight requests.
+        let budget = match place {
+            Place::Here(_) => HELD,
+            Place::Failed { .. } | Place::Gone => MISSES,
+            Place::Waiting => 0,
+        };
+        if budget > 0 && self.held.len() >= budget {
+            let mut count = 0;
+            let oldest = self
                 .held
                 .iter()
-                .filter(|(_, held)| matches!(held.place, Place::Here(_)))
-                .min_by_key(|(_, held)| held.drawn.get())
-                .map(|(key, _)| key.clone())
-        {
-            self.held.remove(&oldest);
+                .filter(|(other, entry)| {
+                    *other != &key
+                        && match place {
+                            Place::Here(_) => matches!(entry.place, Place::Here(_)),
+                            _ => matches!(entry.place, Place::Failed { .. } | Place::Gone),
+                        }
+                })
+                .inspect(|_| count += 1)
+                .min_by_key(|(_, entry)| entry.drawn.get());
+            if count >= budget
+                && let Some((old, _)) = oldest
+            {
+                let old = old.clone();
+                self.held.remove(&old);
+            }
         }
         let drawn = Cell::new(self.tick());
         self.held.insert(key, Held { place, drawn });
@@ -300,6 +319,25 @@ pub(crate) mod tests {
                 Place::Failed { gone: false }
             ));
         });
+    }
+
+    #[test]
+    fn misses_stay_bounded_without_evicting_images_or_pending_work() {
+        let mut pictures = LinkPictures::default();
+        let image = media_ctl::retained_picture(&jpeg(8, 8));
+        pictures.put("ok".into(), Place::Here(image));
+        pictures.put("pending".into(), Place::Waiting);
+        for i in 0..MISSES * 2 {
+            pictures.put(i.to_string(), Place::Waiting);
+            pictures.put(i.to_string(), Place::Failed { gone: true });
+            pictures.retry();
+        }
+        assert_eq!(pictures.held.len(), MISSES + 2);
+        assert!(pictures.held.contains_key("ok"));
+        assert!(pictures.held.contains_key("pending"));
+        assert!(!pictures.held.contains_key("0"));
+        pictures.reconnected();
+        assert!(!pictures.held.contains_key("pending"));
     }
 
     #[test]
