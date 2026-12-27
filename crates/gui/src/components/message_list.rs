@@ -14,8 +14,8 @@ use crate::theme::liquid_glass::{self, Surface};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ListAlignment, ListState,
-    ParentElement, SharedString, Styled, div, list, prelude::FluentBuilder as _,
+    AnyElement, App, AvailableSpace, Entity, InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement,
+    SharedString, Styled, canvas, div, list, prelude::FluentBuilder as _, size,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::scroll::Scrollbar;
@@ -173,6 +173,11 @@ pub fn render_message_list(
     let media_state = state.clone();
     let media_hits = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let painted_media = std::rc::Rc::clone(&media_hits);
+    let date_rows = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(
+        usize,
+        gpui::Bounds<gpui::Pixels>,
+    )>::new()));
+    let painted_dates = std::rc::Rc::clone(&date_rows);
     let media_entity = entity.clone();
     let media_chat = chat_jid.clone();
     let list_gap = layout.conversation_gap();
@@ -255,9 +260,18 @@ pub fn render_message_list(
                         .collect(),
                     _ => Vec::new(),
                 };
+                let is_date = matches!(items.get(ix), Some(TimelineItem::DateDivider(_)));
                 div()
                     .w_full()
                     .px(gutter)
+                    .when(is_date, |element| {
+                        let rows = std::rc::Rc::clone(&date_rows);
+                        element.on_children_prepainted(move |bounds, _, _| {
+                            if let Some(bounds) = bounds.first() {
+                                rows.borrow_mut().push((ix, *bounds));
+                            }
+                        })
+                    })
                     .when(!media_ids.is_empty(), |element| {
                         let hits = std::rc::Rc::clone(&media_hits);
                         element.on_children_prepainted(move |bounds, _, _| {
@@ -315,53 +329,100 @@ pub fn render_message_list(
                 ),
         )
         .when(!cx.reduce_motion() && cache.items.len() > 8, |el| {
-            el.when_some(sticky_date_label(&cache, state), |el, label| {
+            let top = state.logical_scroll_top().item_ix;
+            el.when_some(sticky_date(&cache, top), |el, (divider, label)| {
+                let list = state.clone();
+                // Decided after the rows are placed, because only then is it
+                // known whether the day's own heading is on screen.
                 el.child(
-                    div()
-                        .absolute()
-                        .top(metrics.space_sm())
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(
-                            div()
-                                .px(metrics.space_lg())
-                                .py(metrics.space_xs())
-                                .rounded_full()
-                                .bg(cx.theme().secondary)
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .font_features(crate::components::parts::tabular())
-                                .text_size(metrics.text_micro())
-                                .text_color(parts::subtle(cx))
-                                .map(|el| liquid_glass::glass_panel(el, Surface::Date, cx))
-                                .child(label),
-                        ),
+                    canvas(
+                        move |bounds, window, cx| {
+                            // The heading hands over where its pill meets the
+                            // floating one, so the two are never seen at once.
+                            let heading_shows = painted_dates
+                                .borrow()
+                                .iter()
+                                .rev()
+                                .find(|(ix, _)| *ix == divider)
+                                .is_some_and(|(_, row)| {
+                                    row.top() + metrics.space_lg() >= bounds.top()
+                                        && row.top() < list.viewport_bounds().bottom()
+                                });
+                            (!heading_shows).then(|| {
+                                let width = bounds.size.width;
+                                let mut pill = render_floating_date(label, width, metrics, cx)
+                                    .into_any_element();
+                                pill.prepaint_as_root(
+                                    bounds.origin,
+                                    size(
+                                        AvailableSpace::Definite(width),
+                                        AvailableSpace::MinContent,
+                                    ),
+                                    window,
+                                    cx,
+                                );
+                                pill
+                            })
+                        },
+                        |_, pill, window, cx| {
+                            if let Some(mut pill) = pill {
+                                pill.paint(window, cx);
+                            }
+                        },
+                    )
+                    .absolute()
+                    .top(metrics.space_sm())
+                    .left_0()
+                    .right_0(),
                 )
             })
         })
         .into_any_element()
 }
 
-fn sticky_date_label(cache: &MessageListCache, state: &gpui::ListState) -> Option<String> {
-    let top = state.logical_scroll_top().item_ix;
+/// The day of the row at `top`: which row is its heading, and what it says.
+///
+/// At its end the list reports one past the last row, which is the last day.
+fn sticky_date(cache: &MessageListCache, top: usize) -> Option<(usize, String)> {
     if top == 0 {
         return None;
     }
-    let mut stamp = None;
-    for item in cache.items.iter().take(top.saturating_add(1)) {
-        match item {
-            TimelineItem::DateDivider(at) => stamp = Some(*at),
-            TimelineItem::Message { ix, .. } => {
-                if let Some(message) = cache.messages.get(*ix) {
-                    stamp = Some(message.timestamp);
-                }
-            }
-            _ => {}
-        }
-    }
-    stamp.map(|at| format_date_divider(&at))
+    let shown = cache.items.len().min(top.saturating_add(1));
+    cache.items[..shown]
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(ix, item)| match item {
+            TimelineItem::DateDivider(at) => Some((ix, format_date_divider(at))),
+            _ => None,
+        })
+}
+
+/// The day being read, floating over the messages.
+///
+/// The fill and shadow of a floating card rather than a heading's: it covers
+/// text, and in the colour of a received bubble it looked like a hole in one.
+fn render_floating_date(
+    label: String,
+    width: gpui::Pixels,
+    metrics: Metrics,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    div().w(width).flex().justify_center().child(
+        div()
+            .px(metrics.space_lg())
+            .py(metrics.space_xs())
+            .rounded_full()
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .when(!liquid_glass::active(cx), |el| el.shadow_md())
+            .font_features(crate::components::parts::tabular())
+            .text_size(metrics.text_micro())
+            .text_color(parts::subtle(cx))
+            .map(|el| liquid_glass::glass_panel(el, Surface::Popover, cx))
+            .child(label),
+    )
 }
 
 /// One row, whatever kind it is.
@@ -863,4 +924,32 @@ fn render_typing(
                         })),
                 ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone as _;
+
+    #[test]
+    fn the_floating_date_knows_its_own_heading() {
+        let on = |day| {
+            let mut message =
+                velo_core::fixtures::message(&format!("day-{day}"), "a@example.invalid", "hi");
+            message.timestamp = chrono::Local
+                .with_ymd_and_hms(2026, 3, day, 12, 0, 0)
+                .single()
+                .expect("an unambiguous local time")
+                .with_timezone(&chrono::Utc);
+            message
+        };
+        // The encryption notice, then a heading and a message for each day.
+        let cache = MessageListCache::new(&[on(13), on(14)], false, None);
+        let heading = |top| sticky_date(&cache, top).map(|(ix, _)| ix);
+        assert_eq!(heading(0), None);
+        assert_eq!(heading(1), Some(1));
+        assert_eq!(heading(2), Some(1));
+        assert_eq!(heading(3), Some(3));
+        assert_eq!(heading(cache.items.len()), Some(3), "at the end");
+    }
 }
