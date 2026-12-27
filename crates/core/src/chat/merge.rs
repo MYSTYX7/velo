@@ -77,6 +77,7 @@ impl Chat {
             // small number, and here a raw add would panic in debug and wrap
             // in release before it ever got there.
             self.unread_count = self.unread_count.saturating_add(1);
+            self.unread_for_me |= message.for_me.is_some();
         }
 
         if is_newer_or_same {
@@ -123,6 +124,7 @@ impl Chat {
         }
         self.unread_count = hydrated.unread_count;
         self.manually_unread = hydrated.manually_unread;
+        self.unread_for_me = hydrated.unread_for_me;
         // The store owns the pin: a load that carries one sets it, and one
         // that omits it (a live-built value, never a store row — every store
         // read names the column) must not clear what an earlier load set.
@@ -317,6 +319,7 @@ impl Chat {
     pub fn mark_as_read(&mut self) {
         self.unread_count = 0;
         self.manually_unread = false;
+        self.unread_for_me = false;
         for msg in &mut self.messages {
             if !msg.is_from_me {
                 msg.is_read = true;
@@ -333,14 +336,27 @@ impl Chat {
     /// Returns the number of messages that were actually updated.
     pub fn mark_messages_as_read(&mut self, message_ids: &[String]) -> usize {
         let mut count = 0;
+        let mut read_for_me = false;
         for msg in &mut self.messages {
             if !msg.is_from_me && message_ids.contains(&msg.id) && !msg.is_read {
                 msg.is_read = true;
+                read_for_me |= msg.for_me.is_some();
                 count += 1;
                 if self.unread_count > 0 {
                     self.unread_count -= 1;
                 }
             }
+        }
+        // The rows here may not reach back to the oldest unread message; the
+        // next load from the store settles it either way.
+        if self.unread_count == 0
+            || read_for_me
+                && !self
+                    .messages
+                    .iter()
+                    .any(|msg| msg.for_me.is_some() && !msg.is_read)
+        {
+            self.unread_for_me = false;
         }
         count
     }
@@ -404,6 +420,86 @@ mod delete_for_me_tests {
         assert!(chat.messages.is_empty());
         assert!(chat.last_message.is_none());
         assert_eq!(chat.last_message_time, activity);
+    }
+}
+
+#[cfg(test)]
+mod for_me_tests {
+    use super::*;
+    use crate::ForMe;
+
+    fn arrival(id: &str, for_me: Option<ForMe>) -> ChatMessage {
+        let mut message =
+            ChatMessage::new_incoming(id.into(), "member@example.invalid".into(), "hello".into());
+        message.for_me = for_me;
+        message
+    }
+
+    #[test]
+    fn a_tag_or_a_reply_marks_the_group_until_it_is_read() {
+        for kind in [ForMe::Mention, ForMe::Reply] {
+            let mut chat = Chat::new("group@g.us".into());
+            chat.add_message(arrival("PLAIN", None));
+            assert!(!chat.unread_for_me);
+            chat.add_message(arrival("MINE", Some(kind)));
+            chat.add_message(arrival("LATER", None));
+            assert!(chat.unread_for_me);
+            chat.mark_as_read();
+            assert!(!chat.unread_for_me);
+        }
+    }
+
+    #[test]
+    fn reading_the_tagged_message_alone_clears_the_mark() {
+        let mut chat = Chat::new("group@g.us".into());
+        chat.add_message(arrival("PLAIN", None));
+        chat.add_message(arrival("MINE", Some(ForMe::Mention)));
+        chat.mark_messages_as_read(&["PLAIN".into()]);
+        assert!(chat.unread_for_me);
+        chat.add_message(arrival("LATER", None));
+        chat.mark_messages_as_read(&["MINE".into()]);
+        assert_eq!(chat.unread_count, 1);
+        assert!(!chat.unread_for_me);
+    }
+
+    #[test]
+    fn a_message_that_arrives_read_does_not_mark_the_group() {
+        let mut chat = Chat::new("group@g.us".into());
+        let mut message = arrival("MINE", Some(ForMe::Mention));
+        message.is_read = true;
+        chat.add_message(message);
+        assert!(!chat.unread_for_me);
+    }
+
+    #[test]
+    fn the_store_sets_and_clears_the_mark() {
+        let mut chat = Chat::new("group@g.us".into());
+        let mut loaded = Chat::from_store("group@g.us".into(), "Example group".into(), 1);
+        loaded.unread_count = 3;
+        loaded.unread_for_me = true;
+        chat.merge_history(loaded.clone());
+        assert!(chat.unread_for_me);
+
+        // Read as far as the tag on the phone, with newer messages waiting.
+        loaded.unread_count = 1;
+        loaded.unread_for_me = false;
+        chat.merge_history(loaded);
+        assert_eq!(chat.unread_count, 1);
+        assert!(!chat.unread_for_me);
+    }
+
+    #[test]
+    fn an_older_frame_has_neither_field() {
+        let message = arrival("PLAIN", None);
+        let wire = serde_json::to_value(&message).unwrap();
+        assert!(wire.get("for_me").is_none());
+        assert_eq!(
+            serde_json::from_value::<ChatMessage>(wire).unwrap(),
+            message
+        );
+        let wire = serde_json::to_value(Chat::new("group@g.us".into())).unwrap();
+        assert!(wire.get("unread_for_me").is_none());
+        assert!(!serde_json::from_value::<Chat>(wire).unwrap().unread_for_me);
     }
 }
 

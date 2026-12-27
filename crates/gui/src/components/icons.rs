@@ -49,6 +49,8 @@ pub enum ProductIcon {
     /// The status ring: a circle drawn as segments, one per update.
     CircleDashed,
     Channels,
+    /// Something in a group that tags or answers this account.
+    At,
     /// A pinned chat, at the end of its row.
     Pin,
     /// A muted chat, at the end of its row.
@@ -87,7 +89,7 @@ pub enum ProductIcon {
 
 impl ProductIcon {
     /// Every icon, so a test can prove each one actually loads.
-    pub const ALL: [Self; 57] = [
+    pub const ALL: [Self; 58] = [
         Self::Phone,
         Self::PhoneOff,
         Self::Video,
@@ -121,6 +123,7 @@ impl ProductIcon {
         Self::MinimizeCard,
         Self::CircleDashed,
         Self::Channels,
+        Self::At,
         Self::Pin,
         Self::BellOff,
         Self::VeloMark,
@@ -177,6 +180,7 @@ impl ProductIcon {
             Self::Shield => "icons/shield.svg",
             Self::Key => "icons/key.svg",
             Self::Lock => "icons/lock.svg",
+            Self::At => "icons/at.svg",
             Self::Pin => "icons/pin.svg",
             Self::BellOff => "icons/bell-off.svg",
             Self::Grid => "icons/grid.svg",

@@ -11,6 +11,7 @@ use diesel::query_builder::{AstPass, Query, QueryFragment, QueryId};
 use diesel::sqlite::Sqlite;
 use log::warn;
 use wacore_binary::jid::{Jid, JidExt};
+use waproto::whatsapp as wa;
 
 use crate::error::{ChatStoreError, Result, db_err};
 use crate::schema;
@@ -1045,6 +1046,109 @@ impl ChatStore {
             })
             .await?;
         Ok((messages, unread))
+    }
+
+    /// The unread messages in each group that may be addressed to an account.
+    ///
+    /// `users` are the user parts of the account's addresses, its number and
+    /// its LID. What comes back is every unread message whose bytes hold one
+    /// of them, or a tag for everyone: a superset, for the caller to read the
+    /// context of. Matching bytes first keeps a group with a thousand unread
+    /// messages from decoding a thousand protos on every reload.
+    ///
+    /// `chats` pairs a group with its unread count, because the count and not
+    /// the read boundary says how much of a synced history is unread.
+    pub async fn unread_naming(
+        &self,
+        chats: Vec<(Jid, i32)>,
+        users: &[String],
+    ) -> Result<HashMap<String, Vec<wa::Message>>> {
+        use diesel::sql_types::{BigInt, Binary, Integer, Text};
+
+        /// `ContextInfo.nonJidMentions` as its field tag, which is how a tag
+        /// for everyone is written.
+        const EVERYONE: [u8; 2] = [0xB0, 0x04];
+        /// Past this many unread messages the oldest are not looked at.
+        const SCANNED: i64 = 2_000;
+
+        #[derive(diesel::QueryableByName)]
+        struct Candidate {
+            #[diesel(sql_type = Text)]
+            msg_id: String,
+            #[diesel(sql_type = BigInt)]
+            timestamp_ms: i64,
+            #[diesel(sql_type = Binary)]
+            proto: Vec<u8>,
+            #[diesel(sql_type = Integer)]
+            proto_codec: i32,
+        }
+
+        if chats.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let device_id = self.device_id();
+        // An empty needle is found in everything, so a missing address looks
+        // for the everyone tag a second time instead.
+        let needle = |at: usize| {
+            users
+                .get(at)
+                .filter(|user| !user.is_empty())
+                .map_or_else(|| EVERYONE.to_vec(), |user| user.as_bytes().to_vec())
+        };
+        let (first, second) = (needle(0), needle(1));
+        let found = self
+            .db()
+            .read(move |conn| {
+                let mut found = HashMap::new();
+                for (chat, unread) in chats {
+                    if unread <= 0 {
+                        continue;
+                    }
+                    let chat = chat.to_string();
+                    let state = crate::store::read_state::read_state(conn, device_id, &chat)
+                        .map_err(db_err)?;
+                    // Messages read one by one sit among the unread rows
+                    // without being part of the count.
+                    let limit = i64::from(unread)
+                        .saturating_add(state.extra_ids.len() as i64)
+                        .min(SCANNED);
+                    let rows: Vec<Candidate> = diesel::sql_query(
+                        "SELECT msg_id, timestamp_ms, proto, proto_codec FROM (\
+                           SELECT msg_id, timestamp_ms, proto, proto_codec, revoked FROM messages \
+                           WHERE device_id = ? AND chat_jid = ? AND from_me = 0 \
+                             AND local_revoke_placeholder = 0 AND received_as_shared_history = 0 \
+                             AND kind NOT IN ('history_notice', 'group_membership') \
+                             AND timestamp_ms > ? \
+                           ORDER BY timestamp_ms DESC, id DESC LIMIT CAST(? AS INTEGER)) \
+                         WHERE revoked = 0 AND proto IS NOT NULL \
+                           AND (proto_codec <> 0 OR instr(proto, ?) > 0 \
+                             OR instr(proto, ?) > 0 OR instr(proto, ?) > 0)",
+                    )
+                    .bind::<Integer, _>(device_id)
+                    .bind::<Text, _>(&chat)
+                    .bind::<BigInt, _>(state.watermark_ms)
+                    .bind::<BigInt, _>(limit)
+                    .bind::<Binary, _>(EVERYONE.to_vec())
+                    .bind::<Binary, _>(&first)
+                    .bind::<Binary, _>(&second)
+                    .load(conn)
+                    .map_err(db_err)?;
+                    let messages: Vec<wa::Message> = rows
+                        .into_iter()
+                        .filter(|row| !state.covers(row.timestamp_ms, &row.msg_id))
+                        .filter_map(|row| {
+                            crate::storage_proto::decode_storage_proto(&row.proto, row.proto_codec)
+                                .ok()
+                        })
+                        .collect();
+                    if !messages.is_empty() {
+                        found.insert(chat, messages);
+                    }
+                }
+                Ok(found)
+            })
+            .await?;
+        Ok(found)
     }
 
     /// One page of a chat's messages, newest first. Pass the cursor of the

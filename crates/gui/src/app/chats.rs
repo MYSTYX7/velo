@@ -330,6 +330,7 @@ pub(super) fn hierarchical_group_rows(
             header.hierarchy_label = None;
             header.preview = crate::app::chat_row::Preview::Empty;
             header.unread = crate::app::chat_row::Unread::None;
+            header.for_me = false;
             header.timestamp = None;
             header.muted_until = None;
             header.pinned = row.pinned;

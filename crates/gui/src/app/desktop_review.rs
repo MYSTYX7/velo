@@ -10,6 +10,8 @@
 //! VELO_REVIEW_CHAT=mentions shows tags of long names, sent and received.
 //! VELO_REVIEW_PHOTOS=1 and =2 show photos and videos in every kind of bubble
 //! side by side: 1 has the ordinary messages, 2 loading, failure and controls.
+//! VELO_REVIEW_MENTIONS=1 puts the "@" mark on the two chats with unread
+//! messages, and in the open chat shows the "@" button once scrolled up.
 use super::*;
 use crate::components::{BubbleText, message_bubble::BubbleProps};
 use crate::theme::{self, Preset, ThemeSettings};
@@ -352,6 +354,17 @@ fn seed_chats(app: &mut WhatsAppApp) {
             );
         }
         chat.unread_count = if i == 1 || i == 4 { 2 } else { 0 };
+        if std::env::var_os("VELO_REVIEW_MENTIONS").is_some() {
+            if chat.unread_count > 0 {
+                chat.is_group = true;
+                chat.unread_for_me = true;
+            }
+            if i == 0 {
+                for message in chat.messages.iter_mut().filter(|m| !m.is_from_me).take(2) {
+                    message.for_me = Some(velo_core::ForMe::Mention);
+                }
+            }
+        }
         app.chats.push(Arc::new(chat));
     }
 }
@@ -1455,6 +1468,15 @@ fn synthetic_desktop() {
                     window,
                     cx,
                 );
+                if std::env::var_os("VELO_REVIEW_MENTIONS").is_some() {
+                    app.for_me_waiting = app
+                        .selected_chat_data()
+                        .into_iter()
+                        .flat_map(|chat| chat.messages.iter())
+                        .filter(|message| message.for_me.is_some())
+                        .map(|message| message.id.clone())
+                        .collect();
+                }
                 if let Ok(mode) = std::env::var("VELO_REVIEW_CHAT") {
                     review_chat_polish(app, window, cx, &mode);
                 }

@@ -386,6 +386,7 @@ hindi_catalog! {
     ClearSearch => "खोज साफ़ करें";
     NothingUnread => "कुछ भी अनपढ़ा नहीं";
     OneUnreadMessage => "1 अपठित संदेश";
+    JumpToNextForMe => "आपके लिए अगले संदेश पर जाएँ";
     JumpToLatest => "नवीनतम संदेश पर जाएँ";
     Personal => "निजी";
     NoPersonalChats => "कोई निजी चैट नहीं";

@@ -4,6 +4,7 @@
 //! keeping the async/network logic separate from the UI.
 
 mod exec;
+mod for_me;
 mod group_notice;
 pub mod media;
 mod mentions;

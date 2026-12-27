@@ -1091,6 +1091,9 @@ pub struct WhatsAppApp {
     /// Unread snapshot for the chat currently open. Survives mark-as-read so
     /// the divider stays until the reader leaves.
     open_unread: Option<(String, UnreadMark)>,
+    /// Messages for this account in the open chat that the reader has not been
+    /// taken to yet. Outlives mark-as-read, like the unread divider.
+    for_me_waiting: std::collections::HashSet<String>,
     /// Scroll to the unread divider on the next timeline sync.
     pending_unread_scroll: bool,
     /// What `message_list` was last reset or spliced for, so a new message
@@ -1937,6 +1940,7 @@ impl WhatsAppApp {
             jump_new_count: 0,
             latest_seen_messages: 0,
             open_unread: None,
+            for_me_waiting: Default::default(),
             pending_unread_scroll: false,
             timeline_anchor: None,
             input_area: None,
@@ -2847,6 +2851,13 @@ impl WhatsAppApp {
             .find(|message| !message.is_from_me && !message.is_read)
             .map(|message| message.id.clone());
         let count = chat.unread_count.max(u32::from(chat.manually_unread));
+        let for_me: Vec<String> = chat
+            .messages
+            .iter()
+            .filter(|message| message.for_me.is_some() && !message.is_read)
+            .map(|message| message.id.clone())
+            .collect();
+        self.for_me_waiting.extend(for_me);
         match &mut self.open_unread {
             Some((open, mark)) if open == jid => {
                 if mark.first_id.is_none() {
@@ -3975,6 +3986,28 @@ impl WhatsAppApp {
         cx.notify();
     }
 
+    /// The oldest message for this account the reader has not been taken to.
+    pub(crate) fn next_for_me(&self) -> Option<&str> {
+        if self.for_me_waiting.is_empty() {
+            return None;
+        }
+        self.selected_chat_data()?
+            .messages
+            .iter()
+            .map(|message| message.id.as_str())
+            .find(|id| self.for_me_waiting.contains(*id))
+    }
+
+    /// Go to that message, from the "@" button over the jump-to-latest one.
+    pub(crate) fn jump_to_next_for_me(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.next_for_me().map(str::to_owned) else {
+            return;
+        };
+        self.for_me_waiting.remove(&id);
+        self.jump_to_message(&id, cx);
+        cx.notify();
+    }
+
     /// Get the isolated input area view entity
     pub fn input_area(&self) -> Option<Entity<InputAreaView>> {
         self.input_area.clone()
@@ -4242,6 +4275,7 @@ impl WhatsAppApp {
         }
         if self.selected_chat.as_deref() != Some(jid.as_str()) {
             self.open_unread = None;
+            self.for_me_waiting.clear();
             self.pending_unread_scroll = false;
             self.jump_new_count = 0;
             self.away_from_latest = false;
@@ -4961,12 +4995,11 @@ impl WhatsAppApp {
             && !message.is_from_me
             && !is_status)
             .then(|| {
-                let body = if is_group {
-                    format!("{}: {}", message.author_label(), message.preview_text())
-                } else {
-                    message.preview_text()
-                };
-                (message.id.clone(), message.sender.clone(), body)
+                (
+                    message.id.clone(),
+                    message.sender.clone(),
+                    notification_body(&message, is_group),
+                )
             });
 
         // Their message ends their typing, more reliably than `paused` does:
@@ -5019,9 +5052,16 @@ impl WhatsAppApp {
                 && !cx.reduce_motion()
                 && crate::motion::is_fresh(message.timestamp))
             .then(|| message.id.clone());
+            let waiting = (message.for_me.is_some()
+                && self.away_from_latest
+                && self.selected_chat.as_deref() == Some(chat_jid.as_str()))
+            .then(|| message.id.clone());
             let advanced = chat.add_message(message);
             if advanced && let Some(id) = id {
                 self.arrivals.record(&chat_jid, &id);
+            }
+            if advanced {
+                self.for_me_waiting.extend(waiting);
             }
 
             // To where its own head belongs, newest first; duplicates and
@@ -5721,6 +5761,21 @@ fn read_is_allowed(
     is_from_me: bool,
 ) -> bool {
     window_focused && application_active && chat_visible && !is_from_me
+}
+
+/// What a notification says about `message`. A group's says who wrote it, and
+/// whether they tagged the reader or answered them.
+fn notification_body(message: &ChatMessage, is_group: bool) -> String {
+    let text = message.preview_text();
+    if !is_group {
+        return text;
+    }
+    let name = message.author_label();
+    match message.for_me {
+        Some(velo_core::ForMe::Mention) => crate::tr!(mentioned_you, name, text),
+        Some(velo_core::ForMe::Reply) => crate::tr!(replied_to_you, name, text),
+        None => format!("{name}: {text}"),
+    }
 }
 
 /// Stable, opaque identity for one conversation's desktop notification.
@@ -7131,6 +7186,61 @@ mod tests {
             })
         });
         assert!(cx.shown_system_notifications().is_empty());
+    }
+
+    #[test]
+    fn a_group_notification_says_when_it_is_for_the_reader() {
+        use crate::i18n::Language;
+        use velo_core::ForMe;
+        let mut message = ChatMessage::new_incoming(
+            "TAG".into(),
+            "559900000002@s.whatsapp.net".into(),
+            "hi".into(),
+        );
+        message.sender_name = Some("Mira".into());
+        assert_eq!(notification_body(&message, true), "Mira: hi");
+        assert_eq!(notification_body(&message, false), "hi");
+        message.for_me = Some(ForMe::Mention);
+        assert_eq!(notification_body(&message, true), "Mira mentioned you: hi");
+        message.for_me = Some(ForMe::Reply);
+        assert_eq!(notification_body(&message, true), "Mira replied to you: hi");
+        assert_eq!(
+            Language::Portuguese.mentioned_you("Mira", "oi"),
+            "Mira mencionou você: oi"
+        );
+        assert_eq!(
+            Language::Hindi.replied_to_you("Mira", "hi"),
+            "Mira ने आपको जवाब दिया: hi"
+        );
+    }
+
+    #[gpui::test]
+    fn the_for_me_button_takes_the_oldest_first(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let app = cx.new(WhatsAppApp::new);
+            app.update(cx, |app, cx| {
+                let mut group = Chat::new("group@g.us".into());
+                for (id, tagged) in [("A", true), ("B", false), ("C", true)] {
+                    let mut message = ChatMessage::new_incoming(
+                        id.into(),
+                        "member@example.invalid".into(),
+                        "hello".into(),
+                    );
+                    message.for_me = tagged.then_some(velo_core::ForMe::Reply);
+                    group.add_message(message);
+                }
+                app.chats.push(Arc::new(group));
+                app.selected_chat = Some("group@g.us".into());
+                app.capture_open_unread("group@g.us");
+                // Reading the chat must not take the button away.
+                app.find_chat_mut("group@g.us").unwrap().mark_as_read();
+                assert_eq!(app.next_for_me(), Some("A"));
+                app.jump_to_next_for_me(cx);
+                assert_eq!(app.next_for_me(), Some("C"));
+                app.jump_to_next_for_me(cx);
+                assert_eq!(app.next_for_me(), None);
+            });
+        });
     }
 
     #[gpui::test]

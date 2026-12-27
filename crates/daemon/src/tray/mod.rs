@@ -35,6 +35,8 @@ pub(crate) use windows::deliver;
 pub mod macos;
 #[cfg(target_os = "windows")]
 pub(crate) mod windows;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(crate) mod wording;
 
 /// A live tray presence. Dropping it removes the icon.
 ///

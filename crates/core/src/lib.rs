@@ -87,7 +87,7 @@ pub use media_budget::{
     RETAINED_MEDIA_BUDGET_BYTES, WEB_MEDIA_BUDGET_BYTES,
 };
 pub use mentions::{
-    MentionedText, OutgoingMentions, address_mentions, everyone_mentions, find_named,
+    ForMe, MentionedText, OutgoingMentions, address_mentions, everyone_mentions, find_named,
     format_mentions, guess_mentions, literal_name, name_mentions,
 };
 pub use message_status::MessageStatus;

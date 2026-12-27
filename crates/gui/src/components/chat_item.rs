@@ -367,6 +367,7 @@ fn render_preview_row(
             metrics,
             cx,
         ))
+        .children(row.for_me.then(|| render_for_me(&row.jid, metrics, cx)))
         .children(render_unread(
             &row.jid,
             &row.unread,
@@ -454,6 +455,32 @@ fn render_preview(
             .child(text(body.clone()))
             .into_any_element(),
     }
+}
+
+/// The round "@" just left of the count: one of the unread messages tags
+/// this account or answers it. The count's own height and colour, so the two
+/// read as one group.
+fn render_for_me(jid: &str, metrics: crate::theme::Metrics, cx: &App) -> AnyElement {
+    let mark_id = format!("unread-for-me-{jid}");
+    crate::motion::pop_in(
+        div()
+            .id(SharedString::from(mark_id.clone()))
+            .debug_selector(move || mark_id.clone())
+            .flex_shrink_0()
+            .size(metrics.space_xxl())
+            .rounded_full()
+            .bg(cx.theme().primary)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                Icon::new(ProductIcon::At)
+                    .size(metrics.icon_small())
+                    .text_color(cx.theme().primary_foreground),
+            ),
+        gpui::ElementId::Name(format!("unread-for-me-pop-{jid}").into()),
+    )
+    .into_any_element()
 }
 
 fn render_unread(
