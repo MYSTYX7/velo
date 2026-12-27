@@ -1,6 +1,7 @@
 //! Sent-message actions, scoped to the chat and row the menu named.
 
 use super::*;
+use crate::components::parts;
 use gpui_component::ActiveTheme as _;
 use gpui_component::FocusTrapElement as _;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -593,89 +594,69 @@ pub(super) fn render_message_delete(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let metrics = cx.product().metrics;
-    let scope = if confirmation.can_everyone {
-        crate::tr!(Delete)
-    } else if confirmation.for_everyone {
+    // The one button's label, when the scope is not a choice.
+    let scope = if confirmation.for_everyone {
         crate::tr!(DeleteForEveryone)
     } else {
         crate::tr!(DeleteForMe)
     };
     let delete_for_me = app.clone();
     let delete_for_everyone = app.clone();
-    let chat_name = &confirmation.chat_name;
-    let preview = &confirmation.message_preview;
-    let message_time = &confirmation.message_time;
     let many = confirmation.message_ids.len() > 1;
-    let count_label = crate::tr!(messages_selected, confirmation.message_ids.len());
+    // Which message it is, or how many when there is more than one.
+    let detail = if many {
+        format!(
+            "· {}",
+            crate::tr!(messages_selected, confirmation.message_ids.len())
+        )
+    } else {
+        format!("· {}", confirmation.message_time)
+    };
     let title = if many {
         crate::tr!(ConfirmDeletionOfTheseMessages)
     } else {
         crate::tr!(ConfirmDeletionOfThisMessage)
     };
     let cancel = app.clone();
-    div()
-        .id("message-delete-modal")
+    parts::dialog_cover("message-delete-modal", focus, cx)
         .debug_selector(|| "message-delete-modal".into())
-        .track_focus(focus)
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(metrics.space_xxl())
-        .bg(crate::components::parts::scrim(cx).opacity(0.92))
-        .on_scroll(|_, _, cx| cx.stop_propagation())
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
-            div()
-                .w_full()
-                .max_w(metrics.bubble_max_width())
-                .p(metrics.space_xxl())
-                .rounded(metrics.radius_lg())
-                .bg(cx.theme().background)
-                .flex()
-                .flex_col()
-                .gap(metrics.space_lg())
+            parts::dialog_card(cx)
                 .child(
-                    div()
-                        .id("message-delete-scope")
-                        .debug_selector(|| "message-delete-scope".into())
-                        .child(scope),
+                    parts::dialog_title(title, cx).debug_selector(|| "message-delete-title".into()),
                 )
-                .child(
-                    div()
-                        .id("message-delete-chat")
-                        .debug_selector(|| "message-delete-chat".into())
-                        .child(crate::tr!(conversation, chat_name)),
-                )
-                .when(many, |el| {
-                    el.child(
-                        div()
-                            .id("message-delete-count")
-                            .debug_selector(|| "message-delete-count".into())
-                            .child(count_label),
-                    )
-                })
-                .when(!many, |el| {
-                    el.child(
-                        div()
-                            .id("message-delete-preview")
-                            .debug_selector(|| "message-delete-preview".into())
-                            .child(crate::tr!(message_preview, preview)),
-                    )
-                })
-                .child(
-                    div()
-                        .id("message-delete-time")
-                        .debug_selector(|| "message-delete-time".into())
-                        .child(crate::tr!(message_time, message_time)),
-                )
-                .child(title)
                 .child(
                     div()
                         .flex()
-                        .justify_end()
-                        .gap(metrics.space_md())
+                        .gap(metrics.space_sm())
+                        .text_size(metrics.text_secondary())
+                        .text_color(cx.theme().muted_foreground)
+                        .child(
+                            parts::one_line()
+                                .min_w_0()
+                                .debug_selector(|| "message-delete-chat".into())
+                                .child(confirmation.chat_name.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .debug_selector(|| "message-delete-detail".into())
+                                .child(detail),
+                        ),
+                )
+                .when(!many, |el| {
+                    el.child(
+                        div()
+                            .debug_selector(|| "message-delete-preview".into())
+                            .p(metrics.space_md())
+                            .rounded(metrics.radius_lg())
+                            .bg(cx.theme().secondary)
+                            .text_size(metrics.text_body())
+                            .child(confirmation.message_preview.clone()),
+                    )
+                })
+                .child(
+                    parts::dialog_actions(cx)
                         .child(
                             div()
                                 .id("message-delete-cancel")
@@ -886,10 +867,10 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("message-delete-modal").is_some());
-        assert!(cx.debug_bounds("message-delete-scope").is_some());
+        assert!(cx.debug_bounds("message-delete-title").is_some());
         assert!(cx.debug_bounds("message-delete-chat").is_some());
         assert!(cx.debug_bounds("message-delete-preview").is_some());
-        assert!(cx.debug_bounds("message-delete-time").is_some());
+        assert!(cx.debug_bounds("message-delete-detail").is_some());
         cx.read(|cx| {
             let app = app.read(cx);
             let confirmation = app.delete_confirmation.as_ref().unwrap();

@@ -47,9 +47,6 @@ formatted_catalog! {
     audio_prepare_failed(error) => ("Couldn't play that audio: {error}. Check your speakers or headphones are connected, or choose them in Settings → Audio & video.", "Não foi possível reproduzir o áudio: {error}. Verifique se os alto-falantes ou fones estão conectados, ou escolha-os em Configurações → Áudio e vídeo.");
     unsupported_media(file_name) => ("{file_name} is not a supported photo or video; choose Document to send the original file.", "{file_name} não é uma foto ou vídeo compatível; escolha Documento para enviar o arquivo original.");
     unverified_media(file_name) => ("{file_name} could not be verified as a supported photo or video; choose Document to send the original file.", "Não foi possível verificar {file_name} como foto ou vídeo compatível; escolha Documento para enviar o arquivo original.");
-    conversation(value) => ("Conversation: {value}", "Conversa: {value}");
-    message_preview(value) => ("Message: {value}", "Mensagem: {value}");
-    message_time(value) => ("Time: {value}", "Horário: {value}");
     message_info_failed(detail) => ("Message info could not be read: {detail}", "Não foi possível ler os dados da mensagem: {detail}");
     saved_as(name) => ("Saved {name}", "{name} salvo");
     could_not_save_file(detail) => ("The file could not be saved: {detail}", "Não foi possível salvar o arquivo: {detail}");

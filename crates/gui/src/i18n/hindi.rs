@@ -375,6 +375,7 @@ hindi_catalog! {
     Unpin => "पिन हटाएँ";
     Select => "चुनें";
     ConfirmDeletionOfThisMessage => "यह संदेश हटाएँ?";
+    ConfirmDeletionOfTheseMessages => "ये संदेश हटाएँ?";
     SendAgain => "फिर से भेजें";
     Message => "संदेश";
     Settings => "सेटिंग्स";
