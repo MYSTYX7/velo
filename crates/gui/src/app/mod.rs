@@ -6489,6 +6489,8 @@ mod tests {
 
     impl Render for SelectionExitTestView {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            use gpui_component::ActiveTheme as _;
+
             let text = crate::components::BubbleText::of("alpha beta");
             div().track_focus(&self.focus_handle).size_full().child(
                 div()
@@ -6499,6 +6501,7 @@ mod tests {
                         &text,
                         self.selection_key.clone(),
                         self.selection_key.document_order(0),
+                        cx.theme().link,
                         cx,
                     )),
             )

@@ -17,6 +17,7 @@ use chrono::{DateTime, Utc};
 use gpui::SharedString;
 
 use crate::components::BubbleText;
+use crate::components::message_bubble::is_drawn_without_bubble;
 use crate::utils::crosses_day;
 use velo_core::{AlbumPart, ChatMessage, TypingSummary};
 
@@ -36,14 +37,19 @@ pub enum TimelineItem {
         /// Index into [`MessageListCache::messages`].
         ix: usize,
         /// Whether this message starts a new run by the same author, which
-        /// decides the sender name and the gap above it.
+        /// decides the sender name.
         starts_run: bool,
-        /// Whether this message ends that run, which is the only bubble that
-        /// keeps the authored tail.
+        /// Whether this message ends that run, which in a group is where the
+        /// sender's picture goes.
         ends_run: bool,
         /// Every photo this row draws, itself first, when several that were
         /// sent together share it. Empty for a row that is one message.
         album: Arc<[usize]>,
+        /// Whether its bubble meets the one above it or below it in the run.
+        /// A sticker or an emoji without a bubble is in the run and meets
+        /// nothing, so the bubbles around it are rounded off.
+        meets_above: bool,
+        meets_below: bool,
     },
     /// Always last, when someone is typing.
     Typing(TypingSummary),
@@ -207,12 +213,16 @@ impl MessageListCache {
                     starts_run,
                     ends_run,
                     album,
+                    meets_above,
+                    meets_below,
                 }),
                 Some(TimelineItem::Message {
                     ix: other_ix,
                     starts_run: other_starts_run,
                     ends_run: other_ends_run,
                     album: other_album,
+                    meets_above: other_meets_above,
+                    meets_below: other_meets_below,
                 }),
             ) => {
                 starts_run == other_starts_run
@@ -220,6 +230,8 @@ impl MessageListCache {
                     // The first photo is compared by id below, and the rest
                     // follow it, so how many there are is what is left.
                     && album.len() == other_album.len()
+                    && meets_above == other_meets_above
+                    && meets_below == other_meets_below
                     && self.messages.get(*ix).map(|m| &m.id)
                         == other.messages.get(*other_ix).map(|m| &m.id)
             }
@@ -336,7 +348,7 @@ fn build_items(
     let albums = AlbumHeaders::in_use(messages);
     // Whether something other than a message was drawn last.
     let mut after_divider = true;
-
+    let mut previous_bare = false;
     for (ix, message) in messages.iter().enumerate() {
         let previous = ix.checked_sub(1).map(|prev| &messages[prev]);
         // The first message of the conversation always gets a divider: it
@@ -360,7 +372,6 @@ fn build_items(
         let starts_run = after_divider
             || message.system.is_some()
             || previous.is_none_or(|prev| prev.system.is_some() || !prev.same_author(message));
-
         // The message that opens an album says only that photos follow. With
         // the photos here it would be an empty bubble above them.
         if albums.hides(message) {
@@ -383,12 +394,17 @@ fn build_items(
             continue;
         }
         after_divider = false;
+        let bare = is_drawn_without_bubble(message);
+        let meets_above = !starts_run && !bare && !previous_bare;
+        previous_bare = bare;
 
         items.push(TimelineItem::Message {
             ix,
             starts_run,
             ends_run: true,
             album: Arc::default(),
+            meets_above,
+            meets_below: false,
         });
     }
 
@@ -396,15 +412,22 @@ fn build_items(
         if !matches!(items[ix], TimelineItem::Message { .. }) {
             continue;
         }
-        let ends_run = !matches!(
-            items.get(ix + 1),
+        let (ends, meets) = match items.get(ix + 1) {
             Some(TimelineItem::Message {
-                starts_run: false,
+                starts_run,
+                meets_above,
                 ..
-            })
-        );
-        if let TimelineItem::Message { ends_run: slot, .. } = &mut items[ix] {
-            *slot = ends_run;
+            }) => (*starts_run, *meets_above),
+            _ => (true, false),
+        };
+        if let TimelineItem::Message {
+            ends_run,
+            meets_below,
+            ..
+        } = &mut items[ix]
+        {
+            *ends_run = ends;
+            *meets_below = meets;
         }
     }
 
@@ -508,6 +531,8 @@ mod tests {
                         starts_run: true,
                         sender_picture: None,
                         ends_run: true,
+                        meets_above: false,
+                        meets_below: false,
                         video_player_state: None,
                         video_frame: None,
                         decoded_image: None,
@@ -938,6 +963,132 @@ mod tests {
             ]),
             vec![(true, true); 3]
         );
+    }
+
+    /// An emoji without a bubble stays in its author's run, so the name and
+    /// the picture are not repeated around it, but no bubble meets it.
+    #[test]
+    fn bubbles_do_not_meet_an_emoji_without_one() {
+        let said = |text: &str, hour| {
+            let mut said = message("a", false, at(14, hour));
+            said.content = text.into();
+            said
+        };
+        let items = build_items(
+            &[
+                said("One", 9),
+                said("Two", 10),
+                said("😂", 11),
+                said("Three", 12),
+                said("Four", 13),
+            ],
+            None,
+            None,
+        );
+        let rows: Vec<_> = items
+            .iter()
+            .filter_map(|item| match item {
+                TimelineItem::Message {
+                    starts_run,
+                    ends_run,
+                    meets_above,
+                    meets_below,
+                    ..
+                } => Some((*starts_run, *ends_run, *meets_above, *meets_below)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (true, false, false, true),
+                (false, false, true, false),
+                (false, false, false, false),
+                (false, false, false, true),
+                (false, true, true, false),
+            ]
+        );
+    }
+
+    #[gpui::test]
+    fn emoji_alone_are_large_and_have_no_bubble(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::theme::init(cx);
+        });
+        let said = |id: &str, text: &str| {
+            (
+                fixtures::PEER.to_owned(),
+                true,
+                fixtures::message(id, fixtures::PEER, text),
+            )
+        };
+        let mut reply = said("REPLY", "😂");
+        reply.2.quoted = Some(velo_core::QuotedMessage {
+            message_id: "Q".into(),
+            sender: fixtures::PEER.into(),
+            sender_name: "Mira".into(),
+            preview: "Lunch?".into(),
+            kind: None,
+        });
+        let mut sticker = said("STICKER", "");
+        sticker.2.media = Some(velo_core::MediaContent::sticker(
+            Arc::default(),
+            "image/webp".into(),
+            false,
+            false,
+        ));
+        let mut rows = vec![
+            said("ONE", "😂"),
+            said("THREE", "😂👍🏽❤"),
+            said("FOUR", "😂😂😂😂"),
+            reply,
+            sticker,
+        ];
+        for (_, _, message) in &mut rows {
+            message
+                .reactions
+                .insert("👍".into(), vec![fixtures::PEER.into()]);
+        }
+        let window = cx.open_window(gpui::size(gpui::px(700.), gpui::px(1200.)), |window, cx| {
+            let app = cx.new(WhatsAppApp::new);
+            let fixture = cx.new(|_| EditedBubbleFixture { app, rows });
+            gpui_component::Root::new(fixture, window, cx)
+        });
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        let metrics = cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            cx.product().metrics
+        });
+
+        let one = cx.debug_bounds("message-text-wrap-ONE").unwrap().size;
+        let near = |a: gpui::Pixels, b: gpui::Pixels| (a - b).abs() < gpui::px(1.);
+        assert!(near(one.width, metrics.emoji_alone(1)), "{one:?}");
+        assert!(near(one.height, metrics.emoji_alone(1)), "{one:?}");
+        let three = cx.debug_bounds("message-text-wrap-THREE").unwrap().size;
+        assert!(near(three.height, metrics.emoji_alone(3)), "{three:?}");
+        assert!(three.width > three.height * 3.);
+        // The time and the sender's name have a pill each.
+        assert!(cx.debug_bounds("sticker-meta-ONE").is_some());
+        assert!(cx.debug_bounds("sticker-header-ONE").is_some());
+        assert!(cx.debug_bounds("sticker-meta-FOUR").is_none());
+        assert!(cx.debug_bounds("sticker-meta-REPLY").is_none());
+        let reply = cx.debug_bounds("message-text-wrap-REPLY").unwrap().size;
+        assert!(reply.height < metrics.emoji_alone(1));
+
+        // Reactions leave the time readable, and still overlap a bubble.
+        for (chip, pill) in [
+            ("reaction-chip-ONE-0", "sticker-meta-ONE"),
+            ("reaction-chip-STICKER-0", "sticker-meta-STICKER"),
+        ] {
+            let chip = cx.debug_bounds(chip).unwrap();
+            let pill = cx.debug_bounds(pill).unwrap();
+            assert!(chip.top() >= pill.bottom(), "{chip:?} {pill:?}");
+        }
+        let chip = cx.debug_bounds("reaction-chip-FOUR-0").unwrap();
+        let bubble = cx.debug_bounds("msg-FOUR").unwrap();
+        assert!(chip.top() < bubble.bottom(), "{chip:?} {bubble:?}");
     }
 
     #[test]

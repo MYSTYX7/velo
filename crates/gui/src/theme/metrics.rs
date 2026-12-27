@@ -210,6 +210,17 @@ impl Metrics {
         self.text_body() * (f32::from(self.message_scale) / 100.0)
     }
 
+    /// Emoji sent without words, which have no bubble: the more of them, the
+    /// smaller each one. They follow the message copy's zoom.
+    pub fn emoji_alone(&self, count: usize) -> Pixels {
+        let design_px = match count {
+            0 | 1 => 52.0,
+            2 => 44.0,
+            _ => 38.0,
+        };
+        self.scaled(design_px) * (f32::from(self.message_scale) / 100.0)
+    }
+
     /// The scale a window of this size can carry, from the base font the user
     /// asked for.
     ///
@@ -573,6 +584,9 @@ tokens! {
 
     media_max_size = scaled(300.0);
     media_max_size_compact = scaled(280.0);
+    /// The narrowest photo or video with words above or under it: below this
+    /// a caption is one or two words a line.
+    media_min_width_captioned = scaled(240.0);
 
     /// A sticker's square canvas, compact like WhatsApp Web rather than
     /// matching full-size photo/GIF bubbles.

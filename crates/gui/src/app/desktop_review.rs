@@ -700,8 +700,8 @@ fn review_chat_polish(
                 app.open_poll_votes("review-poll@g.us", "review-poll-several", cx);
             }
         }
-        "runs" | "runs-media" => {
-            seed_runs_review_chat(app, mode == "runs-media");
+        "runs" | "runs-media" | "emoji" | "emoji-marks" => {
+            seed_runs_review_chat(app, mode);
             app.select_chat("review-runs@g.us".into(), ChatOpen::ToCompose, window, cx);
         }
         _ => {}
@@ -867,8 +867,9 @@ fn seed_poll_review_chat(app: &mut WhatsAppApp) {
 
 /// Runs of three and more on both sides. The rows carry the addresses real
 /// ones do: ours before and after the store has them, and a member writing
-/// from two devices.
-fn seed_runs_review_chat(app: &mut WhatsAppApp, media: bool) {
+/// from two devices. "emoji" has messages of nothing but emoji inside such
+/// runs, "emoji-marks" what else can be on them.
+fn seed_runs_review_chat(app: &mut WhatsAppApp, mode: &str) {
     use velo_core::{CallOutcome, CallRecord, MediaContent, SystemNotice};
     let jid = "review-runs@g.us";
     let mut group = Chat::new(jid.into());
@@ -879,6 +880,7 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, media: bool) {
         MediaContent::image(picture.clone(), "image/jpeg".into(), false)
             .with_size(Some(320), Some(180))
     };
+    let tall = || photo().with_size(Some(180), Some(390));
     let sticker = || MediaContent::sticker(picture.clone(), "image/jpeg".into(), false, false);
     let file = || MediaContent::document("application/pdf".into(), Some("Floor plan.pdf".into()));
     let voice = || {
@@ -895,19 +897,42 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, media: bool) {
     const KAI: &str = "sample2@example.invalid";
     const ME: &str = "Me";
     const ME_STORED: &str = "sample0:3@example.invalid";
-    let rows: Vec<(&str, &str, Option<MediaContent>)> = if media {
-        vec![
+    let rows: Vec<(&str, &str, Option<MediaContent>)> = match mode {
+        "emoji" => vec![
+            (MIRA, "The prints are up!", None),
+            (MIRA_LAPTOP, "😍", None),
+            (MIRA, "Come and see", None),
+            (KAI, "🎉🎉", None),
+            (ME_STORED, "On my way", None),
+            (ME, "👍🏽", None),
+            (ME, "👨\u{200d}👩\u{200d}👧🇮🇳1\u{fe0f}\u{20e3}", None),
+            (ME, "Save me a seat", None),
+        ],
+        "emoji-marks" => vec![
+            (MIRA, "❤", None),
+            (MIRA, "Lunch?", None),
+            (KAI, "😋", None),
+            (KAI, "😂😂😂😂", None),
+            (ME, "🔥", None),
+            (ME, "😅😅", None),
+            (ME, "1", None),
+        ],
+        "runs-media" => vec![
             (MIRA, "", Some(photo())),
-            (MIRA_LAPTOP, "The west wall", Some(photo())),
+            (
+                MIRA_LAPTOP,
+                "The west wall, before the lights went up and the last two frames were moved",
+                Some(photo()),
+            ),
             (MIRA, "", Some(file())),
+            (MIRA_LAPTOP, "And the tall one by the stairs", Some(tall())),
             (ME_STORED, "", Some(voice())),
             (ME, "", Some(photo())),
             (ME, "", Some(file())),
             (ME, "", Some(sticker())),
             (ME, "Done", None),
-        ]
-    } else {
-        vec![
+        ],
+        _ => vec![
             (MIRA, "How is it going?", None),
             (
                 MIRA_LAPTOP,
@@ -920,11 +945,13 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, media: bool) {
             (ME_STORED, "Around four would be perfect.", None),
             (ME, "reply", None),
             (ME, "I'll bring the tripod", None),
+            (ME, "The map: https://example.invalid/studio/map", None),
             (ME, "Ok", None),
             (KAI, "call", None),
             (KAI, "Sorry, wrong button", None),
             (KAI, "See you at four", None),
-        ]
+            (MIRA_LAPTOP, "business", None),
+        ],
     };
     let now = wacore::time::now_utc();
     for (i, (sender, body, media)) in rows.into_iter().enumerate() {
@@ -955,9 +982,41 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, media: bool) {
                     kind: None,
                 });
             }
+            "business" => {
+                msg.content = "The prints are packed and at the front desk.".into();
+                msg.business = Some(velo_core::BusinessContent {
+                    kind: velo_core::BusinessKind::Template,
+                    header: "Your order is ready".into(),
+                    body: msg.content.clone(),
+                    footer: "Studio Eight".into(),
+                    buttons: vec![velo_core::BusinessButton {
+                        label: "Track order".into(),
+                        action: velo_core::BusinessAction::OpenLink,
+                    }],
+                    notice: None,
+                });
+            }
             "I'll bring the tripod" => {
                 msg.reactions.insert("👍".into(), vec![MIRA.into()]);
             }
+            "❤" => {
+                msg.reactions.insert("🙏".into(), vec![KAI.into()]);
+            }
+            "😋" => {
+                msg.quoted = Some(velo_core::QuotedMessage {
+                    message_id: "review-runs-1".into(),
+                    sender: MIRA.into(),
+                    sender_name: "Mira".into(),
+                    preview: "Lunch?".into(),
+                    kind: None,
+                });
+            }
+            "🔥" => {
+                msg.edited = true;
+                msg.reactions
+                    .insert("😂".into(), vec![MIRA.into(), KAI.into()]);
+            }
+            "😅😅" => msg.status = velo_core::MessageStatus::Failed,
             _ => {}
         }
         group.messages.push(msg);

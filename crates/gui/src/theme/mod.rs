@@ -95,6 +95,8 @@ pub struct ProductTheme {
     pub glass: Option<material::Glass>,
     /// Delivered and read tick inks, precomputed for the grounds ticks use.
     pub ticks: Ticks,
+    /// Links and mentions on a sent bubble, precomputed like the ticks.
+    pub sent_link: Rgb,
     /// The scale in force: the base font the user asked for, fitted to the
     /// window. Everything drawn reads this one.
     pub metrics: Metrics,
@@ -170,6 +172,11 @@ impl ProductTheme {
             material::Glass::resolve(drawn.preset, drawn.palette, settings.wallpaper)
         };
         let ticks = Ticks::resolve(drawn.palette, glass.as_ref());
+        let sent_link = drawn.palette.sent_link(
+            glass
+                .as_ref()
+                .map_or(drawn.palette.message_sent, |glass| glass.sent_ground),
+        );
         Self {
             chosen_preset: settings.preset,
             chosen_palette: settings.palette,
@@ -182,6 +189,7 @@ impl ProductTheme {
             palette: drawn.palette,
             glass,
             ticks,
+            sent_link,
             preset: drawn.preset,
             favourites: settings.favourites,
             recent: settings.recent,
