@@ -11,21 +11,23 @@ A working list, checked against the code and the running app on 19 Nov 2026.
 | Reply, react, edit, copy | ✅ | |
 | Delete for me (any message) / for everyone (yours, 2 days) | ✅ | |
 | Forward | ⚠️ | One chat at a time; WhatsApp lets you pick up to five |
-| **Star messages + Starred list** | ❌ | **P1.** The store already syncs stars; the window never sees them |
-| Pin a message in a chat | ❌ | P2 |
+| **Star messages + Starred list** | ⚠️ | **P1.** Starring works and syncs; there is no list of starred messages yet |
+| Pin a message in a chat | ✅ | Timed pins, synced |
 | Message info (delivered / read by) | ✅ | Who, how many and when |
-| Select several messages (delete / forward together) | ❌ | P2 |
+| Select several messages | ✅ | Act on them together |
 | Reply privately (from a group) | ❌ | P2 |
 | **@mention picker in groups** | ✅ | Since 1.7.2, with `@all` |
-| **Link previews** | ❌ | **P1** |
+| **Link previews** | ✅ | Received ones are drawn from the message; your own are read while you type (Settings > Privacy turns that off) |
 | Disappearing messages, view once | ❌ | P3 |
-| Polls | ⚠️ | Vote ✅; creating one ❌ |
-| Location, contact cards | ⚠️ | Shown as text, no map or card |
+| Polls | ✅ | Create, vote, change or take back a vote, see who voted |
+| Location | ⚠️ | Card with "Open in maps"; sending a place is missing |
+| Contact cards | ⚠️ | Shown as text |
 
 ## Media
 
 | Feature | Velo | Notes |
 | --- | --- | --- |
+| Photo albums | ⚠️ | Photos sent together share one grid; videos in an album keep their own bubble |
 | Send photos, videos, documents, stickers, GIFs | ✅ | |
 | Voice notes: record, play, 1× / 1.5× / 2× | ✅ | |
 | Preview before downloading | ✅ | Velo extra |
@@ -43,7 +45,7 @@ A working list, checked against the code and the running app on 19 Nov 2026.
 | Filters: All, Unread, Groups, Archived | ✅ | Favourites ❌ |
 | Drafts | ✅ | |
 | Jump to latest message | ✅ | Added today |
-| **"Unread messages" divider in a chat** | ❌ | **P1** |
+| "Unread messages" divider in a chat | ✅ | |
 | Chat lock | ❌ | P3 |
 | Export chat | ❌ | P3 |
 
@@ -54,8 +56,8 @@ A working list, checked against the code and the running app on 19 Nov 2026.
 | Group / contact info, members | ✅ | |
 | **Block / unblock a contact** | ❌ | **P1.** The library supports it |
 | Report | ❌ | P3 |
-| Create a group, add / remove people, admins | ❌ | P2 |
-| Leave group, invite link | ❌ | P2 |
+| Create a group, add / remove people, admins | ⚠️ | Members and admins are managed in the group panel; creating a group is missing (P2) |
+| Leave group, invite link | ✅ | |
 
 ## Calls and Status
 
@@ -97,8 +99,6 @@ Still open:
 - A chat deleted or cleared in Velo may come back after a restart until
   WhatsApp syncs the change back; the background service does not record it
   itself. Needs a test on a throwaway chat.
-- Group members who have no chat with you never get a photo: WhatsApp gives
-  pictures by chat, and there is none to ask through.
 - Business messages' buttons are text only.
 - Files search: a document from a chat not loaded in the window shows its
   chat as "A chat" instead of the chat's name.

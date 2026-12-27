@@ -317,6 +317,9 @@ tokens! {
     radius_bubble = scaled(18.0);
     /// The tight corner that marks the authored side of a bubble.
     radius_bubble_tail = scaled(9.0);
+    /// Where two bubbles of one run meet: tighter than the tail, so the run
+    /// reads as one group and still ends on it.
+    radius_bubble_joint = scaled(4.0);
     /// Floating message field and its inset highlight.
     composer_radius = dense(30.0);
 
@@ -450,11 +453,10 @@ tokens! {
     typing_row_height = dense(46.0);
     /// Reactions overlap the bubble's lower edge by this much.
     reaction_overlap = dense(6.0);
-    #[expect(
-        dead_code,
-        reason = "a step nothing draws today is still the step between the ones that do"
-    )]
-    reaction_height = dense(22.0);
+    reaction_height = dense(28.0);
+    /// The emoji in a reaction chip, and the pictures beside it.
+    reaction_emoji = scaled(20.0);
+    reaction_avatar = scaled(18.0);
     /// How far beyond the viewport the timeline keeps rows laid out.
     ///
     /// About a screen either way, which is a claim about the rows rather than

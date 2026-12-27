@@ -60,6 +60,13 @@ jobs:
           assert marker in text
           if 'mod probe;' not in text:
               mod.write_text(text.replace(marker, marker + '\n#[cfg(all(test, not(target_family = "wasm")))]\nmod probe;', 1))
+          # The app may call a method the base does not have yet. The probe
+          # never does, so an empty one lets the base compile beside it.
+          text = mod.read_text()
+          marker = 'impl AvatarManager {'
+          assert marker in text
+          if 'fn on_connected' not in text:
+              mod.write_text(text.replace(marker, marker + '\n    pub fn on_connected(&mut self) {}\n', 1))
           native = root / 'native.rs'
           text = native.read_text()
           marker = 'pub async fn read_persistent(key: &str) -> Option<Vec<u8>> {'

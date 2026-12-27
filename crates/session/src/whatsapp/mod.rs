@@ -19,6 +19,8 @@ mod auth;
 /// The inbound commit hook that makes the chat store the ack durability point.
 mod durability;
 
+/// A group's member list, for the ticks of our messages in it.
+mod group_ticks;
 /// Who is in a group, for the surfaces that name them.
 mod groups;
 mod membership;
@@ -52,6 +54,8 @@ mod outgoing_video;
 
 /// Pages, their cursors, and where a read stops.
 mod paging;
+/// Stored ballots read back as who voted for what.
+mod polls;
 mod ui_queue;
 
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -538,6 +542,17 @@ impl AvatarRecorder {
             return false;
         };
         let store = &live.chat_store;
+        // Most group members asked about never had a picture here. Nothing is
+        // written for them: the store keeps few removals, and past that limit
+        // it retires every older picture along with them.
+        if store.flush().await.is_ok()
+            && store
+                .avatar_descriptors_for(&[jid.to_string()])
+                .await
+                .is_ok_and(|descriptors| descriptors.is_empty())
+        {
+            return true;
+        }
         if let Err(e) = store.clear_avatar(&jid, seq) {
             warn!("could not drop the avatar descriptor: {e}");
             return false;
@@ -2181,6 +2196,21 @@ impl WhatsAppClient {
                     )
                     .await;
                 }
+                // After the loop, once per poll: a drain can hold a whole
+                // group's votes in one poll. The store committed the batch
+                // before this event was handed out.
+                if let Some(store) = names.chat_store() {
+                    let mut told = HashSet::new();
+                    for inbound in batch.iter() {
+                        let chat = &inbound.info.source.chat;
+                        if let Some(poll_id) = polls::voted_poll(&inbound.message)
+                            && told.insert((chat.to_non_ad_string(), poll_id.clone()))
+                        {
+                            polls::publish_votes(store, &client, &names, &ui_tx, chat, poll_id)
+                                .await;
+                        }
+                    }
+                }
                 if let (Some(resolve), Some(sighted)) = (&resolve_chat_names, sighted)
                     && !sighted.is_empty()
                 {
@@ -2272,6 +2302,10 @@ impl WhatsAppClient {
                     receipt.message_ids.len(),
                     receipt.source.chat.observe()
                 );
+
+                if receipt.source.chat.is_group() && !receipt.source.is_from_me {
+                    group_ticks::ensure_members(&client, &names, &receipt.source.chat);
+                }
 
                 // A receipt marks rows a front end already has. Published
                 // under a key nobody could confirm, it lands on a second,
@@ -2603,6 +2637,7 @@ impl WhatsAppClient {
             .or_else(|| base_msg.text_content().map(str::to_owned))
             .or_else(|| base_msg.get_caption().map(|s| s.to_string()))
             .or_else(|| velo_chat_store::shared_contacts_text(base_msg))
+            .or_else(|| velo_chat_store::location_text(base_msg))
             .or_else(|| poll.as_ref().map(|poll| poll.question.clone()))
             .unwrap_or_else(|| live_content_fallback(base_msg, media_result.is_some()));
 
@@ -2658,6 +2693,9 @@ impl WhatsAppClient {
             system: None,
             poll,
             business,
+            location: velo_chat_store::location_content(base_msg),
+            link_preview: velo_chat_store::link_preview(base_msg),
+            album: velo_chat_store::album_part(msg),
         };
 
         if let Some(media) = media_result {
@@ -2897,6 +2935,7 @@ impl WhatsAppClient {
         local_id: String,
         quoted: Option<velo_core::QuotedMessage>,
         mentions: velo_core::OutgoingMentions,
+        preview: Option<velo_core::LinkPreview>,
     ) -> Task<()> {
         let session = self.session.clone();
         let ui_sender = self.ui_sender.clone();
@@ -2926,15 +2965,20 @@ impl WhatsAppClient {
                 // wire carries as an extended text message: a bare
                 // `conversation` has nowhere to put the context.
                 let mut message = wa::Message::default();
-                if quoted.is_some() || !mentions.is_empty() {
-                    let mut context = quoted.as_ref().map(quote_context).unwrap_or_default();
-                    context.mentioned_jid = mentions.members;
-                    if mentions.everyone {
-                        context.non_jid_mentions = Some(1);
-                    }
+                if quoted.is_some() || !mentions.is_empty() || preview.is_some() {
                     let mut extended = wa::message::ExtendedTextMessage::default();
                     extended.text = Some(content.clone());
-                    extended.context_info = whatsapp_rust::buffa::MessageField::some(context);
+                    if quoted.is_some() || !mentions.is_empty() {
+                        let mut context = quoted.as_ref().map(quote_context).unwrap_or_default();
+                        context.mentioned_jid = mentions.members;
+                        if mentions.everyone {
+                            context.non_jid_mentions = Some(1);
+                        }
+                        extended.context_info = whatsapp_rust::buffa::MessageField::some(context);
+                    }
+                    if let Some(preview) = preview {
+                        convert::attach_link_preview(&mut extended, preview);
+                    }
                     message.extended_text_message =
                         whatsapp_rust::buffa::MessageField::some(extended);
                 } else {

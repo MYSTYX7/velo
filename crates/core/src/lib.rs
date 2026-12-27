@@ -39,6 +39,7 @@ mod presence;
 mod quoted;
 mod receipts;
 mod rich_text;
+mod sender_device;
 mod status;
 mod system_notice;
 mod whatsapp_links;
@@ -71,7 +72,7 @@ pub use chat::DELETED_PLACEHOLDER;
 pub use chat::STATUS_BROADCAST_JID;
 pub use chat::{
     Chat, ChatMessage, DownloadableMedia, GroupHierarchy, MediaContent, MediaType, OutgoingMedia,
-    PollContent, ReleasedMedia, Resend, SubgroupKind, download_cache_key,
+    PollContent, PollVote, ReleasedMedia, Resend, SubgroupKind, download_cache_key,
 };
 pub use chat::{fallback_chat_name, fallback_sender_name, is_phone_label, outranks_label};
 pub use events::{AvatarOutcome, AvatarResolution, ReceiptType, UiEvent, UploadPhase};
@@ -97,6 +98,7 @@ pub use rich_text::{
     Emphasis, RichText, Span as TextSpan, parse as parse_rich_text,
     plain_text as plain_message_text,
 };
+pub use sender_device::SenderDevice;
 pub use status::{StatusAuthor, StatusFeed};
 mod call_history;
 pub use call_history::CallHistoryEntry;
@@ -106,3 +108,6 @@ pub use whatsapp_links::{WhatsAppInvite, parse_whatsapp_invite};
 
 mod business;
 pub use business::{BusinessAction, BusinessButton, BusinessContent, BusinessKind};
+
+mod cards;
+pub use cards::{AlbumPart, LinkPreview, LocationContent, MAX_CARD_THUMBNAIL_BYTES, link_host};

@@ -261,12 +261,9 @@ fn live_nonrenderable_fallback_uses_the_shared_message_kind() {
 
     assert_eq!(
         super::live_content_fallback(&poll, false),
-        "This poll is not supported yet. Open it in WhatsApp on your phone."
+        "Poll. Open it in WhatsApp on your phone."
     );
-    assert_eq!(
-        super::live_content_fallback(&album, false),
-        "Media album. Open it in WhatsApp on your phone."
-    );
+    assert_eq!(super::live_content_fallback(&album, false), "Photo album");
     assert_eq!(
         super::live_content_fallback(&product, false),
         "Product. Open it in WhatsApp on your phone."
@@ -1734,6 +1731,52 @@ async fn a_stored_avatar_descriptor_reaches_the_chat_without_a_lookup() {
     );
 }
 
+/// A group member has no chat row to carry their picture after a restart, and
+/// a group may name them by the other of their two addresses.
+#[tokio::test]
+async fn a_kept_picture_reaches_a_member_under_either_address() {
+    let (chat_store, client) = test_session("avatar-kept-member").await;
+    let pn = "559900000009@s.whatsapp.net";
+    let lid = "111000011119999@lid";
+    client
+        .add_lid_pn_mapping(
+            "111000011119999",
+            "559900000009",
+            whatsapp_rust::lid_pn_cache::LearningSource::Usync,
+        )
+        .await
+        .expect("synthetic local mapping");
+    chat_store
+        .record_avatar(&lid.parse().unwrap(), "picture-kept", "a-kept", 1)
+        .unwrap();
+    chat_store.flush().await.unwrap();
+
+    let (sender, mut receiver) = super::ui_queue::channel(
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(super::ui_queue::HistoryBudget::new()),
+    );
+    let demands = [pn, lid, "559900000010@s.whatsapp.net"].map(|jid| velo_core::AvatarDemand {
+        jid: jid.into(),
+        known_picture_id: None,
+        cache_key: None,
+        need_bytes: true,
+        cache_miss: true,
+    });
+    let resolver = super::avatar::Resolver::new();
+    super::avatar::publish_kept(&chat_store, &sender, &resolver, &demands, 1).await;
+
+    let mut kept = Vec::new();
+    while let Ok(event) = receiver.try_recv() {
+        let velo_core::UiEvent::AvatarReady { jid, key } = event else {
+            panic!("only kept pictures are published here")
+        };
+        assert_eq!(key, "a-kept");
+        kept.push(jid);
+    }
+    kept.sort();
+    assert_eq!(kept, [lid, pn]);
+}
+
 #[tokio::test]
 async fn a_lid_avatar_survives_optimistic_send_and_store_hydration() {
     let (chat_store, client) = test_session("avatar-alias-send").await;
@@ -2148,6 +2191,9 @@ fn alias_history_unread_deduplicates_only_matching_messages() {
         system: None,
         poll: None,
         business: None,
+        location: None,
+        link_preview: None,
+        album: None,
     };
     let mut chat = Chat::new("111222333444555@lid".to_string());
     chat.messages = vec![message("MSG-A"), message("MSG-B")];
@@ -2194,6 +2240,9 @@ fn watched_updates_come_back_watched() {
         system: None,
         poll: None,
         business: None,
+        location: None,
+        link_preview: None,
+        album: None,
     };
     let mut broadcast = Chat::new(velo_core::STATUS_BROADCAST_JID.to_string());
     broadcast.messages = vec![
@@ -2931,6 +2980,7 @@ async fn a_send_before_the_session_is_up_still_fails_its_bubble() {
             "local-1".to_string(),
             None,
             Default::default(),
+            None,
         )
         .await
         .expect("the send task runs");
@@ -4063,4 +4113,18 @@ fn the_phone_lists_this_device_as_velo() {
     assert_eq!(super::linked_device_name("windows"), "Velo Windows");
     assert_eq!(super::linked_device_name("macos"), "Velo macOS");
     assert_eq!(super::linked_device_name("unknown"), "Velo Web");
+}
+
+/// What goes out reads back as the preview the writer saw.
+#[test]
+fn a_sent_link_preview_is_the_one_every_client_reads() {
+    let preview = velo_core::LinkPreview::new("https://example.com", "Title", "About")
+        .map(|preview| preview.with_thumbnail(Some(&[0xff, 0xd8, 0xff, 0xe0])))
+        .unwrap();
+    let mut text = wa::message::ExtendedTextMessage::default();
+    text.text = Some("see https://example.com".into());
+    super::convert::attach_link_preview(&mut text, preview.clone());
+    let mut message = wa::Message::default();
+    message.extended_text_message = MessageField::some(text);
+    assert_eq!(velo_chat_store::link_preview(&message), Some(preview));
 }

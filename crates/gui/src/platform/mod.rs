@@ -26,8 +26,10 @@
 //! expression and the `#[cfg]` is on the two blocks themselves. A module to
 //! hold one line is ceremony; the rule starts where there is a body to name.
 
+pub mod accent;
 pub(crate) mod account;
 mod activity;
+pub mod backdrop;
 mod capabilities;
 pub(crate) mod channel_preview;
 pub mod clipboard;

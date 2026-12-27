@@ -21,9 +21,10 @@ use gpui_component::ActiveTheme as _;
 use gpui_component::scroll::Scrollbar;
 
 use crate::app::BubbleIds;
+use crate::app::people::ask_for_people;
 use crate::app::{MessageListCache, TimelineItem, WhatsAppApp};
 use crate::components::message_bubble::render_encryption_notice;
-use crate::components::message_bubble::{AudioProgress, BubbleProps};
+use crate::components::message_bubble::{Album, AlbumTile, AudioProgress, BubbleProps};
 use crate::components::parts;
 use crate::components::{Avatar, BubbleText, EmptyState, ProductIcon, render_message_bubble};
 use crate::responsive::ResponsiveLayout;
@@ -45,6 +46,43 @@ pub fn new_timeline_state(item_count: usize, metrics: Metrics) -> ListState {
         ListAlignment::Bottom,
         metrics.timeline_overdraw(),
     )
+}
+
+/// The chat's wallpaper, as a layer under the timeline and the message box.
+///
+/// Both stand on one sheet of it: the box grows with a reply, a long draft or
+/// the emoji tray, and what shows around it has to stay the conversation.
+pub fn render_chat_backdrop(empty: bool, cx: &App) -> gpui::Div {
+    let theme = cx.product();
+    if liquid_glass::active(cx) {
+        // The same scene spans both the header and timeline.
+        return div().absolute().inset_0();
+    }
+    // Classic can share the window backdrop. Explicit artwork keeps its
+    // original paint, and Plain always opts out of transparency.
+    if crate::theme::material::native_enabled(cx)
+        && theme.wallpaper == crate::theme::wallpaper::Wallpaper::Classic
+    {
+        return div()
+            .absolute()
+            .inset_0()
+            .bg(theme.hsla(theme.palette.background).opacity(0.025));
+    }
+    theme
+        .wallpaper
+        .paint(&theme.palette, theme.preset, theme.doodle_size)
+        .absolute()
+        .inset_0()
+        .opacity(crate::theme::material::wallpaper_opacity(cx))
+        // An empty conversation has a sentence to read over the artwork.
+        .when(empty && theme.wallpaper.image().is_some(), |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(cx.theme().background.opacity(0.86)),
+            )
+        })
 }
 
 /// The conversation, as one frame draws it.
@@ -69,29 +107,6 @@ pub fn render_message_list(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let metrics = *layout.metrics();
-    let theme = cx.product();
-    // The chat's wallpaper, as a layer under everything the list draws.
-    let wallpaper = || {
-        if liquid_glass::active(cx) {
-            // The same scene spans both the header and timeline.
-            return div().absolute().inset_0();
-        }
-        // Classic can share the window backdrop. Explicit artwork keeps its
-        // original paint, and Plain always opts out of transparency.
-        if crate::theme::material::native_enabled(cx)
-            && theme.wallpaper == crate::theme::wallpaper::Wallpaper::Classic
-        {
-            return div()
-                .absolute()
-                .inset_0()
-                .bg(theme.hsla(theme.palette.background).opacity(0.025));
-        }
-        theme
-            .wallpaper
-            .paint(&theme.palette, theme.preset)
-            .absolute()
-            .inset_0()
-    };
 
     // What the list holds, not what the chat holds. In a conversation with no
     // history the other side may still be typing, and that row is the only
@@ -107,18 +122,6 @@ pub fn render_message_list(
             .items_center()
             .p(metrics.space_xxxl())
             .relative()
-            .child(wallpaper())
-            .when(
-                !liquid_glass::active(cx) && theme.wallpaper.image().is_some(),
-                |el| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .bg(cx.theme().background.opacity(0.86)),
-                    )
-                },
-            )
             .child({
                 let empty = EmptyState::new(crate::tr!(NoMessagesYet))
                     .icon(ProductIcon::MessageSquare)
@@ -156,7 +159,6 @@ pub fn render_message_list(
         .flex_1()
         .min_h_0()
         .relative()
-        .child(wallpaper())
         .overflow_hidden()
         .on_children_prepainted(move |_, _, cx| {
             if !media_entity
@@ -205,21 +207,27 @@ pub fn render_message_list(
             // a gutter there hung the scrollbar a gutter's width inside the
             // pane, floating over the conversation rather than at its edge.
             list(state.clone(), move |ix, _window, cx| {
-                let media_id = match items.get(ix) {
-                    Some(TimelineItem::Message { ix, .. }) => messages
-                        .get(*ix)
-                        .filter(|message| entity.read(cx).has_deferred_media_reference(message))
-                        .map(|message| (*ix, message.id.clone())),
-                    _ => None,
+                let media_ids: Vec<(usize, String)> = match items.get(ix) {
+                    Some(TimelineItem::Message { ix, album, .. }) => std::iter::once(ix)
+                        // An album names its first photo again.
+                        .chain(album.iter().skip(1))
+                        .filter_map(|ix| Some((*ix, messages.get(*ix)?)))
+                        .filter(|(_, message)| {
+                            entity.read(cx).has_deferred_media_reference(message)
+                        })
+                        .map(|(ix, message)| (ix, message.id.clone()))
+                        .collect(),
+                    _ => Vec::new(),
                 };
                 div()
                     .w_full()
                     .px(gutter)
-                    .when_some(media_id, |element, id| {
+                    .when(!media_ids.is_empty(), |element| {
                         let hits = std::rc::Rc::clone(&media_hits);
                         element.on_children_prepainted(move |bounds, _, _| {
                             if let Some(bounds) = bounds.first() {
-                                hits.borrow_mut().push((id.clone(), *bounds));
+                                hits.borrow_mut()
+                                    .extend(media_ids.iter().map(|id| (id.clone(), *bounds)));
                             }
                         })
                     })
@@ -337,7 +345,15 @@ fn render_row(
             render_unread_divider(*count, metrics, cx).into_any_element()
         }
         TimelineItem::Typing(summary) => {
-            render_typing(summary, is_group, metrics, cx).into_any_element()
+            let pictures = if is_group {
+                let typists = summary.typists.iter().map(|typist| &typist.jid);
+                ask_for_people(entity, typists.clone(), cx);
+                let app = entity.read(cx);
+                typists.map(|jid| app.person_picture(jid)).collect()
+            } else {
+                Vec::new()
+            };
+            render_typing(summary, pictures, is_group, metrics, cx).into_any_element()
         }
         TimelineItem::Encryption => div()
             .w_full()
@@ -350,6 +366,7 @@ fn render_row(
             ix,
             starts_run,
             ends_run,
+            album,
         } => {
             // `ids` is built from these same messages and indexed the same
             // way, so the two are asked for together: a row that cannot find
@@ -360,48 +377,15 @@ fn render_row(
                 return div().into_any_element();
             };
             let message_id = &msg.id;
-            // The media check comes first: `current` clones the settings, which
-            // is too much for every text row of every frame.
-            if let Some(media) = msg.media.as_ref()
-                && !msg.is_from_me
-                && !msg.revoked
-                && chat_jid != velo_core::STATUS_BROADCAST_JID
-                && let labs = crate::labs::current()
-                && labs.auto_download.includes(&media.media_type)
-                && !labs.is_hidden(chat_jid)
-                && entity
-                    .read(cx)
-                    .needs_auto_download(chat_jid, msg, media, labs.auto_download)
-            {
-                let entity = entity.clone();
-                let chat = chat_jid.to_string();
-                let id = message_id.clone();
-                cx.defer(move |cx| {
-                    entity.update(cx, |app, cx| {
-                        app.maybe_auto_download_message(chat, id, true, cx)
-                    });
-                });
+            request_media(msg, chat_jid, entity, cx);
+            for photo in album.iter().skip(1).filter_map(|ix| messages.get(*ix)) {
+                request_media(photo, chat_jid, entity, cx);
             }
-            if crate::platform::channel_preview::AUTOMATIC
-                && !entity.read(cx).awaiting_cached_media(chat_jid, msg)
-                && chat_jid.ends_with("@newsletter")
-                && msg.media.as_ref().is_some_and(|media| {
-                    media.media_type == MediaType::Image
-                        && (media.data_is_preview || media.data.is_empty())
-                        && media
-                            .preview_downloadable
-                            .as_ref()
-                            .or(media.downloadable.as_ref())
-                            .is_some_and(|d| d.is_channel_preview_candidate())
-                })
-            {
-                let entity = entity.clone();
-                let chat = chat_jid.to_string();
-                let id = message_id.clone();
-                // Defer until the list releases its read of the app entity.
-                cx.defer(move |cx| {
-                    entity.update(cx, |app, cx| app.improve_channel_preview(chat, id, cx))
-                });
+
+            // The rows that draw an avatar: see `render_message_bubble`.
+            let shows_sender = is_group && *starts_run && !msg.is_from_me && msg.system.is_none();
+            if shows_sender {
+                ask_for_people(entity, [&msg.sender], cx);
             }
 
             let app = entity.read(cx);
@@ -431,19 +415,54 @@ fn render_row(
                 elapsed_secs: app.audio_elapsed_secs(),
                 total_secs: app.audio_total_secs(),
             });
-            let props = BubbleProps {
-                reaction_at: app.reaction_arrivals.start(chat_jid, message_id),
-                pinned: app.selected_chat_data().is_some_and(|chat| {
-                    chat.pinned_messages.iter().any(|(id, _, expires)| {
-                        id == message_id && *expires > wacore::time::now_millis()
+            let is_pinned = |id: &str| {
+                app.selected_chat_data().is_some_and(|chat| {
+                    chat.pinned_messages.iter().any(|(pinned, _, expires)| {
+                        pinned == id && *expires > wacore::time::now_millis()
                     })
+                })
+            };
+            let is_selected = |id: &str| {
+                app.message_selection()
+                    .iter()
+                    .any(|(chat, picked)| chat == chat_jid && picked == id)
+            };
+            let photos = || album.iter().filter_map(|ix| messages.get(*ix));
+            let reaction_faces = app.reaction_faces(chat_jid, msg);
+            let unasked = app.unasked_reactors(&reaction_faces);
+            let props = BubbleProps {
+                // How a channel's posts come by their ids is not known.
+                sender_device: (!chat_jid.ends_with("@newsletter"))
+                    .then(|| crate::labs::sender_device_shown(msg))
+                    .flatten(),
+                reaction_at: app.reaction_arrivals.start(chat_jid, message_id),
+                pinned: is_pinned(message_id),
+                card_image: app.card_image(msg),
+                album: (!album.is_empty()).then(|| {
+                    Album(
+                        photos()
+                            .map(|photo| AlbumTile {
+                                message: Arc::clone(photo),
+                                decoded_image: photo
+                                    .media
+                                    .as_ref()
+                                    .filter(|media| !media.data.is_empty())
+                                    .and_then(|media| app.get_decoded_image(&photo.id, media, cx)),
+                                is_downloading: app.is_downloading(&photo.id)
+                                    || app.is_document_downloading(&photo.id),
+                                saved: app.saved_document_path(&photo.id).is_some(),
+                                pinned: is_pinned(&photo.id),
+                                selected: is_selected(&photo.id),
+                            })
+                            .collect(),
+                    )
                 }),
                 ids: ids.clone(),
                 text: text.clone(),
                 message: Arc::clone(msg),
                 chat_jid: chat_jid.clone(),
                 selection_order: *ix as u64,
-                attempted_vote: app.attempted_poll_vote(chat_jid, message_id),
+                poll_marks: app.poll_marks(chat_jid, msg),
                 playing_message_id: app.playing_message_id().map(|s| s.to_string()),
                 is_group,
                 is_own_number,
@@ -452,6 +471,9 @@ fn render_row(
                     .as_ref()
                     .is_some_and(|quote| quote.sender == "Me" || app.is_own_number(&quote.sender)),
                 starts_run: *starts_run,
+                sender_picture: shows_sender
+                    .then(|| app.person_picture(&msg.sender))
+                    .flatten(),
                 ends_run: *ends_run,
                 video_player_state: app.video_player_state(message_id),
                 video_frame: app.video_current_frame(message_id),
@@ -461,7 +483,10 @@ fn render_row(
                 is_downloading: app.is_downloading(message_id)
                     || app.is_document_downloading(message_id),
                 saved_document_path: app.saved_document_path(message_id),
-                reaction_picker_open: app.reaction_picker_for() == Some(message_id.as_str()),
+                reaction_picker_for: app
+                    .reaction_picker_for()
+                    .filter(|id| *id == message_id.as_str() || photos().any(|p| p.id == *id))
+                    .map(str::to_owned),
                 reaction_picker_full: app.reaction_picker_full(),
                 reaction_picker_query: app.reaction_picker_query().to_string(),
                 reaction_picker_search: app.reaction_picker_search(),
@@ -469,27 +494,25 @@ fn render_row(
                     .message_selection()
                     .first()
                     .is_some_and(|(chat, _)| chat == chat_jid),
-                selected: app
-                    .message_selection()
-                    .iter()
-                    .any(|(chat, id)| chat == chat_jid && id == message_id),
+                selected: if album.is_empty() {
+                    is_selected(message_id)
+                } else {
+                    photos().all(|photo| is_selected(&photo.id))
+                },
                 is_preparing: app.is_audio_preparing(message_id),
-                reaction_names: msg
-                    .reactions
-                    .values()
-                    .flatten()
-                    .filter_map(|jid| {
-                        app.reaction_sender_label(jid)
-                            .map(|name| (jid.clone(), name))
-                    })
-                    .collect(),
+                reaction_faces,
             };
 
             let bubble = render_message_bubble(props, entity.clone(), layout, cx);
-            let bubble = if let Some(controls) = app
+            let controls = app
                 .upload_controls(chat_jid, message_id, entity.clone(), cx)
                 .or_else(|| app.download_controls(chat_jid, message_id, entity.clone(), false, cx))
-            {
+                .or_else(|| {
+                    photos().skip(1).find_map(|photo| {
+                        app.download_controls(chat_jid, &photo.id, entity.clone(), false, cx)
+                    })
+                });
+            let bubble = if let Some(controls) = controls {
                 div()
                     .w_full()
                     .child(bubble)
@@ -498,6 +521,14 @@ fn render_row(
             } else {
                 bubble.into_any_element()
             };
+            if !unasked.is_empty() {
+                let entity = entity.clone();
+                // Deferred until the list releases its read of the app.
+                cx.defer(move |cx| {
+                    entity.update(cx, |app, _| app.demand_people(unasked));
+                });
+            }
+            let app = entity.read(cx);
             if !cx.reduce_motion()
                 && let Some(at) = app.arrivals.start(chat_jid, message_id)
             {
@@ -512,6 +543,57 @@ fn render_row(
                 bubble.into_any_element()
             }
         }
+    }
+}
+
+/// Start the downloads a message's media is due by being on screen.
+fn request_media(
+    msg: &velo_core::ChatMessage,
+    chat_jid: &SharedString,
+    entity: &Entity<WhatsAppApp>,
+    cx: &mut App,
+) {
+    let message_id = &msg.id;
+    // The media check comes first: `current` clones the settings, which
+    // is too much for every text row of every frame.
+    if let Some(media) = msg.media.as_ref()
+        && !msg.is_from_me
+        && !msg.revoked
+        && chat_jid != velo_core::STATUS_BROADCAST_JID
+        && let labs = crate::labs::current()
+        && labs.auto_download.includes(&media.media_type)
+        && !labs.is_hidden(chat_jid)
+        && entity
+            .read(cx)
+            .needs_auto_download(chat_jid, msg, media, labs.auto_download)
+    {
+        let entity = entity.clone();
+        let chat = chat_jid.to_string();
+        let id = message_id.clone();
+        cx.defer(move |cx| {
+            entity.update(cx, |app, cx| {
+                app.maybe_auto_download_message(chat, id, true, cx)
+            });
+        });
+    }
+    if crate::platform::channel_preview::AUTOMATIC
+        && !entity.read(cx).awaiting_cached_media(chat_jid, msg)
+        && chat_jid.ends_with("@newsletter")
+        && msg.media.as_ref().is_some_and(|media| {
+            media.media_type == MediaType::Image
+                && (media.data_is_preview || media.data.is_empty())
+                && media
+                    .preview_downloadable
+                    .as_ref()
+                    .or(media.downloadable.as_ref())
+                    .is_some_and(|d| d.is_channel_preview_candidate())
+        })
+    {
+        let entity = entity.clone();
+        let chat = chat_jid.to_string();
+        let id = message_id.clone();
+        // Defer until the list releases its read of the app entity.
+        cx.defer(move |cx| entity.update(cx, |app, cx| app.improve_channel_preview(chat, id, cx)));
     }
 }
 
@@ -580,6 +662,7 @@ fn render_date_divider(
 /// is typing" in a busy group is not useful on its own.
 fn render_typing(
     summary: &TypingSummary,
+    pictures: Vec<Option<String>>,
     is_group: bool,
     metrics: Metrics,
     cx: &App,
@@ -623,6 +706,7 @@ fn render_typing(
                                     &typist.name,
                                     metrics.avatar_inline(),
                                 )
+                                .picture(pictures.get(ix).cloned().flatten(), None)
                                 .on(cx.theme().background),
                             )
                     }))

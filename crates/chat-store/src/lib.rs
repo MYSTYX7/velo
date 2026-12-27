@@ -32,6 +32,7 @@
 //! let mut changes = chat_store.subscribe();
 //! ```
 
+mod cards;
 mod contacts_text;
 mod error;
 #[cfg(feature = "search")]
@@ -48,6 +49,7 @@ mod storage_proto;
 mod store;
 pub mod types;
 
+pub use cards::{album_part, link_preview, location_content, location_text};
 pub use contacts_text::shared_contacts_text;
 pub use error::{ChatStoreError, Result, db_err};
 #[cfg(feature = "search")]
@@ -64,8 +66,8 @@ pub use store::shared_history::PendingHistoryBundle;
 pub use types::{
     ArrivalCursor, AvatarDescriptor, ChannelMuteSnapshot, ChatArchiveFilter, ChatCursor, ChatEntry,
     ChatNameExpected, ChatNameWrite, ChatNotificationMetadata, ContactEntry, GroupHierarchyWrite,
-    MediaRef, MessageCoverage, MessageCursor, MessageKind, MessageStatus, ReactionEntry,
-    ReceiptEntry, StoreChange, StoredMessage,
+    MediaRef, MessageCoverage, MessageCursor, MessageKind, MessageStatus, PollVoteEntry,
+    ReactionEntry, ReceiptEntry, StoreChange, StoredMessage,
 };
 
 mod business;

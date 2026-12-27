@@ -66,15 +66,22 @@ pub struct ChatMessage {
     /// has no author and no ticks, and renders centred rather than as a bubble.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system: Option<SystemNotice>,
-    /// A poll this message opens, if it is one. Tallies are not carried:
-    /// votes arrive as separate updates and counting them is a separate
-    /// pass, so what a bubble draws is the question and what can be voted
-    /// on. `None` on every other message.
+    /// A poll this message opens, if it is one, with the votes known for it.
+    /// `None` on every other message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<PollContent>,
     /// Display-only template, interactive card or business response.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub business: Option<crate::BusinessContent>,
+    /// The place this message shares, if it shares one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<crate::LocationContent>,
+    /// What the message's sender attached about a link in its text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_preview: Option<crate::LinkPreview>,
+    /// The set of photos this message opens or belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album: Option<crate::AlbumPart>,
 }
 
 /// What a failed message can be sent again as.
@@ -88,17 +95,74 @@ pub enum Resend<'a> {
 
 /// A poll a message opens: its question and its votable options.
 ///
-/// Tallies are deliberately absent — see [`ChatMessage::poll`]. One entry
-/// per raw creation option, in raw order: an unnamed option is an empty
-/// placeholder the bubble draws nothing for and the vote refuses, so named
-/// choices keep the indexes the ballot resolves..
+/// One entry per raw creation option, in raw order: an unnamed option is an
+/// empty placeholder the bubble draws nothing for and the vote refuses, so
+/// named choices keep the indexes the ballot resolves.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PollContent {
     pub question: String,
     pub options: Vec<String>,
-    /// How many options one vote may select. One on every creation this
-    /// client has seen; carried because the protocol allows more.
+    /// How many options one vote may select, as the creation says it. Zero is
+    /// WhatsApp's way of saying any number; see [`PollContent::choice_limit`].
     pub selectable_count: u32,
+    /// Who chose what, newest vote first, one entry per person. Only votes
+    /// this device has received: an empty list is "none known", not "none
+    /// cast".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub votes: Vec<PollVote>,
+}
+
+/// One person's current vote in a poll. A vote taken back is not here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PollVote {
+    /// The voter's address, joined across a phone number and a privacy ID.
+    /// Empty when `from_me`.
+    pub voter: String,
+    /// What the address book calls them. `None` when nothing does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// This account's own vote, from this device or any other.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub from_me: bool,
+    /// Options chosen, by index into [`PollContent::options`], ascending.
+    pub options: Vec<u32>,
+    /// When they voted, where the vote said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<DateTime<Utc>>,
+}
+
+impl PollContent {
+    /// How many options one vote may hold, never more than there are.
+    #[must_use]
+    pub fn choice_limit(&self) -> usize {
+        match self.selectable_count as usize {
+            0 => self.options.len(),
+            limit => limit.min(self.options.len()),
+        }
+    }
+
+    /// Everyone who chose this option, newest first.
+    pub fn voters(&self, option: u32) -> impl Iterator<Item = &PollVote> {
+        self.votes
+            .iter()
+            .filter(move |vote| vote.options.contains(&option))
+    }
+
+    /// The options this account's own vote holds; empty when it has none.
+    #[must_use]
+    pub fn own_choices(&self) -> &[u32] {
+        self.votes
+            .iter()
+            .find(|vote| vote.from_me)
+            .map(|vote| vote.options.as_slice())
+            .unwrap_or_default()
+    }
+}
+
+/// A sender's user and server, without the device the message came from.
+fn bare_address(jid: &str) -> (&str, &str) {
+    let (user, server) = jid.split_once('@').unwrap_or((jid, ""));
+    (user.split([':', '.']).next().unwrap_or(user), server)
 }
 
 impl ChatMessage {
@@ -121,14 +185,20 @@ impl ChatMessage {
         {
             return true;
         }
-        let bare = |jid: &str| -> (String, String) {
-            let (user, server) = jid.split_once('@').unwrap_or((jid, ""));
-            let user = user.split([':', '.']).next().unwrap_or(user);
-            (user.to_string(), server.to_string())
-        };
-        let (mine, my_server) = bare(&self.sender);
-        let (theirs, their_server) = bare(&other.sender);
+        let (mine, my_server) = bare_address(&self.sender);
+        let (theirs, their_server) = bare_address(&other.sender);
         my_server != their_server || mine == theirs
+    }
+
+    /// Whether one person wrote both messages.
+    ///
+    /// The addresses alone do not say: our own row carries `"Me"` until the
+    /// store hands it back under this account's address, and a member's names
+    /// whichever of their devices sent it.
+    #[must_use]
+    pub fn same_author(&self, other: &ChatMessage) -> bool {
+        self.is_from_me == other.is_from_me
+            && (self.is_from_me || bare_address(&self.sender) == bare_address(&other.sender))
     }
 
     /// What to draw for whoever wrote this: the name somebody has for them,
@@ -169,6 +239,9 @@ impl ChatMessage {
             system: None,
             poll: None,
             business: None,
+            location: None,
+            link_preview: None,
+            album: None,
         }
     }
 
@@ -203,6 +276,9 @@ impl ChatMessage {
             system: None,
             poll: None,
             business: None,
+            location: None,
+            link_preview: None,
+            album: None,
         }
     }
 
@@ -252,6 +328,9 @@ impl ChatMessage {
         self.quoted = None;
         self.poll = None;
         self.business = None;
+        self.location = None;
+        self.link_preview = None;
+        self.album = None;
     }
 
     /// What sending this again would put on the wire, if anything.
@@ -301,6 +380,9 @@ impl ChatMessage {
         }
         if let Some(poll) = &self.poll {
             return format!("\u{1f4ca} {}", poll.question);
+        }
+        if self.location.is_some() {
+            return format!("\u{1f4cd} {}", self.content.replace('\n', ", "));
         }
         if let Some(media) = &self.media {
             let label = media.media_type.display_label();
@@ -411,8 +493,35 @@ mod tests {
             question: "Onde jantamos?".into(),
             options: vec!["Centro".into(), "Praia".into()],
             selectable_count: 1,
+            votes: Vec::new(),
         });
         assert_eq!(message.preview_text(), "\u{1f4ca} Onde jantamos?");
+    }
+
+    /// A poll written before votes were carried still loads, and one with no
+    /// votes is still written the way it was.
+    #[test]
+    fn a_poll_without_votes_keeps_its_old_shape() {
+        let old = r#"{"question":"Onde?","options":["Centro","Praia"],"selectable_count":1}"#;
+        let poll: PollContent = serde_json::from_str(old).unwrap();
+        assert!(poll.votes.is_empty());
+        assert!(poll.own_choices().is_empty());
+        assert_eq!(serde_json::to_string(&poll).unwrap(), old);
+    }
+
+    #[test]
+    fn a_poll_that_names_no_limit_takes_every_option() {
+        let mut poll = PollContent {
+            question: "Quando?".into(),
+            options: vec!["Sexta".into(), "Domingo".into(), "Segunda".into()],
+            selectable_count: 0,
+            votes: Vec::new(),
+        };
+        assert_eq!(poll.choice_limit(), 3);
+        poll.selectable_count = 2;
+        assert_eq!(poll.choice_limit(), 2);
+        poll.selectable_count = 9;
+        assert_eq!(poll.choice_limit(), 3);
     }
 
     /// Their message in your own chat is not yours to have ticks on at all.
