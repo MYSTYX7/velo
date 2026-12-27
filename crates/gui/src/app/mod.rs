@@ -1330,7 +1330,7 @@ pub struct WhatsAppApp {
     /// A chat an accepted invite asked to open once its row is hydrated.
     pending_invite_chat: Option<String>,
     invite_generation: u64,
-    /// The forward picker, while one message waits for a destination.
+    /// Shared picker for forwarding, new chats and contact sharing.
     forward_picker: Option<forward::ForwardPicker>,
     pending_message_actions: HashSet<(String, String)>,
     #[cfg(test)]
@@ -6073,8 +6073,8 @@ impl Render for WhatsAppApp {
                 app.open_new_chat(window, cx);
             }))
             .on_action(
-                cx.listener(|app, forward: &forward::ForwardMessage, window, cx| {
-                    app.open_forward_picker(&forward.jid, &forward.id, window, cx);
+                cx.listener(|app, forward: &forward::ForwardMessage, _, cx| {
+                    app.begin_selection(&forward.jid, &forward.id, cx);
                 }),
             )
             .on_action(

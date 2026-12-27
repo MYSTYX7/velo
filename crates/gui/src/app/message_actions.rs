@@ -430,8 +430,7 @@ impl WhatsAppApp {
         true
     }
 
-    /// Forward everything selected: the picker takes the whole set and
-    /// sends each one to the chat chosen there.
+    /// Use timeline order even when the selection started at the bottom.
     pub(super) fn forward_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.forward_picker.is_some()
             || self.delete_confirmation.is_some()
@@ -440,24 +439,41 @@ impl WhatsAppApp {
         {
             return;
         }
-        let (jid, first) = self.message_selection[0].clone();
-        let Some(message) = self
-            .find_chat(&jid)
-            .and_then(|chat| chat.messages.iter().find(|m| m.id == first))
-        else {
+        let jid = &self.message_selection[0].0;
+        let Some(chat) = self.find_chat(jid) else {
             return;
         };
-        let preview: String = message.preview_text().chars().take(90).collect();
-        let message_ids: Vec<String> = self
+        let selected: std::collections::HashSet<_> = self
             .message_selection
             .iter()
-            .filter(|(chat, _)| chat == &jid)
-            .map(|(_, id)| id.clone())
+            .map(|(_, id)| id.as_str())
             .collect();
+        let messages: Vec<_> = chat
+            .messages
+            .iter()
+            .filter(|message| selected.contains(message.id.as_str()))
+            .collect();
+        if messages.len() != selected.len() {
+            self.notify_user(
+                "Some selected messages are unavailable.",
+                notices::Tone::Problem,
+                cx,
+            );
+            return;
+        }
+        let preview = if messages.len() == 1 {
+            messages[0].preview_text().chars().take(90).collect()
+        } else {
+            crate::tr!(messages_selected, messages.len())
+        };
+        let message_ids = messages.iter().map(|message| message.id.clone()).collect();
+        let note = cx.new(|cx| InputState::new(window, cx).placeholder("Add a message"));
         self.open_picker(
             super::forward::Purpose::Forward {
-                source_jid: jid,
+                source_jid: jid.clone(),
                 message_ids,
+                recipients: Vec::new(),
+                note,
             },
             preview,
             "Search chats",
@@ -743,6 +759,7 @@ pub(crate) fn render_selection_header(
         .h(layout.header_height())
         .flex_shrink_0()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(metrics.space_xs())
         .pl(layout.padding())
@@ -893,6 +910,49 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("selection-header").is_none());
+    }
+
+    #[gpui::test]
+    fn forwarding_keeps_timeline_order_and_backs_out_one_step_at_a_time(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (mut cx, app) = delete_fixture(cx);
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                let jid = "peer@example.invalid";
+                app.begin_selection(jid, "SENT-2", cx);
+                app.toggle_selection(jid, "SENT-1", cx);
+                app.forward_selected(window, cx);
+                app.pick_chat(jid.into(), window, cx);
+                let search = app.forward_picker.as_ref().unwrap().input.clone();
+                search.update(cx, |input, cx| input.set_value("other", window, cx));
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            app.update(cx, |app, cx| {
+                let other = "other@example.invalid";
+                app.choose_highlighted(window, cx);
+                let picker = app.forward_picker.as_ref().unwrap();
+                let forward::Purpose::Forward {
+                    message_ids,
+                    recipients,
+                    ..
+                } = &picker.purpose
+                else {
+                    panic!("expected forwarding mode");
+                };
+                assert_eq!(message_ids.as_slice(), ["SENT-1", "SENT-2"]);
+                assert_eq!(recipients.as_slice(), ["peer@example.invalid", other]);
+                app.pick_chat(other.into(), window, cx);
+                app.close_overlay(window, cx);
+                assert!(app.forward_picker.is_none());
+                assert_eq!(app.message_selection.len(), 2);
+                app.close_overlay(window, cx);
+                assert!(app.message_selection.is_empty());
+            });
+        });
     }
 
     #[gpui::test]

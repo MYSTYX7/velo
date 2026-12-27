@@ -105,6 +105,7 @@ impl WhatsAppApp {
         }
         self.away_from_latest = away;
         if !away {
+            self.for_me_waiting.clear();
             self.jump_new_count = 0;
             if let Some(chat) = self.find_chat(jid) {
                 self.latest_seen_messages = chat.messages.len();
