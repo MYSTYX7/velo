@@ -5,6 +5,8 @@ Every release, newest first. The full notes, with downloads, are on the
 
 ## 1.8.0 (unreleased)
 
+- Status rings show up to 24 segments. The viewer shows the exact position in a series and supports all four arrow keys. (#44)
+- Recent and Favourites in the sticker picker use loaded chat media. Hidden chats and Status posts stay out of these shelves. The picker skips tile animations when motion is reduced. (#44)
 - Choose up to five chats and forward selected messages with an optional note. Check the message and chat counts before sending. Thanks to @yugdabgar21. (#98)
 - An @ marks unread mentions and replies in groups. Thanks to @wachi35676. (#94)
 - The chat list fills narrow windows and shows document names and call icons. Quick search fits short windows, and the scrollbar stops above the composer. (#76, #81, #82, #84, #85)

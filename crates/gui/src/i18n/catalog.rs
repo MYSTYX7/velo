@@ -69,6 +69,8 @@ catalog! {
     GalleryAll => ("All themes", "Todos os temas");
     GalleryDark => ("Dark", "Escuro");
     GalleryLight => ("Light", "Claro");
+    FavouriteStickersHint => ("Star a sticker in a chat to find it here.", "Marque uma figurinha como favorita na conversa para encontrá-la aqui.");
+    RecentStickersHint => ("Stickers from your chats appear in Recent.", "As figurinhas das conversas aparecem em Recentes.");
     GalleryFavourites => ("Favourites", "Favoritos");
     GalleryRecent => ("Recent", "Recentes");
     GalleryStar => ("☆ Add favourite", "☆ Adicionar aos favoritos");

@@ -93,6 +93,7 @@ pub struct PickerMedia {
     pub chat_jid: String,
     pub message_id: String,
     pub sticker: bool,
+    pub favourite: bool,
     /// Who sent it, or the chat: what the panel's search matches.
     pub label: String,
     pub image: std::sync::Arc<gpui::Image>,
@@ -923,6 +924,7 @@ impl InputAreaView {
                 .iter()
                 .flat_map(|shelf| shelf.tiles.iter().cloned()),
         );
+        const FAVOURITES: &str = ":starred:";
         let shelf = self.sticker_pack.clone();
         let from_chats = self
             .recent_media
@@ -930,6 +932,7 @@ impl InputAreaView {
             .filter(|item| item.sticker == stickers);
         let tiles: Vec<&PickerMedia> = if stickers && query.is_empty() {
             match shelf.as_deref() {
+                Some(FAVOURITES) => from_chats.filter(|item| item.favourite).take(60).collect(),
                 Some(pack) => builtin
                     .iter()
                     .filter(|item| {
@@ -980,6 +983,13 @@ impl InputAreaView {
         };
         let shelves = stickers.then(|| {
             let mut row = div().flex().flex_wrap().gap(metrics.space_sm());
+            row = row
+                .child(shelf_chip(None, crate::tr!(GalleryRecent).into(), cx))
+                .child(shelf_chip(
+                    Some(FAVOURITES.into()),
+                    crate::tr!(GalleryFavourites).into(),
+                    cx,
+                ));
             for (pack, label) in crate::components::sticker_packs::PACKS {
                 row = row.child(shelf_chip(Some(pack.into()), label.into(), cx));
             }
@@ -987,7 +997,7 @@ impl InputAreaView {
                 row = row.child(shelf_chip(Some(user.id.clone()), user.title.clone(), cx));
             }
             let primary = cx.theme().primary;
-            row.child(shelf_chip(None, "From chats".into(), cx)).child(
+            row.child(
                 div()
                     .id("shelf-add")
                     .debug_selector(|| "sticker-add".into())
@@ -1054,7 +1064,7 @@ impl InputAreaView {
                         let builtin = item.builtin.clone();
                         let hover = cx.theme().secondary;
                         let jiggle = crate::motion::travel(metrics.space_xs());
-                        div()
+                        let tile_view = div()
                             .id(gpui::ElementId::Name(
                                 format!("picker-{round}-{}", item.message_id).into(),
                             ))
@@ -1088,11 +1098,13 @@ impl InputAreaView {
                                     .size_full()
                                     .object_fit(gpui::ObjectFit::Contain)
                                     .rounded(metrics.radius_md()),
-                            )
+                            );
+                        if cx.reduce_motion() || jiggle == gpui::Pixels::ZERO {
+                            return tile_view.into_any_element();
+                        }
+                        tile_view
                             .with_animation(
-                                gpui::ElementId::Name(
-                                    format!("jiggle-{round}-{index}").into(),
-                                ),
+                                gpui::ElementId::Name(format!("jiggle-{round}-{index}").into()),
                                 gpui::Animation::new(crate::motion::duration(
                                     std::time::Duration::from_millis(380 + (index as u64 % 8) * 35),
                                 ))
@@ -1100,11 +1112,11 @@ impl InputAreaView {
                                 move |el, t| {
                                     // A pop in from small, with a fading
                                     // side-to-side wiggle on the way.
-                                    let wobble = (t * std::f32::consts::PI * 4.0).sin()
-                                        * (1.0 - t);
+                                    let wobble = (t * std::f32::consts::PI * 4.0).sin() * (1.0 - t);
                                     el.opacity(0.2 + 0.8 * t).left(jiggle * wobble)
                                 },
                             )
+                            .into_any_element()
                     })),
             )
             .when(empty, |el| {
@@ -1112,11 +1124,16 @@ impl InputAreaView {
                     div()
                         .text_size(metrics.text_small())
                         .text_color(cx.theme().muted_foreground)
-                        .child(if stickers {
-                            "Nothing here yet. Stickers you send or receive show up under From chats, and Attach → Sticker from image makes your own."
-                        } else {
-                            crate::tr!(GifPickerEmpty)
-                        }),
+                        .child(
+                            if stickers && query.is_empty() && shelf.as_deref() == Some(FAVOURITES)
+                            {
+                                crate::tr!(FavouriteStickersHint)
+                            } else if stickers {
+                                crate::tr!(RecentStickersHint)
+                            } else {
+                                crate::tr!(GifPickerEmpty)
+                            },
+                        ),
                 )
             })
     }

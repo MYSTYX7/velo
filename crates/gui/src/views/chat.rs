@@ -339,6 +339,7 @@ pub fn render_connected_view(
                     .video_player_state(&message.id)
                     .is_some_and(|state| state.is_loading()));
         Some(StatusViewProps {
+            focus: app.status_focus.clone(),
             author_jid: author.jid.clone(),
             author_name: author.name.clone().into(),
             message,
@@ -380,6 +381,10 @@ pub fn render_connected_view(
     // that made it, the offline strip takes its place, and on a phone the
     // list and the conversation are one slot. See `sync_overlay_focus`.
     app.note_keyboard_surfaces(crate::app::KeyboardSurfaces {
+        status_reader: destination == Destination::Status
+            && status_view.is_some()
+            && layout.show_chat_area()
+            && !compact_details,
         chat_list: destination.has_conversations() && layout.show_sidebar(),
         composer: destination.has_conversations()
             && layout.show_chat_area()

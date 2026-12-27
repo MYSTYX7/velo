@@ -31,6 +31,7 @@ use velo_core::ChatMessage;
 /// the app's to hand over, and this is drawn where the app is already
 /// borrowed.
 pub struct StatusViewProps {
+    pub focus: gpui::FocusHandle,
     pub author_jid: String,
     pub author_name: SharedString,
     pub message: ChatMessage,
@@ -84,9 +85,23 @@ pub fn render_status_view(
     let can_next = props.index + 1 < props.count;
     let prev_entity = entity.clone();
     let next_entity = entity.clone();
+    let keys = entity.clone();
     let close_entity = entity;
 
-    base.child(render_segments(props.index, props.count, metrics, cx))
+    base.track_focus(&props.focus)
+        .on_key_down(move |event, _, cx| {
+            let Some(forward) =
+                status_direction(&event.keystroke.key, event.keystroke.modifiers.modified())
+            else {
+                return;
+            };
+            // A held arrow must not mark the whole run as seen.
+            cx.stop_propagation();
+            if !event.is_held {
+                keys.update(cx, |app, cx| app.step_status(forward, cx));
+            }
+        })
+        .child(render_segments(props.index, props.count, metrics, cx))
         .child(render_header(
             &props,
             close_entity,
@@ -126,14 +141,23 @@ pub fn render_status_view(
         )
 }
 
-/// A bar per update, the current one lit. This is the only thing that says
-/// how much of someone's run is left.
+fn status_direction(key: &str, modified: bool) -> Option<bool> {
+    match (key, modified) {
+        ("left" | "up", false) => Some(false),
+        ("right" | "down", false) => Some(true),
+        _ => None,
+    }
+}
+
+/// Keep the progress strip legible even for long runs. The header gives the exact position.
 fn render_segments(
     index: usize,
     count: usize,
     metrics: Metrics,
     cx: &App,
 ) -> impl IntoElement + use<> {
+    let bars = count.min(24);
+    let active = index.saturating_mul(bars) / count.max(1);
     let remaining = parts::faint(cx);
     let watched = cx.theme().primary;
 
@@ -143,12 +167,12 @@ fn render_segments(
         .gap(metrics.space_xs())
         .px(metrics.space_xl())
         .pt(metrics.space_lg())
-        .children((0..count).map(|at| {
+        .children((0..bars).map(|at| {
             div()
                 .flex_1()
                 .h(metrics.selection_bar_width())
                 .rounded_full()
-                .bg(if at <= index { watched } else { remaining })
+                .bg(if at <= active { watched } else { remaining })
         }))
 }
 
@@ -159,7 +183,10 @@ fn render_header(
     metrics: Metrics,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let when = format_status_time(&props.message.timestamp);
+    let mut when = format_status_time(&props.message.timestamp);
+    if props.count > 1 {
+        when = format!("{} / {}  ·  {when}", props.index + 1, props.count);
+    }
 
     div()
         .flex_shrink_0()
@@ -302,4 +329,23 @@ fn step_button<F: Fn(&mut App) + 'static>(
         .disabled(!enabled)
         .when(enabled, |button| button.cursor_pointer())
         .on_click(move |_, _window, cx| on_click(cx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::status_direction;
+
+    #[test]
+    fn only_plain_arrow_keys_step_through_status() {
+        for (key, forward) in [
+            ("left", false),
+            ("up", false),
+            ("right", true),
+            ("down", true),
+        ] {
+            assert_eq!(status_direction(key, false), Some(forward));
+            assert_eq!(status_direction(key, true), None);
+        }
+        assert_eq!(status_direction("escape", false), None);
+    }
 }

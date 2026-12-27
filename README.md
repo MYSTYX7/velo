@@ -42,6 +42,8 @@ The downloads above are for [1.7.2](https://github.com/Ruchin-Audichya/velo/rele
 - **Catch up in a group.** Click a quoted reply to highlight the original message. See who reacted, who voted in a poll and who read your message. Group ticks turn blue when everyone has read it.
 - **Read more comfortably.** Photos arrive in albums, a short string of emoji gets room of its own, and the sender’s picture stays in sight as you scroll. In a narrow window the chat list fills the available space.
 - **Write or dictate.** Double-click beside a message to reply. Voice typing turns speech into an editable draft on your computer. The first use downloads a model of about 560 MB.
+- **Browse Status at your own pace.** Open someone’s updates and use ← or ↑ to go back and → or ↓ to advance. The counter shows where you are. Holding an arrow won’t run through the rest.
+- **Find a sticker again.** Open Recent in the sticker picker, or star a sticker in a chat to put it in Favourites. These shelves use media already loaded from your chats.
 - **Make Velo yours.** Choose a doodle wallpaper, try a translucent window, or follow the system accent colour on Windows and macOS. Settings switches are easier to see when turned off.
 
 Thanks to [@wachi35676](https://github.com/wachi35676) for the care that went into group conversations, polls and the details of the chat layout. [@ok-rupesh](https://github.com/ok-rupesh) made replying a double-click away and added media download controls. Thanks also to [@yugdabgar21](https://github.com/yugdabgar21) for making update progress visible and adding multi-chat forwarding. You can review up to five destinations before sending.

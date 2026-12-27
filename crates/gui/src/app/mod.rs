@@ -148,6 +148,7 @@ enum KeyboardOwner {
     /// The conversation list, which owns the arrow keys that move between
     /// chats. The resting owner of a window with no conversation open.
     ChatList,
+    StatusReader,
     /// The window itself: the one surface that is always on screen, and so
     /// the only honest answer when nothing more specific is drawn. Its
     /// actions are the window-level ones — search, settings, escape — which
@@ -188,6 +189,7 @@ enum KeyboardOwner {
 pub struct KeyboardSurfaces {
     /// The conversation list.
     pub chat_list: bool,
+    pub status_reader: bool,
     /// The composer — which the offline strip replaces, and which a phone
     /// showing its list is not drawing at all.
     pub composer: bool,
@@ -1356,6 +1358,7 @@ pub struct WhatsAppApp {
     destination_selections: HashMap<&'static str, Option<String>>,
     /// Whose status updates are open, and which one of them.
     status_pane: StatusPane,
+    pub(crate) status_focus: FocusHandle,
     /// The broadcast grouped by author, against the message count it was
     /// built from.
     status_feed_cache: RefCell<Option<(usize, velo_core::StatusFeed)>>,
@@ -2003,6 +2006,7 @@ impl WhatsAppApp {
             destination: Destination::default(),
             destination_selections: HashMap::new(),
             status_pane: StatusPane::default(),
+            status_focus: cx.focus_handle(),
             status_feed_cache: RefCell::new(None),
             status_muted_expanded: false,
             mobile_panel: MobilePanel::default(),
@@ -3571,12 +3575,15 @@ impl WhatsAppApp {
     /// Stickers and GIFs already in this window's chats, newest first and
     /// each picture once: what the composer's panel offers to send again.
     fn picker_media(&self) -> Vec<crate::components::PickerMedia> {
-        let mut found: Vec<(
-            chrono::DateTime<chrono::Utc>,
-            crate::components::PickerMedia,
-        )> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
+        // Sort borrowed candidates before allocating GPUI images. A long
+        // history should never copy every sticker just to show one shelf.
+        let labs = crate::labs::current();
+        let mut candidates = Vec::new();
+        let mut favourites = HashSet::new();
         for chat in &self.chats {
+            if labs.is_hidden(&chat.jid) || Self::is_status_jid(&chat.jid) {
+                continue;
+            }
             for message in chat.messages.iter().rev() {
                 let Some(media) = message.media.as_ref().filter(|_| !message.revoked) else {
                     continue;
@@ -3589,39 +3596,50 @@ impl WhatsAppApp {
                 let identity = media
                     .downloadable
                     .as_ref()
-                    .map(|d| d.file_sha256.clone())
-                    .unwrap_or_else(|| message.id.as_bytes().to_vec());
-                if !seen.insert(identity) {
-                    continue;
+                    .map(|d| d.file_sha256.as_slice())
+                    .filter(|hash| !hash.is_empty())
+                    .unwrap_or_else(|| message.id.as_bytes());
+                if sticker && message.starred {
+                    favourites.insert(identity);
                 }
-                let format = if sticker {
-                    gpui::ImageFormat::Webp
-                } else {
-                    gpui::ImageFormat::Jpeg
-                };
-                let label = message
+                candidates.push((chat, message, media, sticker, identity));
+            }
+        }
+        candidates.sort_by_key(|(_, message, ..)| std::cmp::Reverse(message.timestamp));
+        let mut seen = HashSet::new();
+        let mut items = Vec::new();
+        let (mut recent, mut gifs, mut starred) = (0, 0, 0);
+        for (chat, message, media, sticker, identity) in candidates {
+            if !seen.insert((sticker, identity)) {
+                continue;
+            }
+            let favourite = sticker && favourites.contains(identity);
+            let shelf = if sticker { &mut recent } else { &mut gifs };
+            if *shelf >= 60 && !(favourite && starred < 60) {
+                continue;
+            }
+            *shelf += 1;
+            starred += usize::from(favourite);
+            let format = if sticker {
+                gpui::ImageFormat::Webp
+            } else {
+                gpui::ImageFormat::Jpeg
+            };
+            items.push(crate::components::PickerMedia {
+                chat_jid: chat.jid.clone(),
+                message_id: message.id.clone(),
+                sticker,
+                favourite,
+                builtin: None,
+                label: message
                     .sender_name
                     .clone()
                     .filter(|_| !message.is_from_me)
-                    .unwrap_or_else(|| chat.name.clone());
-                found.push((
-                    message.timestamp,
-                    crate::components::PickerMedia {
-                        chat_jid: chat.jid.clone(),
-                        message_id: message.id.clone(),
-                        sticker,
-                        builtin: None,
-                        label,
-                        image: std::sync::Arc::new(gpui::Image::from_bytes(
-                            format,
-                            media.data.to_vec(),
-                        )),
-                    },
-                ));
-            }
+                    .unwrap_or_else(|| chat.name.clone()),
+                image: Arc::new(gpui::Image::from_bytes(format, media.data.to_vec())),
+            });
         }
-        found.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        found.into_iter().take(120).map(|(_, item)| item).collect()
+        items
     }
 
     /// One of Velo's own stickers, sent as a real WhatsApp sticker.
@@ -6548,6 +6566,45 @@ fn timeline_may_page(visible: Option<&str>, anchored: Option<&str>, chat_jid: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn picker_keeps_older_favourites_and_excludes_status_and_revoked_media(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::theme::init(cx);
+            let app = cx.new(WhatsAppApp::new);
+            app.update(cx, |app, _| {
+                let now = wacore::time::now_utc();
+                let mut chat = Chat::new("peer@example.invalid".into());
+                for n in 0..100 {
+                    let mut msg = velo_core::fixtures::message(
+                        &format!("item-{n}"),
+                        "peer@example.invalid",
+                        "sticker",
+                    );
+                    msg.timestamp = now - chrono::Duration::seconds(n);
+                    msg.starred = n == 99;
+                    msg.revoked = n == 0;
+                    let mut media = velo_core::fixtures::media(velo_core::MediaType::Sticker);
+                    media.data = Arc::new(vec![1; 8]);
+                    msg.media = Some(media);
+                    chat.messages.push(msg);
+                }
+                let mut status = Chat::new(velo_core::STATUS_BROADCAST_JID.into());
+                let mut post = chat.messages[1].clone();
+                post.id = "status-only".into();
+                status.messages.push(post);
+                app.chats.extend([Arc::new(status), Arc::new(chat)]);
+                let items = app.picker_media();
+                assert_eq!(items.len(), 61);
+                assert_eq!(items[0].message_id, "item-1");
+                assert_eq!(items[60].message_id, "item-99");
+                assert!(items[60].favourite);
+            });
+        });
+    }
 
     struct SelectionExitTestView {
         focus_handle: FocusHandle,

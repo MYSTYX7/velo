@@ -912,6 +912,41 @@ pub(super) mod tests {
     }
 
     #[gpui::test]
+    fn status_arrows_follow_the_focused_viewer_and_stop_at_the_ends(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = connected_app_fixture(cx);
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                let author = "author@s.whatsapp.net";
+                let mut chat = Chat::new(velo_core::STATUS_BROADCAST_JID.into());
+                for id in ["a", "b", "c"] {
+                    chat.messages.push(velo_core::ChatMessage::new_incoming(
+                        id.into(),
+                        author.into(),
+                        "update".into(),
+                    ));
+                }
+                app.chats.push(Arc::new(chat));
+                app.set_destination(Destination::Status, window, cx);
+                app.open_status(author.into(), cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        for (key, index) in [
+            ("left", 0),
+            ("right", 1),
+            ("down", 2),
+            ("right", 2),
+            ("up", 1),
+            ("left", 0),
+        ] {
+            cx.simulate_keystrokes(key);
+            cx.run_until_parked();
+            cx.update(|_, cx| assert_eq!(app.read(cx).status_pane().index_in(3), index, "{key}"));
+        }
+    }
+
+    #[gpui::test]
     fn destination_switches_preserve_selection_and_never_expose_another_tabs_chat(
         cx: &mut gpui::TestAppContext,
     ) {

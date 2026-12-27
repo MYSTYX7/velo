@@ -1505,6 +1505,7 @@ impl WhatsAppApp {
                 let handle = self.viewer.read(cx).focus().clone();
                 window.focus(&handle, cx)
             }
+            KeyboardOwner::StatusReader => window.focus(&self.status_focus, cx),
             KeyboardOwner::ChatList => window.focus(&self.chat_list_focus, cx),
             // Escape is the way out of Settings and Escape is the window's,
             // not the screen's: see the variant.
@@ -1621,6 +1622,7 @@ fn keyboard_owner_for(
         None if surfaces.paste_preview => KeyboardOwner::PastePreview,
         None if surfaces.viewer => KeyboardOwner::Viewer,
         None if showing_settings => KeyboardOwner::Screen,
+        None if surfaces.status_reader => KeyboardOwner::StatusReader,
         // Where both are drawn, the gesture decides. A chat opened to be
         // talked to hands the caret over; one opened to be looked at leaves
         // the list holding the arrow keys it is being walked with.
@@ -1690,6 +1692,7 @@ mod keyboard_owner_tests {
 
     const NOTHING: KeyboardSurfaces = KeyboardSurfaces {
         chat_list: false,
+        status_reader: false,
         composer: false,
         viewer: false,
         paste_preview: false,
@@ -1714,6 +1717,7 @@ mod keyboard_owner_tests {
     fn the_surfaces_are_preferred_in_order() {
         let all = KeyboardSurfaces {
             chat_list: true,
+            status_reader: false,
             composer: true,
             viewer: true,
             paste_preview: true,

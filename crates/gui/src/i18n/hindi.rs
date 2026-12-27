@@ -70,6 +70,8 @@ hindi_catalog! {
     GalleryAll => "सभी थीम";
     GalleryDark => "डार्क";
     GalleryLight => "लाइट";
+    FavouriteStickersHint => "चैट में किसी स्टिकर को स्टार करें और उसे यहाँ पाएँ।";
+    RecentStickersHint => "आपकी चैट के स्टिकर हाल ही के सेक्शन में दिखते हैं।";
     GalleryFavourites => "पसंदीदा";
     GalleryRecent => "हाल की";
     GalleryStar => "☆ पसंदीदा में जोड़ें";

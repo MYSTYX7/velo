@@ -1,16 +1,8 @@
 //! The ring around a status avatar.
 //!
-//! WhatsApp's own affordance, and the only one that says "there is something
-//! here to watch" without a second row of text.
-//!
-//! It does *not* draw a segment per update. WhatsApp's does; arcs would need a
-//! canvas and a trigonometry pass per row, and this is drawn in a list where
-//! every row pays it on every frame. What it encodes is the thing a reader
-//! acts on — whether there is anything unwatched — with the intensity carrying
-//! roughly how much is waiting. The vocabulary here says exactly that, because
-//! the previous version promised segments in its comment, defined a maximum
-//! for them, and then varied opacity: a constant nobody could see the effect
-//! of, guarding a feature that was not there.
+//! One segment per update while the gaps are legible. The reader shows the
+//! exact total even for very long runs. Arc endpoints are shared by rows of
+//! the same count and GPUI caches the resulting path geometry.
 //!
 //! The ring's *footprint* is the caller's `size`, not the avatar's. A list
 //! whose rows are 44px wide in one destination and 54px in another shifts its
@@ -26,11 +18,27 @@ use crate::components::Avatar;
 use crate::components::parts;
 use crate::theme::ActiveProductTheme as _;
 
-/// The number of waiting updates at which the ring is as loud as it gets.
-///
-/// Past this the difference stops being legible, so more of them says the same
-/// thing — which is honest, because "several" is all a ring can carry.
-const FULL_AT: usize = 8;
+const MAX_SEGMENTS: usize = 24;
+
+type ArcEnds = ((f32, f32), (f32, f32));
+
+fn segments(count: usize) -> &'static [ArcEnds] {
+    use std::sync::OnceLock;
+    static ARCS: [OnceLock<Vec<ArcEnds>>; MAX_SEGMENTS + 1] =
+        [const { OnceLock::new() }; MAX_SEGMENTS + 1];
+    let n = count.min(MAX_SEGMENTS);
+    if n < 2 {
+        return &[];
+    }
+    ARCS[n].get_or_init(|| {
+        let turn = std::f32::consts::TAU / n as f32;
+        let gap = (turn * 0.18).min(0.075);
+        let at = |angle: f32| (angle.sin(), -angle.cos());
+        (0..n)
+            .map(|i| (at(turn * i as f32 + gap), at(turn * (i + 1) as f32 - gap)))
+            .collect()
+    })
+}
 
 /// How wide the avatar inside a ring of this footprint is.
 ///
@@ -69,10 +77,8 @@ pub fn status_ring(
     let gap = metrics.ring_gap();
     let inner = inner_avatar(size, thickness, gap);
 
-    // Loudest for a single update, easing off as they pile up: one is a thing
-    // to go and see, and a run of eight is the same invitation.
-    let waiting = count.clamp(1, FULL_AT);
-    let intensity = 0.55 + 0.45 / waiting as f32;
+    let arcs = segments(count);
+    let color = if unseen > 0 { lit } else { spent };
 
     div()
         .flex_shrink_0()
@@ -81,14 +87,44 @@ pub fn status_ring(
         .items_center()
         .justify_center()
         .rounded_full()
-        .border(thickness)
-        .border_color(if unseen > 0 { lit } else { spent })
-        .when(waiting > 1, |el| {
-            el.border_color(if unseen > 0 {
-                lit.opacity(intensity)
-            } else {
-                spent.opacity(0.7)
-            })
+        .relative()
+        .when(arcs.is_empty(), |el| {
+            el.border(thickness).border_color(color)
+        })
+        .when(!arcs.is_empty(), |el| {
+            el.child(
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let radius = (bounds.size.width - thickness) / 2.;
+                        if radius <= Pixels::ZERO {
+                            return;
+                        }
+                        let center = bounds.center();
+                        let at = |(x, y): (f32, f32)| {
+                            gpui::point(center.x + radius * x, center.y + radius * y)
+                        };
+                        let mut path = gpui::PathBuilder::stroke(thickness);
+                        for &(start, end) in arcs {
+                            path.move_to(at(start));
+                            path.arc_to(
+                                gpui::point(radius, radius),
+                                Pixels::ZERO,
+                                false,
+                                true,
+                                at(end),
+                            );
+                        }
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, color);
+                        }
+                    },
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
         })
         .child(match thumbnail {
             // The latest update itself, as WhatsApp shows it: what is
@@ -148,6 +184,21 @@ mod tests {
     use super::*;
     use crate::theme::Metrics;
     use gpui::px;
+
+    #[test]
+    fn segment_geometry_is_bounded_and_has_real_gaps() {
+        assert!(segments(0).is_empty());
+        assert!(segments(1).is_empty());
+        for count in 2..=MAX_SEGMENTS {
+            let arcs = segments(count);
+            assert_eq!(arcs.len(), count);
+            for (i, &(start, end)) in arcs.iter().enumerate() {
+                assert_ne!(start, end);
+                assert_ne!(end, arcs[(i + 1) % count].0);
+            }
+        }
+        assert_eq!(segments(usize::MAX).len(), MAX_SEGMENTS);
+    }
 
     /// The ring occupies what the caller asked for. Adding the border and its
     /// gap on the outside made the Status list 10px wider per row than the
