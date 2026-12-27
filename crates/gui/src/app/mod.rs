@@ -49,6 +49,8 @@ pub(crate) mod reactors;
 mod recording;
 mod recovery;
 pub(crate) mod reminders;
+#[cfg(test)]
+mod run_picture_tests;
 pub(crate) mod scheduling;
 mod search;
 pub(crate) mod settings;
@@ -1367,6 +1369,8 @@ pub struct WhatsAppApp {
     last_avatar_window_fingerprint: Option<u64>,
     /// Pictures of people this account has no chat with.
     people_pictures: people::PeoplePictures,
+    /// Where the open chat's rows keep the place of the sender's picture.
+    pub(crate) run_pictures: crate::components::RunPictures,
 }
 
 /// Store-backed conversation and attention facts delivered with a message.
@@ -2068,6 +2072,7 @@ impl WhatsAppApp {
             avatar_manager: crate::session::avatar::AvatarManager::new(),
             last_avatar_window_fingerprint: None,
             people_pictures: Default::default(),
+            run_pictures: Default::default(),
         }
     }
 
