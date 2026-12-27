@@ -7,9 +7,14 @@ $setup = (Get-Item dist/Velo-Setup-*-x64.exe).FullName
 $version = (Get-Item target/velo-payload/velo.exe).VersionInfo.FileVersion
 $dir = "$env:LOCALAPPDATA\Programs\Velo"
 $arp = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Velo'
-$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$run = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run'
 $marker = "$env:LOCALAPPDATA\velo\upgrade-probe.txt"
-$startup = $null
+function Get-VeloStartup {
+    # Registry.GetValue returns the supplied default for an absent value.
+    # Access errors still terminate the test.
+    [Microsoft.Win32.Registry]::GetValue($run, 'Velo', $null)
+}
+$startup = Get-VeloStartup
 function Invoke-QuietSetup($File, $Arguments) {
     $process = Start-Process -FilePath $File -ArgumentList $Arguments -WindowStyle Hidden -PassThru
     if (!$process.WaitForExit(90000)) { throw 'Unattended setup timed out' }
@@ -20,7 +25,7 @@ function Test-VeloInstall {
     if ($record.DisplayName -ne 'Velo' -or $record.DisplayVersion -ne $version -or $record.Publisher -ne 'Ruchin Audichya') { throw 'Wrong registration' }
     if ($record.QuietUninstallString -ne ('"{0}\uninstall.exe" --uninstall --quiet' -f $dir)) { throw 'Wrong quiet uninstall command' }
     if ((Get-Item "$dir\velo.exe").VersionInfo.FileVersion -ne $version) { throw 'Wrong payload version' }
-    if ((Get-ItemPropertyValue -LiteralPath $run -Name Velo -ErrorAction SilentlyContinue) -ne $startup) { throw 'Silent install changed startup' }
+    if ((Get-VeloStartup) -ne $startup) { throw 'Silent install changed startup' }
 }
 function Test-VeloRemoval {
     Invoke-QuietSetup "$dir\uninstall.exe" '--uninstall --quiet'
@@ -39,7 +44,7 @@ Invoke-WebRequest https://github.com/Ruchin-Audichya/velo/releases/download/v1.7
 if ((Get-FileHash $old).Hash -ne 'cde5fb496dfc567e2b60860714f9e266b62aa0a1c70932b74cbe31b8d70622a6') { throw 'Unexpected 1.7.2 installer' }
 Invoke-QuietSetup $old '--quiet'
 if ((Get-Item "$dir\velo.exe").VersionInfo.FileVersion -ne '1.7.2') { throw 'Wrong baseline' }
-$startup = Get-ItemPropertyValue -LiteralPath $run -Name Velo -ErrorAction SilentlyContinue
+$startup = Get-VeloStartup
 Invoke-QuietSetup $setup '--quiet'
 Test-VeloInstall
 Test-VeloRemoval
