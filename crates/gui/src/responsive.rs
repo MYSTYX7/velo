@@ -80,6 +80,8 @@ pub struct ResponsiveLayout {
     show_details: bool,
     rail_expanded: bool,
     rail_fraction: f32,
+    /// Room kept free beside every bubble, while messages are being chosen.
+    bubble_inset: Pixels,
 }
 
 impl ResponsiveLayout {
@@ -102,6 +104,7 @@ impl ResponsiveLayout {
             show_details: false,
             rail_expanded: false,
             rail_fraction: 0.,
+            bubble_inset: Pixels::ZERO,
         }
     }
 
@@ -125,6 +128,12 @@ impl ResponsiveLayout {
     pub fn with_panes(mut self, sidebar_preference_rem: Option<f32>, show_details: bool) -> Self {
         self.sidebar_preference_rem = sidebar_preference_rem;
         self.show_details = show_details;
+        self
+    }
+
+    /// The same conversation with the check circles in front of its messages.
+    pub fn with_selection_marks(mut self) -> Self {
+        self.bubble_inset = self.metrics.selection_mark() + self.metrics.space_md();
         self
     }
 
@@ -293,7 +302,9 @@ impl ResponsiveLayout {
             Breakpoint::Mobile => (self.viewport.width * Self::MAX_BUBBLE_WIDTH_MOBILE_RATIO)
                 .min(self.metrics.bubble_max_width_phone()),
         };
-        upper.min((self.conversation_width() - self.conversation_padding() * 2.0).max(Pixels::ZERO))
+        let available =
+            self.conversation_width() - self.conversation_padding() * 2.0 - self.bubble_inset;
+        upper.min(available.max(Pixels::ZERO))
     }
 
     pub fn max_media_size(&self) -> f32 {
@@ -478,6 +489,25 @@ mod sticker_tests {
         assert!(wide.max_video_size() > wide.max_media_size());
         assert!(wide.max_video_size() <= f32::from(wide.max_bubble_width()));
         assert!(wide.max_video_size() <= wide.message_list_width());
+    }
+
+    #[test]
+    fn choosing_messages_leaves_room_for_the_check_circle() {
+        let metrics = Metrics::new(16.0, Density::Comfortable);
+        let mark = metrics.selection_mark() + metrics.space_md();
+        for width in [340.0, 820.0] {
+            let layout =
+                ResponsiveLayout::new(size(px(width), px(800.0)), MobilePanel::Chat, metrics);
+            let room = px(layout.chat_area_width()) - layout.conversation_padding() * 2.0;
+            assert!(layout.with_selection_marks().max_bubble_width() + mark <= room);
+        }
+
+        // Where the pane is wide the bubbles do not change width.
+        let wide = ResponsiveLayout::new(size(px(1400.0), px(900.0)), MobilePanel::Chat, metrics);
+        assert_eq!(
+            wide.with_selection_marks().max_bubble_width(),
+            wide.max_bubble_width()
+        );
     }
 
     #[test]

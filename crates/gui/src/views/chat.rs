@@ -515,6 +515,12 @@ pub fn render_connected_view(
                         composer_access,
                         offline_recovery,
                         is_own_number,
+                        chosen_messages: selected_chat.map_or(0, |chat| {
+                            app.message_selection()
+                                .iter()
+                                .filter(|(jid, _)| *jid == chat.jid)
+                                .count()
+                        }),
                         plugin_actions,
                         media: media.clone(),
                         away_from_latest,
@@ -736,6 +742,9 @@ struct ChatAreaProps<'a> {
     offline_recovery: Option<OfflineRecovery>,
     /// Whether the open conversation is with this account's own number.
     is_own_number: bool,
+    /// How many of its messages are chosen. Above none, the header gives its
+    /// place to what can be done with them.
+    chosen_messages: usize,
     /// What plugins want in the conversation's header, already rendered.
     ///
     /// Built here rather than inside the header, because drawing a widget
@@ -771,6 +780,7 @@ fn render_chat_area(
         composer_access,
         offline_recovery,
         is_own_number,
+        chosen_messages,
         plugin_actions,
         away_from_latest,
         jump_count,
@@ -842,20 +852,31 @@ fn render_chat_area(
                 } else {
                     gpui::Pixels::default()
                 };
-                el.child(render_chat_header(
-                    chat,
-                    typing,
-                    availability,
-                    members,
-                    channel_subscribers,
-                    is_own_number,
-                    can_send,
-                    entity.clone(),
-                    plugin_actions,
-                    layout,
-                    media,
-                    cx,
-                ))
+                el.child(if chosen_messages > 0 {
+                    crate::app::message_actions::render_selection_header(
+                        entity.clone(),
+                        chosen_messages,
+                        layout,
+                        cx,
+                    )
+                    .into_any_element()
+                } else {
+                    render_chat_header(
+                        chat,
+                        typing,
+                        availability,
+                        members,
+                        channel_subscribers,
+                        is_own_number,
+                        can_send,
+                        entity.clone(),
+                        plugin_actions,
+                        layout,
+                        media,
+                        cx,
+                    )
+                    .into_any_element()
+                })
                 .when(
                     chat.pinned_messages
                         .iter()

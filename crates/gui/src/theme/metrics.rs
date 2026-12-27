@@ -357,6 +357,8 @@ tokens! {
     chat_row_padding_x = dense(12.0);
     /// The teal bar that marks the selected row.
     selection_bar_width = scaled(3.0);
+    /// The check circle in front of a message while messages are being chosen.
+    selection_mark = scaled(22.0);
     avatar_row = dense(44.0);
     avatar_header = dense(38.0);
     /// Beside a typing bubble, and in the sidebar footer.
