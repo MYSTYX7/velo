@@ -682,6 +682,7 @@ mod jump_button_tests {
         let (mut cx, app) = open_chat(cx, 60, 0);
         assert!(cx.debug_bounds("jump-to-latest").is_none());
 
+        assert!(cx.debug_bounds("floating-date").is_none());
         scroll_to_row(&mut cx, &app, 20);
         let button = cx
             .debug_bounds("jump-to-latest")

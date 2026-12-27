@@ -358,6 +358,14 @@ pub fn render_message_list(
                 el.child(
                     canvas(
                         move |bounds, window, cx| {
+                            // Opening the sticker tray shortens the viewport. At
+                            // the latest message a floating date would cover the
+                            // first readable line even without scrolling.
+                            if newest_row
+                                .is_none_or(|row| newest_in_view(&list, row, list_gap, underlap))
+                            {
+                                return None;
+                            }
                             // The heading hands over where its pill meets the
                             // floating one, so the two are never seen at once.
                             let heading_shows = painted_dates
@@ -431,6 +439,7 @@ fn render_floating_date(
 ) -> impl IntoElement + use<> {
     div().w(width).flex().justify_center().child(
         div()
+            .debug_selector(|| "floating-date".into())
             .px(metrics.space_lg())
             .py(metrics.space_xs())
             .rounded_full()
