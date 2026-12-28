@@ -119,15 +119,18 @@ impl Materialization {
         }
     }
 
-    fn start(&mut self) -> Option<(u64, Target, Arc<AtomicBool>)> {
+    /// What would be read now.
+    fn next(&self) -> Option<&Target> {
         if self.running.is_some() {
             return None;
         }
-        let target = self
-            .desired
+        self.desired
             .iter()
-            .find(|target| !self.failed.contains(target))?
-            .clone();
+            .find(|target| !self.failed.contains(target))
+    }
+
+    fn start(&mut self) -> Option<(u64, Target, Arc<AtomicBool>)> {
+        let target = self.next()?.clone();
         self.ticket = self.ticket.wrapping_add(1);
         let cancelled = Arc::new(AtomicBool::new(false));
         self.running = Some(Running {
@@ -253,13 +256,29 @@ impl WhatsAppApp {
         ids: Vec<(usize, String)>,
         cx: &mut Context<Self>,
     ) {
-        let owner = self.materialization_owner(cx);
-        if owner != Some(Owner::Conversation(jid.clone())) {
+        let owner = Owner::Conversation(jid.clone());
+        if self.materialization_owner(cx).as_ref() != Some(&owner) {
             return;
         }
-        self.media_materialization.surface(owner.clone());
-        let targets = self
-            .chat_named(&jid)
+        let targets = self.visible_targets(&owner, &jid, &ids);
+        self.media_materialization.surface(Some(owner));
+        self.media_materialization.set_desired(targets);
+        self.pump_materialization(cx);
+    }
+
+    /// Whether [`Self::note_visible_media_at`] has something to do. Asked
+    /// first, because the list reports every frame it scrolls: an update of the
+    /// app, even one that changes nothing, has every row built again.
+    pub fn visible_media_is_news(&self, jid: &str, ids: &[(usize, String)], cx: &App) -> bool {
+        let owner = Owner::Conversation(jid.to_owned());
+        self.materialization_owner(cx).as_ref() == Some(&owner)
+            && (self.media_materialization.owner.as_ref() != Some(&owner)
+                || self.media_materialization.desired != self.visible_targets(&owner, jid, ids)
+                || self.media_materialization.next().is_some())
+    }
+
+    fn visible_targets(&self, owner: &Owner, jid: &str, ids: &[(usize, String)]) -> Vec<Target> {
+        self.chat_named(jid)
             .into_iter()
             .flat_map(|chat| {
                 ids.iter()
@@ -272,17 +291,8 @@ impl WhatsAppApp {
                             .or_else(|| chat.messages.iter().find(|m| &m.id == id))
                     })
             })
-            .filter_map(|message| {
-                Target::new(
-                    self,
-                    owner.clone().expect("conversation owner checked"),
-                    &jid,
-                    message,
-                )
-            })
-            .collect();
-        self.media_materialization.set_desired(targets);
-        self.pump_materialization(cx);
+            .filter_map(|message| Target::new(self, owner.clone(), jid, message))
+            .collect()
     }
 
     fn target_is_current(&self, target: &Target, cx: &App) -> bool {
@@ -656,6 +666,29 @@ mod tests {
             });
         }
         assert!(cache.reads.load(Ordering::Relaxed) <= 7);
+    }
+
+    #[gpui::test]
+    fn a_scrolled_frame_with_nothing_new_in_sight_does_not_touch_the_app(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (app, cache) = setup(cx);
+        cache.fail.store(true, Ordering::Relaxed);
+        let jid = "peer@example.invalid";
+        let sees = |ids: &[&str], cx: &mut gpui::TestAppContext| {
+            let ids: Vec<_> = ids.iter().map(|id| (usize::MAX, (*id).into())).collect();
+            app.read_with(cx, |app, cx| app.visible_media_is_news(jid, &ids, cx))
+        };
+        assert!(!sees(&["m0"], cx), "the chat is not on screen");
+        app.update(cx, |app, _| app.visible_chat = Some(jid.into()));
+        assert!(sees(&["m0"], cx));
+        app.update(cx, |app, cx| {
+            app.note_visible_media(jid.into(), vec!["m0".into()], cx)
+        });
+        assert!(!sees(&["m0"], cx), "it is being read");
+        cx.executor().run_until_parked();
+        assert!(!sees(&["m0"], cx), "it could not be read");
+        assert!(sees(&[], cx), "it has left, and may be read again later");
     }
 
     #[gpui::test]

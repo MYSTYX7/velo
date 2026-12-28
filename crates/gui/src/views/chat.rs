@@ -144,6 +144,7 @@ pub fn render_connected_view(
     let chat_list_cache = app.get_chat_list_cache(cx);
     let list_selected_jid = app.chat_list_selection_jid(&chat_list_cache);
     let list_props = ChatListProps {
+        rows: app.chat_list_rows().clone(),
         cache: chat_list_cache,
         destination: app.destination(),
         loading: app.chat_list_loading(cx),
@@ -184,7 +185,7 @@ pub fn render_connected_view(
         .cloned();
     let message_cache = open_chat
         .as_ref()
-        .map(|jid| app.get_message_list_cache(jid, typing.clone(), layout, cx));
+        .map(|jid| app.get_message_list_cache(jid, typing.clone(), layout));
     // A search hit picked before its chat's messages had loaded: the cache
     // just built is what the jump scrolls through, so this is the first
     // moment it can land.

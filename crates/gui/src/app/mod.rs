@@ -917,6 +917,8 @@ pub struct WhatsAppApp {
     attachment_attempts: Vec<(crate::platform::picker::Picked, Option<String>)>,
     /// Scroll handle for chat list
     chat_list_scroll: VirtualListScrollHandle,
+    /// What that list has its rows built through.
+    chat_list_rows: Entity<crate::components::ChatListRows>,
     /// The Status sidebar's scroll position, so that list can have a
     /// scrollbar like every other region that scrolls.
     status_list_scroll: gpui::ScrollHandle,
@@ -1501,6 +1503,32 @@ impl WhatsAppApp {
         })
     }
 
+    /// What [`Self::demand_avatars_for_visible_range`] would ask for, when it
+    /// is not what it asked for last.
+    fn avatar_window(&self, rows: &[ChatRow], visible: &std::ops::Range<usize>) -> Option<u64> {
+        let start = visible.start.saturating_sub(10);
+        let end = (visible.end + 10).min(rows.len());
+        if start >= end {
+            return None;
+        }
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.avatar_manager.demand_epoch().hash(&mut hasher);
+        visible.hash(&mut hasher);
+        for row in &rows[start..end] {
+            row.jid.hash(&mut hasher);
+            row.avatar_key.hash(&mut hasher);
+        }
+        let fingerprint = hasher.finish();
+        (self.last_avatar_window_fingerprint != Some(fingerprint)).then_some(fingerprint)
+    }
+
+    /// Whether [`Self::demand_avatars_for_visible_range`] has something to ask
+    /// for.
+    pub fn demands_new_avatars(&self, rows: &[ChatRow], visible: &std::ops::Range<usize>) -> bool {
+        self.avatar_window(rows, visible).is_some()
+    }
+
     /// Demand avatar images for visible rows and overscan (+/- 10 rows).
     pub fn demand_avatars_for_visible_range(
         &mut self,
@@ -1508,29 +1536,13 @@ impl WhatsAppApp {
         visible_range: std::ops::Range<usize>,
         _cx: &mut App,
     ) {
-        if rows.is_empty() {
+        // Fast fingerprint check to avoid recalculating or locking on identical renders
+        let Some(fingerprint) = self.avatar_window(rows, &visible_range) else {
             return;
-        }
+        };
+        self.last_avatar_window_fingerprint = Some(fingerprint);
         let start = visible_range.start.saturating_sub(10);
         let end = (visible_range.end + 10).min(rows.len());
-        if start >= end || start >= rows.len() {
-            return;
-        }
-
-        // Fast fingerprint check to avoid recalculating or locking on identical renders
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        self.avatar_manager.demand_epoch().hash(&mut hasher);
-        visible_range.hash(&mut hasher);
-        for row in &rows[start..end] {
-            row.jid.hash(&mut hasher);
-            row.avatar_key.hash(&mut hasher);
-        }
-        let fingerprint = hasher.finish();
-        if self.last_avatar_window_fingerprint == Some(fingerprint) {
-            return;
-        }
-        self.last_avatar_window_fingerprint = Some(fingerprint);
 
         let vis_start = visible_range.start.min(rows.len());
         let vis_end = visible_range.end.min(rows.len());
@@ -1900,6 +1912,7 @@ impl WhatsAppApp {
             #[cfg(test)]
             attachment_attempts: Vec::new(),
             chat_list_scroll: VirtualListScrollHandle::new(),
+            chat_list_rows: cx.new(|_| crate::components::ChatListRows),
             status_list_scroll: gpui::ScrollHandle::new(),
             chat_list_focus: cx.focus_handle(),
             call_focus: cx.focus_handle(),
@@ -2754,7 +2767,6 @@ impl WhatsAppApp {
         chat_jid: &str,
         typing: Option<TypingSummary>,
         layout: ResponsiveLayout,
-        cx: &mut App,
     ) -> MessageListCache {
         let mut poll_voters = Vec::new();
         let rows = {
@@ -2790,23 +2802,6 @@ impl WhatsAppApp {
         // down the chat list, whose own rows are what ask for pictures.
         if !poll_voters.is_empty() {
             self.demand_people(poll_voters);
-        }
-
-        // Asked before the rows are handed over, because the question is
-        // about the frame that was drawn: a splice replaces measurements with
-        // unmeasured rows, and a list asked in between reports a height that
-        // is missing whatever has not been laid out yet. Asked from here at
-        // all because this is the frame's one pass over the timeline and it
-        // already holds the list.
-        if timeline_may_page(
-            self.visible_chat.as_deref(),
-            self.timeline_anchor
-                .as_ref()
-                .map(|anchor| anchor.jid.as_str()),
-            chat_jid,
-        ) && self.timeline_nearing_start()
-        {
-            self.want_older_messages(chat_jid, cx);
         }
 
         self.sync_timeline(
@@ -2898,6 +2893,24 @@ impl WhatsAppApp {
             count = count.max(mark.count);
         }
         count
+    }
+
+    /// Whether the page before this conversation's oldest row should be asked
+    /// for.
+    ///
+    /// Asked once the rows of a frame are laid out, about the conversation
+    /// drawn in it. Asking while the frame is still being built would make the
+    /// view depend on the place of the list, which then draws every row again
+    /// for each step of a scroll.
+    pub fn wants_older_timeline(&self, chat_jid: &str, cx: &App) -> bool {
+        timeline_may_page(
+            self.visible_chat.as_deref(),
+            self.timeline_anchor
+                .as_ref()
+                .map(|anchor| anchor.jid.as_str()),
+            chat_jid,
+        ) && self.timeline_nearing_start()
+            && self.has_older_messages(chat_jid, cx)
     }
 
     /// Whether the reader is close enough to the head of the timeline to want
@@ -3970,6 +3983,10 @@ impl WhatsAppApp {
     /// paints itself over.
     pub fn status_list_scroll(&self) -> &gpui::ScrollHandle {
         &self.status_list_scroll
+    }
+
+    pub fn chat_list_rows(&self) -> &Entity<crate::components::ChatListRows> {
+        &self.chat_list_rows
     }
 
     pub fn chat_list_scroll(&self) -> &VirtualListScrollHandle {
@@ -5945,9 +5962,11 @@ impl Render for WhatsAppApp {
             window.toggle_fullscreen();
         }
         let destination = self.destination;
-        self.search.update(cx, |search, cx| {
-            search.refresh_hints(destination, window, cx)
-        });
+        if self.search.read(cx).hints_are_stale(destination) {
+            self.search.update(cx, |search, cx| {
+                search.refresh_hints(destination, window, cx)
+            });
+        }
         self.reconcile_media_owner(cx);
         self.observe_window_activation(window, cx);
         self.observe_system_appearance(window, cx);
@@ -6456,16 +6475,26 @@ impl Render for WhatsAppApp {
         .child(
             gpui::canvas(
                 move |_, window, cx| {
-                    entity.update(cx, |app, _| {
-                        app.keyboard_surfaces.call_card = call_card;
-                        app.keyboard_surfaces.paste_preview = paste_preview_open;
-                        app.keyboard_surfaces.message_delete = message_delete_open;
-                    });
+                    // Every scrolled frame comes through here, so the app is
+                    // only updated for something new.
+                    let drawn = entity.read(cx).keyboard_surfaces;
+                    let surfaces = KeyboardSurfaces {
+                        call_card,
+                        paste_preview: paste_preview_open,
+                        message_delete: message_delete_open,
+                        ..drawn
+                    };
+                    if surfaces != drawn {
+                        entity.update(cx, |app, _| app.keyboard_surfaces = surfaces);
+                    }
                     let entity = entity.downgrade();
                     window.defer(cx, move |window, cx| {
-                        let _ = entity.update(cx, |app, cx| {
-                            app.sync_overlay_focus(window, cx);
-                        });
+                        let Some(entity) = entity.upgrade() else {
+                            return;
+                        };
+                        if entity.read(cx).overlay_focus_is_stale(cx) {
+                            entity.update(cx, |app, cx| app.sync_overlay_focus(window, cx));
+                        }
                     });
                 },
                 |_, (), _, _| {},

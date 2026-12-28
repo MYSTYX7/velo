@@ -42,7 +42,7 @@ pub use avatar::Avatar;
 pub use call_card::render_call_card;
 pub use chat_header::render_chat_header;
 pub use chat_item::render_chat_item;
-pub use chat_list::{AccountSummary, ChatListProps, render_chat_list};
+pub use chat_list::{AccountSummary, ChatListProps, ChatListRows, render_chat_list};
 pub use conversation_search::render_conversation_search;
 pub(crate) use emoji_art::symbol as emoji_symbol;
 pub use empty_state::EmptyState;
