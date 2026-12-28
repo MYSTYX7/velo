@@ -181,9 +181,19 @@ pub fn ui_family(cx: &mut gpui::App) -> gpui::SharedString {
 
 #[cfg(not(target_family = "wasm"))]
 mod imp {
-    /// Nothing to add: the system's own families are what the platform text
-    /// system reads, emoji included.
-    pub(super) fn fonts(_cx: &mut gpui::App) {}
+    /// The system's own families are what the platform text system reads.
+    /// Only Windows is given one more: its emoji are as old as it is, and a
+    /// newer one would be an empty box in the message box, in a message and
+    /// in the chat list. What it has it still draws itself.
+    pub(super) fn fonts(cx: &mut gpui::App) {
+        if cfg!(windows)
+            && let Err(error) = cx
+                .text_system()
+                .add_fonts(vec![crate::components::EMOJI_FONT.into()])
+        {
+            log::warn!("the newest emoji have no font: {error:#}");
+        }
+    }
 
     /// Nothing to wait for either.
     pub(super) fn with_downloaded_fonts(start: impl FnOnce() + 'static) {

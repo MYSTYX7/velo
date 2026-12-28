@@ -40,6 +40,12 @@ fn catalog() -> &'static [Emoji] {
     })
 }
 
+/// All that the panel offers.
+#[cfg(all(test, windows))]
+pub(crate) fn every_emoji() -> impl Iterator<Item = &'static str> {
+    catalog().iter().map(|item| item.emoji.as_str())
+}
+
 pub(super) fn glyph_index(text: &str) -> Option<usize> {
     static MAP: OnceLock<HashMap<&'static str, usize>> = OnceLock::new();
     if text.is_ascii() || text.len() > 64 {

@@ -5,7 +5,7 @@ use gpui::StyledImage as _;
 use gpui::{Image, ImageFormat, IntoElement, ObjectFit, Pixels, Styled, img};
 use std::{cell::RefCell, collections::VecDeque};
 
-const FONT: &[u8] = include_bytes!("../../assets/fonts/noto-emoji/NotoColorEmoji.ttf");
+pub(crate) const FONT: &[u8] = include_bytes!("../../assets/fonts/noto-emoji/NotoColorEmoji.ttf");
 const INDEX: &[u8] = include_bytes!("../../assets/fonts/noto-emoji/NotoColorEmoji.idx");
 const CAPACITY: usize = 96;
 thread_local! {

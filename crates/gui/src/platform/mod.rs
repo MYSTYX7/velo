@@ -45,6 +45,8 @@ pub mod launch;
 pub mod lifecycle;
 pub mod locale;
 pub mod log_store;
+#[cfg(all(test, windows))]
+mod newest_emoji;
 pub(crate) mod notifications;
 pub mod pdf;
 pub mod picker;

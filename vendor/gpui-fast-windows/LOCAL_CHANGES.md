@@ -28,4 +28,10 @@ starts every glyph run at the baseline origin DirectWrite gives and lets
 odd-level runs grow leftwards. Upstream adds advances up from the left, which
 reverses Arabic. It needs `reads_right_to_left` from vendor/gpui-fast.
 
+src/emoji_fallback.rs draws the emoji that Segoe UI Emoji lacks from a Noto
+Color Emoji the app adds with `add_fonts`. src/direct_write.rs asks it for the
+fallback whenever fonts are added, and measures and draws that font's PNG
+glyphs through it, because DirectWrite sees no outline in them. The windows
+crate needs Win32_Graphics_Direct2D_Common for the type of a PNG's size.
+
 `direct_write_text_system` hands tests the real shaper without a window.
