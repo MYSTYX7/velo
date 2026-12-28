@@ -37,6 +37,9 @@ catalog! {
     DismissTransfer => ("Dismiss", "Dispensar");
     AttachmentUnavailable => ("The original attachment is unavailable.", "O anexo original não está disponível.");
     CancelFileSave => ("Cancel download", "Cancelar download");
+    MediaOffline => ("Try again when WhatsApp reconnects.", "Tente novamente quando o WhatsApp reconectar.");
+    MediaTryAgain => ("Try again or ask the sender to resend it.", "Tente novamente ou peça o reenvio.");
+    MediaStorage => ("Check available space and file permissions.", "Verifique o espaço e as permissões do arquivo.");
     DownloadFailed => ("Download failed", "Falha ao baixar");
     UploadPrepareFailed => ("Could not prepare file", "Falha ao preparar arquivo");
     UploadStageFailed => ("Could not stage file", "Falha ao transferir o arquivo para o serviço");

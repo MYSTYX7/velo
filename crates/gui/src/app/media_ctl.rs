@@ -1021,7 +1021,7 @@ impl WhatsAppApp {
                     say(
                         &entity,
                         cx,
-                        what_went_wrong(crate::tr!(CouldNotDownloadThatAudio), &e),
+                        download_notice(crate::tr!(CouldNotDownloadThatAudio), &e),
                     );
                     let _ = entity.update(cx, |app, cx| {
                         app.finish_download(&msg_id);
@@ -1143,7 +1143,7 @@ impl WhatsAppApp {
                     }
                     Err(e) => {
                         error!("Failed to download image: {}", e);
-                        failed = Some(what_went_wrong(crate::tr!(CouldNotDownloadThatImage), &e));
+                        failed = Some(download_notice(crate::tr!(CouldNotDownloadThatImage), &e));
                     }
                 }
                 cx.notify();
@@ -1756,7 +1756,7 @@ impl WhatsAppApp {
                     };
                     outcome
                 }
-                Err(e) => Err(what_went_wrong(crate::tr!(CouldNotDownloadThatFile), &e)),
+                Err(e) => Err(download_notice(crate::tr!(CouldNotDownloadThatFile), &e)),
             };
             let _ = entity.update(cx, |app, cx| {
                 if !app.document_transfers.finish(&scope, id, result.is_err())
@@ -3147,7 +3147,7 @@ impl WhatsAppApp {
                             .get_mut(&msg_id)
                             .filter(|player| player.owns_preparation(&preparation))
                         {
-                            player.set_error(what_went_wrong(
+                            player.set_error(download_notice(
                                 crate::tr!(CouldNotDownloadThatVideo),
                                 &e,
                             ));
@@ -3216,6 +3216,33 @@ pub(super) fn document_state_matches(
 ) -> bool {
     current_generation == expected_generation
         && (current_account == expected_account || expected_account == "|")
+}
+
+// A daemon diagnostic can contain library debug output, paths or URLs.
+// Never interpolate it, even for older daemons or unexpected failures.
+fn download_notice(what: &str, failure: &crate::session::Failure) -> String {
+    let advice = match failure.detail.as_str() {
+        "media_offline" | "Client not available" => crate::tr!(MediaOffline),
+        _ if failure.retryable => crate::tr!(MediaTryAgain),
+        _ => crate::tr!(MediaStorage),
+    };
+    format!("{what}. {advice}")
+}
+
+#[test]
+fn media_notice_never_echoes_internal_errors() {
+    use crate::session::Failure;
+    let reason =
+        Failure::worth_retrying("MediaFailure { iq_kind: Some(not_connected), private_url }");
+    assert_eq!(
+        download_notice("Photo", &reason),
+        format!("Photo. {}", crate::tr!(MediaTryAgain))
+    );
+    assert!(
+        download_notice("Photo", &Failure::worth_retrying("media_offline"))
+            .contains(crate::tr!(MediaOffline))
+    );
+    assert!(!download_notice("File", &Failure::permanent("private_path")).contains("private_path"));
 }
 
 /// Put a failure in front of the person who asked for it.

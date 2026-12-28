@@ -935,3 +935,38 @@ mod business_tests {
         assert!(!media.data_is_preview);
     }
 }
+
+/// Retry only setup failures due to a lost connection. Once the CDN has
+/// rejected a reference the library already owns the forced refresh.
+pub(super) fn reconnectable(error: &whatsapp_rust::download::ClientDownloadError) -> bool {
+    matches!(
+        error,
+        whatsapp_rust::download::ClientDownloadError::MediaSession {
+            force_refresh: false,
+            source: whatsapp_rust::IqError::NotConnected | whatsapp_rust::IqError::Disconnected(_),
+        }
+    )
+}
+
+#[cfg(test)]
+mod reconnect_tests {
+    use super::*;
+    use whatsapp_rust::{IqError, download::ClientDownloadError};
+
+    #[test]
+    fn retry_initial_disconnection_but_never_restart_the_cdn_refresh_cycle() {
+        for force_refresh in [false, true] {
+            assert_eq!(
+                reconnectable(&ClientDownloadError::MediaSession {
+                    force_refresh,
+                    source: IqError::NotConnected
+                }),
+                !force_refresh
+            );
+        }
+        assert!(!reconnectable(&ClientDownloadError::NoHosts));
+        assert!(!reconnectable(&ClientDownloadError::ReferenceRejected(
+            anyhow::anyhow!("expired")
+        )));
+    }
+}

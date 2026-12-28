@@ -38,6 +38,9 @@ hindi_catalog! {
     DismissTransfer => "हटाएँ";
     AttachmentUnavailable => "मूल अटैचमेंट उपलब्ध नहीं है।";
     CancelFileSave => "डाउनलोड रद्द करें";
+    MediaOffline => "WhatsApp दोबारा कनेक्ट होने पर फिर कोशिश करें।";
+    MediaTryAgain => "फिर कोशिश करें या दोबारा भेजने के लिए कहें।";
+    MediaStorage => "स्टोरेज और फ़ाइल की अनुमतियाँ जाँचें।";
     DownloadFailed => "डाउनलोड विफल";
     UploadPrepareFailed => "फ़ाइल तैयार नहीं हुई";
     UploadStageFailed => "फ़ाइल सेवा तक नहीं पहुँची";

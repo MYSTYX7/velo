@@ -127,6 +127,10 @@ impl Notices {
     /// in it: the id it hands out and the line it drops are decisions, and
     /// the timer and the repaint around them are not.
     fn push(&mut self, text: String, tone: Tone, expires_at: chrono::DateTime<chrono::Utc>) {
+        // Repeated taps refresh one problem instead of obscuring the chat.
+        if tone == Tone::Problem {
+            self.shown.retain(|n| n.tone != tone || n.text != text);
+        }
         self.next_id = self.next_id.wrapping_add(1);
         self.shown.push(Notice {
             id: self.next_id,
@@ -272,6 +276,16 @@ mod tests {
             notices.push(format!("notice {offset}"), Tone::Problem, at(*secs));
         }
         notices
+    }
+
+    #[test]
+    fn repeated_problem_refreshes_one_notice_and_keeps_other_problems() {
+        let mut notices = stack(&[10, 20]);
+        notices.push("notice 0".into(), Tone::Problem, at(30));
+        assert_eq!(notices.shown.len(), 2);
+        notices.expire(at(21));
+        assert_eq!(notices.shown.len(), 1);
+        assert_eq!(notices.shown[0].text, "notice 0");
     }
 
     /// The cap keeps the newest, because a burst shares a cause and the last

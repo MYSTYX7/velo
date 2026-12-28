@@ -3154,19 +3154,44 @@ impl WhatsAppClient {
                 } else {
                     client.download(&downloadable, limits).await
                 };
+                // Wait on the library's ready notification, never poll or hold
+                // the session lock. A detached, cancelled or replaced session
+                // must not resume a previous account's request.
+                let result = if result.as_ref().is_err_and(media::reconnectable)
+                    && !tx.is_closed()
+                    && client
+                        .wait_for_session_ready(std::time::Duration::from_secs(8))
+                        .await
+                        .is_ok()
+                    && !tx.is_closed()
+                    && session
+                        .lock()
+                        .await
+                        .as_ref()
+                        .is_some_and(|current| Arc::ptr_eq(current, &live))
+                {
+                    client.download(&downloadable, limits).await
+                } else {
+                    result
+                };
                 match result {
                     Ok(data) => {
                         info!("Media downloaded successfully: {} bytes", data.len());
                         let _ = tx.send(Ok(data));
                     }
                     Err(e) => {
-                        error!("Failed to download media: {}", e);
+                        warn!("Media download did not complete");
                         let _ = tx.send(Err(DownloadFailed {
                             gone: matches!(
                                 e,
                                 whatsapp_rust::download::ClientDownloadError::ReferenceRejected(_)
                             ),
-                            detail: e.to_string(),
+                            detail: if media::reconnectable(&e) {
+                                "media_offline"
+                            } else {
+                                "media_unavailable"
+                            }
+                            .to_owned(),
                         }));
                     }
                 }
