@@ -493,7 +493,7 @@ fn render_tile(
                         .on_click(open)
                 } else {
                     on_picture(badge, show, metrics, cx)
-                        .child(Icon::new(ProductIcon::Expand).size(metrics.icon_small()))
+                        .child(Icon::new(ProductIcon::Expand).size(metrics.scaled(15.)))
                         .on_click(open)
                 }),
         )
