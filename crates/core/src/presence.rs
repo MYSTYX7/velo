@@ -130,10 +130,11 @@ impl ChatTyping {
         live.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.jid.cmp(&b.jid)));
 
         Some(TypingSummary {
-            // One person recording makes it a recording; a crowd is just
-            // "typing", because the mixed case has no honest short phrasing.
-            kind: if live.len() == 1 {
-                live[0].kind
+            // Everybody recording makes it a recording; otherwise a crowd is
+            // just "typing", because the mixed case has no honest short
+            // phrasing.
+            kind: if live.iter().all(|one| one.kind == ComposingKind::Audio) {
+                ComposingKind::Audio
             } else {
                 ComposingKind::Text
             },
@@ -436,6 +437,23 @@ mod tests {
         let summary = registry.typing(CHAT).unwrap();
         assert_eq!(summary.label(), "Ana is recording audio");
         assert_eq!(summary.compact_label(false), "recording audio…");
+    }
+
+    #[test]
+    fn a_crowd_is_recording_only_when_everybody_is() {
+        let mut registry = PresenceRegistry::new();
+        let mut says = |name: &str, kind| {
+            registry.set_composing(
+                CHAT.to_string(),
+                format!("{name}@s.whatsapp.net"),
+                name.to_string(),
+                kind,
+            );
+            registry.typing(CHAT).unwrap().kind
+        };
+        assert_eq!(says("Ana", ComposingKind::Audio), ComposingKind::Audio);
+        assert_eq!(says("Bruno", ComposingKind::Audio), ComposingKind::Audio);
+        assert_eq!(says("Ana", ComposingKind::Text), ComposingKind::Text);
     }
 
     #[test]

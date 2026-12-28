@@ -146,6 +146,9 @@ impl fmt::Display for UnknownDensityError {
 
 impl std::error::Error for UnknownDensityError {}
 
+/// The height of a line of a message, in text sizes.
+pub(crate) const MESSAGE_LEADING: f32 = 1.42;
+
 /// Leave headroom for vowel signs and stacked marks in the same paragraph.
 /// Called when parsing a message, never in the timeline's paint loop.
 pub(crate) fn message_leading(text: &str) -> f32 {
@@ -159,7 +162,7 @@ pub(crate) fn message_leading(text: &str) -> f32 {
     {
         1.56
     } else {
-        1.42
+        MESSAGE_LEADING
     }
 }
 

@@ -1317,7 +1317,7 @@ fn is_lone_sticker(message: &ChatMessage) -> bool {
 /// Only the side the message came from changes, so authorship survives even
 /// when the two bubble colours are close. There a bubble is tight where it
 /// meets its neighbour, and the last one keeps the tail.
-fn bubble_corners(
+pub(super) fn bubble_corners(
     is_from_me: bool,
     starts_run: bool,
     ends_run: bool,
@@ -1382,7 +1382,7 @@ fn picture_corners(
     }
 }
 
-fn rounded_corners<E: Styled>(el: E, corners: Corners<Pixels>) -> E {
+pub(super) fn rounded_corners<E: Styled>(el: E, corners: Corners<Pixels>) -> E {
     el.rounded_tl(corners.top_left)
         .rounded_tr(corners.top_right)
         .rounded_bl(corners.bottom_left)
@@ -1390,7 +1390,7 @@ fn rounded_corners<E: Styled>(el: E, corners: Corners<Pixels>) -> E {
 }
 
 /// Apply the theme's bubble fill and border to a bubble, sticker header, or pill.
-fn style_bubble_surface<E: Styled>(
+pub(super) fn style_bubble_surface<E: Styled>(
     el: E,
     bubble_bg: gpui::Hsla,
     is_from_me: bool,

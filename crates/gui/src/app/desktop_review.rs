@@ -12,6 +12,8 @@
 //! side by side: 1 has the ordinary messages, 2 loading, failure and controls.
 //! VELO_REVIEW_MENTIONS=1 puts the "@" mark on the two chats with unread
 //! messages, and in the open chat shows the "@" button once scrolled up.
+//! VELO_REVIEW_TYPING ends the first chat with people typing, or recording
+//! with "recording": VELO_REVIEW_TYPISTS of them, in a group unless it is 0.
 use super::*;
 use crate::components::{BubbleText, message_bubble::BubbleProps};
 use crate::theme::{self, Preset, ThemeSettings};
@@ -1479,6 +1481,31 @@ fn synthetic_desktop() {
                 }
                 if let Ok(mode) = std::env::var("VELO_REVIEW_CHAT") {
                     review_chat_polish(app, window, cx, &mode);
+                }
+                if let Ok(mode) = std::env::var("VELO_REVIEW_TYPING") {
+                    let kind = match mode.as_str() {
+                        "recording" => velo_core::ComposingKind::Audio,
+                        _ => velo_core::ComposingKind::Text,
+                    };
+                    let jid = "fixture0@example.invalid";
+                    let typists = std::env::var("VELO_REVIEW_TYPISTS")
+                        .ok()
+                        .and_then(|count| count.parse::<usize>().ok())
+                        .unwrap_or(1);
+                    if typists > 0
+                        && let Some(chat) = app.find_chat_mut(jid)
+                    {
+                        chat.is_group = true;
+                    }
+                    for name in ["Theo", "Kai", "Lea", "Arun"].iter().take(typists.max(1)) {
+                        app.presence.set_composing(
+                            jid.into(),
+                            format!("{}@example.invalid", name.to_lowercase()),
+                            (*name).into(),
+                            kind,
+                        );
+                    }
+                    app.invalidate_message_cache(jid, cx);
                 }
                 if let Ok(mode) = std::env::var("VELO_REVIEW_MESSAGE_INFO") {
                     review_message_info(app, &mode, cx);

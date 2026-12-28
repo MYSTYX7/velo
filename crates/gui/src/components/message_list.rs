@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Entity, InteractiveElement as _, IntoElement, ListAlignment,
-    ListState, ParentElement, SharedString, Styled, canvas, div, list, prelude::FluentBuilder as _,
-    size,
+    ListState, ParentElement, SharedString, StatefulInteractiveElement as _, Styled, canvas, div,
+    list, prelude::FluentBuilder as _, size,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::scroll::Scrollbar;
@@ -24,16 +24,19 @@ use gpui_component::scroll::Scrollbar;
 use crate::app::BubbleIds;
 use crate::app::people::ask_for_people;
 use crate::app::{MessageListCache, TimelineItem, WhatsAppApp};
-use crate::components::message_bubble::render_encryption_notice;
-use crate::components::message_bubble::{Album, AlbumTile, AudioProgress, BubbleProps};
+use crate::components::message_bubble::{
+    Album, AlbumTile, AudioProgress, BubbleProps, bubble_corners, render_encryption_notice,
+    rounded_corners, style_bubble_surface,
+};
 use crate::components::parts;
 use crate::components::run_pictures::{self, PicturePlace};
 use crate::components::{Avatar, BubbleText, EmptyState, ProductIcon, render_message_bubble};
 use crate::responsive::ResponsiveLayout;
+use crate::theme::metrics::MESSAGE_LEADING;
 use crate::theme::{ActiveProductTheme as _, Metrics};
 use crate::utils::format_date_divider;
 
-use velo_core::{MediaType, TypingSummary};
+use velo_core::{ComposingKind, MediaType, TypingSummary};
 
 /// A list state for a conversation, anchored at its newest row.
 ///
@@ -496,7 +499,15 @@ fn render_row(
             } else {
                 Vec::new()
             };
-            render_typing(summary, pictures, is_group, metrics, cx).into_any_element()
+            // Whether the row above is a bubble of the same person.
+            let meets_above = matches!(
+                ix.checked_sub(1).and_then(|above| items.get(above)),
+                Some(TimelineItem::Message {
+                    meets_below: true,
+                    ..
+                })
+            );
+            render_typing(summary, pictures, is_group, meets_above, metrics, cx).into_any_element()
         }
         TimelineItem::Encryption => div()
             .w_full()
@@ -830,23 +841,30 @@ fn render_date_divider(
         )
 }
 
-/// The three dots at the foot of the timeline.
+/// The bubble at the foot of the timeline while somebody is writing: three
+/// dots, or a microphone and moving bars for a voice note.
 ///
 /// In a group it carries the avatars of whoever is typing, because "someone
-/// is typing" in a busy group is not useful on its own.
+/// is typing" in a busy group is not useful on its own. The words are not
+/// drawn beside it: a pointer or a screen reader asks for them, and the chat's
+/// header says them while this row is scrolled out of sight.
 fn render_typing(
     summary: &TypingSummary,
     pictures: Vec<Option<String>>,
     is_group: bool,
+    meets_above: bool,
     metrics: Metrics,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let typists = summary.typists.clone();
     let overflow = summary.overflow();
-    let label = crate::i18n::Language::current().typing(summary, is_group, false);
-    // A single typist in a group gets their own colour on the dots; a crowd
+    let label: SharedString = crate::i18n::Language::current()
+        .typing(summary, is_group, false)
+        .into();
+    let recording = summary.kind == ComposingKind::Audio;
+    // A single typist in a group gets their own colour on the bubble; a crowd
     // stays neutral, because no one hue would be honest.
-    let dot_colour = if is_group && summary.total == 1 {
+    let ink = if is_group && summary.total == 1 {
         // Keyed on the JID, like every other colour derived from an identity:
         // a contact known by a push name in one place and a number in another
         // has to come out the same colour in both.
@@ -855,14 +873,18 @@ fn render_typing(
     } else {
         cx.theme().muted_foreground
     };
-    let subtle = parts::subtle(cx);
+    let still = cx.reduce_motion() || !crate::motion::continuous(crate::motion::level());
 
-    div()
-        .w_full()
+    let row = div()
+        .id("typing-row")
         .flex()
         .items_end()
         .gap(metrics.space_md())
-        .py(metrics.space_sm())
+        .role(gpui::Role::Image)
+        .aria_label(label.clone())
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+        })
         .when(is_group, |el| {
             el.child(
                 div()
@@ -871,9 +893,19 @@ fn render_typing(
                     .flex_shrink_0()
                     .children(typists.iter().enumerate().map(|(ix, typist)| {
                         div()
+                            .debug_selector(move || format!("typing-picture-{ix}"))
                             // Overlapped on purpose: a stack reads as "these
                             // people", where a row reads as a list.
-                            .when(ix > 0, |el| el.ml(-metrics.space_lg()))
+                            .when(ix > 0, |el| {
+                                el.relative().ml(-metrics.space_lg()).child(
+                                    // A ring around the one in front.
+                                    div()
+                                        .absolute()
+                                        .inset(-metrics.space_xxs())
+                                        .rounded_full()
+                                        .bg(cx.theme().background),
+                                )
+                            })
                             .child(
                                 Avatar::new(
                                     typist.jid.clone(),
@@ -906,61 +938,114 @@ fn render_typing(
         })
         .child(
             div()
-                .flex()
-                .flex_col()
-                .gap(metrics.space_xs())
-                .when(is_group, |el| {
-                    el.child(
-                        div()
-                            .font_features(crate::components::parts::tabular())
-                            .text_size(metrics.text_micro())
-                            .text_color(subtle)
-                            .when(
-                                liquid_glass::clear(cx) || cx.product().wallpaper.image().is_some(),
-                                |el| {
-                                    el.bg(cx.theme().secondary)
-                                        .rounded(metrics.radius_md())
-                                        .px(metrics.space_sm())
-                                },
-                            )
-                            .child(label),
-                    )
+                .debug_selector(|| "typing-bubble".into())
+                .px(metrics.bubble_padding_x())
+                .py(metrics.bubble_padding_y())
+                .map(|el| {
+                    let corners = bubble_corners(false, !meets_above, true, metrics);
+                    let received = cx.product().hsla(cx.product().palette.message_received);
+                    style_bubble_surface(rounded_corners(el, corners), received, false, false, cx)
                 })
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(metrics.space_xs())
-                        .px(metrics.bubble_padding_x())
-                        .py(metrics.bubble_padding_y())
-                        .rounded(metrics.radius_lg())
-                        .rounded_bl(metrics.radius_bubble_tail())
-                        .bg(cx.product().hsla(cx.product().palette.message_received))
-                        .children((0..3).map(move |i| {
-                            use gpui::AnimationExt as _;
-                            let dot = div().size(metrics.space_sm()).rounded_full().bg(dot_colour);
-                            if cx.reduce_motion()
-                                || !crate::motion::continuous(crate::motion::level())
-                            {
-                                return dot.into_any_element();
+                        // A line of a message, which is what it turns into.
+                        .h((metrics.text_message() * MESSAGE_LEADING).round())
+                        .map(|el| {
+                            if recording {
+                                el.gap(metrics.space_md())
+                                    .child(
+                                        gpui_component::Icon::from(ProductIcon::Mic)
+                                            .size(metrics.icon_small())
+                                            .text_color(ink),
+                                    )
+                                    .child(recording_bars(ink, still, metrics))
+                            } else {
+                                el.child(typing_dots(ink, still, metrics))
                             }
-                            dot.relative()
-                                .with_animation(
-                                    ("typing-wave", i as usize),
-                                    gpui::Animation::new(std::time::Duration::from_millis(1050))
-                                        .repeat_synced()
-                                        .with_max_fps(30.),
-                                    move |dot, t| {
-                                        let lift = ((t - i as f32 * 0.14) * std::f32::consts::TAU)
-                                            .sin()
-                                            .max(0.);
-                                        dot.top(-metrics.space_xs() * lift)
-                                            .opacity(0.58 + 0.42 * lift)
-                                    },
-                                )
-                                .into_any_element()
-                        })),
+                        }),
                 ),
+        );
+    // The row is as wide as the timeline, what answers the pointer is not.
+    div()
+        .w_full()
+        .flex()
+        .pt(if meets_above {
+            metrics.bubble_gap_grouped()
+        } else {
+            metrics.bubble_gap_authored()
+        })
+        .child(row)
+}
+
+/// One turn of the dots and of the bars.
+const TYPING_TURN: std::time::Duration = std::time::Duration::from_millis(1200);
+
+fn typing_turn() -> gpui::Animation {
+    gpui::Animation::new(TYPING_TURN)
+        .repeat_synced()
+        .with_max_fps(30.)
+}
+
+fn typing_dots(ink: gpui::Hsla, still: bool, metrics: Metrics) -> impl IntoElement + use<> {
+    use gpui::AnimationExt as _;
+    div()
+        .flex()
+        .items_center()
+        .gap(metrics.space_xs() * 1.25)
+        .children((0..3).map(move |i| {
+            let dot = div().size(metrics.space_sm()).rounded_full().bg(ink);
+            if still {
+                return dot.into_any_element();
+            }
+            dot.relative()
+                .with_animation(("typing-wave", i as usize), typing_turn(), move |dot, t| {
+                    let lift = ((t - i as f32 * 0.12) * std::f32::consts::TAU)
+                        .sin()
+                        .max(0.);
+                    dot.top(-metrics.space_xs() * lift)
+                        .opacity(0.58 + 0.42 * lift)
+                })
+                .into_any_element()
+        }))
+}
+
+/// How tall each bar gets, and where in the turn it starts.
+const RECORDING_BARS: [(f32, f32); 7] = [
+    (0.6, 0.08),
+    (1.0, 0.52),
+    (0.45, 0.25),
+    (0.9, 0.71),
+    (0.55, 0.38),
+    (0.95, 0.83),
+    (0.4, 0.17),
+];
+
+fn recording_bars(ink: gpui::Hsla, still: bool, metrics: Metrics) -> impl IntoElement + use<> {
+    use gpui::AnimationExt as _;
+    let tallest = metrics.icon_small() * 1.25;
+    let width = metrics.space_xxs() * 1.5;
+    div()
+        .flex()
+        .items_center()
+        .h(tallest)
+        .gap(metrics.space_xxs() * 1.5)
+        .children(
+            RECORDING_BARS
+                .into_iter()
+                .enumerate()
+                .map(move |(i, (peak, start))| {
+                    let bar = div().w(width).rounded_full().bg(ink);
+                    if still {
+                        return bar.h(tallest * peak).into_any_element();
+                    }
+                    bar.with_animation(("recording-bar", i), typing_turn(), move |bar, t| {
+                        let swell = 0.5 - 0.5 * ((t + start) * std::f32::consts::TAU).cos();
+                        bar.h(tallest * (0.25 + (peak - 0.25) * swell))
+                    })
+                    .into_any_element()
+                }),
         )
 }
 

@@ -210,6 +210,12 @@ impl ChatMessage {
             && (self.is_from_me || bare_address(&self.sender) == bare_address(&other.sender))
     }
 
+    /// Whether somebody else wrote this, from any device of `jid`.
+    #[must_use]
+    pub fn is_written_by(&self, jid: &str) -> bool {
+        !self.is_from_me && bare_address(&self.sender) == bare_address(jid)
+    }
+
     /// What to draw for whoever wrote this: the name somebody has for them,
     /// or the number if nobody has one yet.
     ///
