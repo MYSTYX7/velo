@@ -176,6 +176,10 @@ impl DownloadableMedia {
     }
 }
 
+/// The most bytes a document's page picture may have, the limit every inline
+/// preview has on its way to another process.
+pub const MAX_PAGE_PICTURE_BYTES: usize = 256 * 1024;
+
 /// Media content attached to a message
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaContent {
@@ -198,6 +202,14 @@ pub struct MediaContent {
     /// `media_bytes_only_leave_the_frame_once_a_key_names_them` does.
     #[serde(skip)]
     pub data: Arc<Vec<u8>>,
+    /// The small picture of a document's first page that came with it.
+    ///
+    /// Beside [`data`](Self::data) and never in it: `data` of a document is
+    /// the file, and whatever saves, copies, forwards or opens a file reads
+    /// `data`. It crosses to another process under
+    /// [`preview_cache_key`](Self::preview_cache_key).
+    #[serde(skip)]
+    pub page_picture: Option<Arc<Vec<u8>>>,
     /// Where the daemon's media cache holds [`data`](Self::data).
     ///
     /// Set by the daemon as it hands the message to another process, and
@@ -315,6 +327,7 @@ impl MediaContent {
         Self {
             media_type,
             data,
+            page_picture: None,
             cache_key: None,
             preview_cache_key: None,
             preview_downloadable: None,
@@ -404,6 +417,15 @@ impl MediaContent {
         }
     }
 
+    /// The picture of a document's first page, where the envelope had one of
+    /// a sensible size.
+    pub fn with_page_picture(mut self, jpeg: Option<Vec<u8>>) -> Self {
+        self.page_picture = jpeg
+            .filter(|jpeg| !jpeg.is_empty() && jpeg.len() <= MAX_PAGE_PICTURE_BYTES)
+            .map(Arc::new);
+        self
+    }
+
     /// Pixel dimensions, where the envelope gave them.
     pub fn with_size(mut self, width: Option<u32>, height: Option<u32>) -> Self {
         self.width = width;
@@ -490,7 +512,10 @@ impl MediaContent {
         self.data = bytes;
         self.data_is_preview = false;
         self.data_is_server_preview = false;
-        self.preview_cache_key = None;
+        // A document's names its page picture, which the file does not replace.
+        if self.media_type != MediaType::Document {
+            self.preview_cache_key = None;
+        }
         if let Some(downloadable) = &self.downloadable {
             self.mime_type = downloadable.mime_type.clone();
         }

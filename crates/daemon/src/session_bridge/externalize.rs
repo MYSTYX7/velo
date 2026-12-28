@@ -81,6 +81,16 @@ fn cache_media(
     media.preview_cache_key = None;
     let local_key = local_media_key(message_id, media);
     let key = account_media.key(&local_key);
+    let preview_key = format!("d-preview-{local_key}");
+
+    // A document's page picture has its own name whatever happens to the file
+    // below, so that it can never be read as the file.
+    if let Some(picture) = &media.page_picture {
+        match account_media.put_since(cache_epoch, &preview_key, picture) {
+            Ok(key) => media.preview_cache_key = Some(key),
+            Err(e) => log::warn!("could not transfer a page picture: {e}"),
+        }
+    }
 
     // Only the real thing is cached. A fallback thumbnail written under the
     // message's key would take the place of the full image already there —
@@ -121,7 +131,6 @@ fn cache_media(
         // that can never satisfy a full-media lookup. Oversized inline data
         // stays a download placeholder rather than consuming a frame budget.
         if media.data_is_preview && !media.data.is_empty() && media.data.len() <= 256 * 1024 {
-            let preview_key = format!("d-preview-{local_key}");
             match account_media.put_since(cache_epoch, &preview_key, &media.data) {
                 Ok(key) => media.preview_cache_key = Some(key),
                 Err(e) => log::warn!("could not transfer inline media preview: {e}"),
@@ -158,6 +167,32 @@ fn local_media_key(message_id: &str, media: &MediaContent) -> String {
 mod tests {
     use super::*;
     use velo_core::DownloadableMedia;
+
+    #[test]
+    fn a_page_picture_travels_beside_the_file_and_never_as_it() {
+        let cache = AccountMedia::new(velo_core::AccountId::new(733).unwrap());
+        let id = format!("page-{}", std::process::id());
+        let document = MediaContent::document("application/pdf".into(), Some("Plan.pdf".into()))
+            .with_page_picture(Some(vec![1, 2, 3]));
+        let file_key = cache.key(&local_media_key(&id, &document));
+
+        let mut sent = Some(document.clone());
+        cache_media(&cache, cache.epoch(), &id, &mut sent);
+        let first = sent.unwrap();
+        assert!(first.cache_key.is_none(), "there is no file yet");
+        assert!(!cache.has(&file_key));
+        let picture_key = first.preview_cache_key.expect("the picture has a name");
+        assert_ne!(picture_key, file_key);
+
+        cache
+            .put_owned(&local_media_key(&id, &document), vec![9; 8])
+            .unwrap();
+        let mut again = Some(document);
+        cache_media(&cache, cache.epoch(), &id, &mut again);
+        let again = again.unwrap();
+        assert_eq!(again.cache_key.as_ref(), Some(&file_key));
+        assert_eq!(again.preview_cache_key.as_ref(), Some(&picture_key));
+    }
 
     #[test]
     fn an_inline_channel_fallback_crosses_the_wire_without_poisoning_the_original() {

@@ -36,6 +36,15 @@ struct Target {
 impl Target {
     fn reference(message: &ChatMessage) -> Option<(&String, bool)> {
         let media = message.media.as_ref()?;
+        // A document's page picture comes first: it is small, and it is what
+        // the tile shows.
+        if media.media_type == velo_core::MediaType::Document
+            && media.page_picture.is_none()
+            && !crate::labs::hidden_by_delete(message)
+            && let Some(key) = &media.preview_cache_key
+        {
+            return Some((key, true));
+        }
         if crate::labs::hidden_by_delete(message)
             || (!media.data.is_empty() && !media.data_is_preview)
         {
@@ -46,7 +55,8 @@ impl Target {
             .as_ref()
             .map(|key| (key, false))
             .or_else(|| {
-                media.data.is_empty().then_some(())?;
+                (media.data.is_empty() && media.media_type != velo_core::MediaType::Document)
+                    .then_some(())?;
                 media.preview_cache_key.as_ref().map(|key| (key, true))
             })
     }
@@ -360,7 +370,11 @@ impl WhatsAppApp {
                                 .expect("recipient checked immediately above");
                             if recipient.preview {
                                 media.preview_cache_key = None;
-                                media.data = Arc::clone(&bytes);
+                                if media.media_type == velo_core::MediaType::Document {
+                                    media.page_picture = Some(Arc::clone(&bytes));
+                                } else {
+                                    media.data = Arc::clone(&bytes);
+                                }
                             } else {
                                 media.cache_key = None;
                                 media.adopt_full_bytes(Arc::clone(&bytes));
@@ -388,6 +402,15 @@ impl WhatsAppApp {
                             app.invalidate_message_cache(&target.jid, cx);
                         }
                         app.sweep_retained_media_keeping(Some(&target.id), cx);
+                    } else if target.preview
+                        && target.expected.media_type == velo_core::MediaType::Document
+                        && let Some(media) = app
+                            .find_chat_mut(&target.jid)
+                            .and_then(|chat| chat.messages.iter_mut().find(|m| m.id == target.id))
+                            .and_then(|message| message.media.as_mut())
+                    {
+                        // Without its picture the file itself is still to be read.
+                        media.preview_cache_key = None;
                     }
                     // Opening Status is also the request to fetch full media.
                     // Resume its existing behavior after the cache-only attempt.
