@@ -44,12 +44,51 @@ impl State {
     }
 }
 
+/// The line that goes with a file: as WhatsApp needs it, whom it tags, and
+/// as people read it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Caption {
+    wire: String,
+    mentions: velo_core::OutgoingMentions,
+    shown: velo_core::MentionedText,
+}
+
+impl Caption {
+    pub(crate) fn new(
+        wire: &str,
+        mentions: &velo_core::OutgoingMentions,
+        shown: &velo_core::MentionedText,
+    ) -> Self {
+        Self {
+            wire: wire.trim_end().to_owned(),
+            mentions: mentions.clone(),
+            shown: velo_core::MentionedText {
+                text: shown.text.trim_end().to_owned(),
+                mentions: shown.mentions.clone(),
+            },
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn plain(text: &str) -> Self {
+        let shown = velo_core::MentionedText {
+            text: text.to_owned(),
+            mentions: None,
+        };
+        Self::new(text, &Default::default(), &shown)
+    }
+
+    fn line(&self) -> Option<String> {
+        Some(self.wire.clone()).filter(|text| !text.is_empty())
+    }
+}
+
 pub(super) struct Attempt {
     jid: String,
     local: String,
     message: String,
     file: Arc<Picked>,
-    caption: Option<String>,
+    caption: Caption,
     quote: Option<QuotedMessage>,
     edit: PhotoEdit,
     quality: PhotoQuality,
@@ -64,7 +103,7 @@ impl Attempt {
     fn echo(&self) -> ChatMessage {
         let mut message = ChatMessage::new_outgoing_with_media(
             self.local.clone(),
-            self.caption.clone().unwrap_or_default(),
+            self.caption.shown.text.clone(),
             match self.file.kind {
                 velo_core::OutgoingMedia::Image => velo_core::MediaContent::image(
                     Arc::default(),
@@ -80,6 +119,7 @@ impl Attempt {
                 kind => super::attaching::echo_of(&self.file, kind),
             },
         );
+        message.mentions.clone_from(&self.caption.shown.mentions);
         message.quoted = self.quote.clone();
         message
     }
@@ -157,17 +197,24 @@ impl Queue {
     }
 }
 
+#[cfg(test)]
+impl Queue {
+    /// Whom the line of each file tags.
+    pub(super) fn tagged(&self) -> Vec<velo_core::OutgoingMentions> {
+        self.0.iter().map(|a| a.caption.mentions.clone()).collect()
+    }
+}
+
 impl WhatsAppApp {
     pub(super) fn queue_files(
         &mut self,
         jid: String,
         reply: Option<ReplyDraft>,
         waiting: crate::components::WaitingFiles,
-        caption: Option<String>,
+        mut caption: Caption,
         cx: &mut Context<Self>,
     ) {
         let mut quote = self.take_reply_draft(reply, cx);
-        let mut caption = caption;
         let mut drawn = false;
         for file in waiting.files {
             let local = Self::next_local_id("local_media");
@@ -176,7 +223,7 @@ impl WhatsAppApp {
                 message: local.clone(),
                 local,
                 file: file.file,
-                caption: caption.take(),
+                caption: std::mem::take(&mut caption),
                 quote: quote.take(),
                 edit: file.edit,
                 quality: waiting.quality,
@@ -189,7 +236,7 @@ impl WhatsAppApp {
             #[cfg(test)]
             {
                 self.attachment_attempts
-                    .push(((*attempt.file).clone(), attempt.caption.clone()));
+                    .push(((*attempt.file).clone(), attempt.caption.line()));
                 self.attachment_edits.push((jid.clone(), attempt.edit));
             }
             drawn |= self.add_message_to_chat(&jid, attempt.echo(), cx);
@@ -225,7 +272,8 @@ impl WhatsAppApp {
                     kind: file.kind,
                     mime_type: file.mime_type,
                     file_name: file.file_name,
-                    caption: a.caption.clone(),
+                    caption: a.caption.line(),
+                    mentions: a.caption.mentions.clone(),
                 },
                 a.local.clone(),
                 a.quote.clone(),
@@ -474,7 +522,7 @@ mod tests {
                         "text/plain".into(),
                         vec![0],
                     )),
-                    caption: None,
+                    caption: Caption::default(),
                     quote: None,
                     edit: PhotoEdit::default(),
                     quality: PhotoQuality::default(),
@@ -522,7 +570,7 @@ mod tests {
                 app.uploads = queue(1);
                 let a = &mut app.uploads.0[0];
                 a.jid = "peer@example.invalid".into();
-                a.caption = Some("caption".into());
+                a.caption = Caption::plain("caption");
                 a.state = State::Failed;
                 app.change_upload("0", true, cx);
                 let id = app.uploads.0[0].local.clone();
@@ -531,7 +579,7 @@ mod tests {
                 app.upload_changed("0", UploadPhase::Cancelled, cx);
                 app.change_upload("0", true, cx);
                 assert_eq!(app.uploads.0.len(), 1);
-                assert_eq!(app.uploads.0[0].caption.as_deref(), Some("caption"));
+                assert_eq!(app.uploads.0[0].caption.line().as_deref(), Some("caption"));
                 app.change_upload(&id, false, cx);
                 assert!(app.uploads.0.is_empty());
             })

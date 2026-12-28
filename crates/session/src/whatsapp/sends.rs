@@ -264,6 +264,7 @@ impl WhatsAppClient {
                 mime_type: mime,
                 file_name,
                 caption,
+                mentions: Default::default(),
             };
 
             let (shape, mut file) =

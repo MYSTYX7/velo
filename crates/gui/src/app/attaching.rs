@@ -278,6 +278,7 @@ impl WhatsAppApp {
                 mime_type: file.mime_type,
                 file_name: file.file_name,
                 caption: caption.clone(),
+                mentions: Default::default(),
             },
             local_id.clone(),
             quoted.clone(),

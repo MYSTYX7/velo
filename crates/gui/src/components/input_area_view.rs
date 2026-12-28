@@ -60,7 +60,11 @@ pub enum InputAreaEvent {
     ScheduleText(String),
     /// Send the files waiting here, with the text as their caption. The text
     /// stays until the parent has taken them.
-    SendFiles(String),
+    SendFiles(
+        String,
+        velo_core::OutgoingMentions,
+        velo_core::MentionedText,
+    ),
     /// Ask the parent to paste clipboard media after it reserves the
     /// incoming-file slot.
     PasteMedia(gpui::ClipboardItem),
@@ -554,15 +558,15 @@ impl InputAreaView {
             text = expansion.to_string();
         }
         let display = self.shown_mentions(&text, cx);
-        if files {
-            cx.emit(InputAreaEvent::SendFiles(display.text));
-            return;
-        }
         let mentions = if self.editing {
             Default::default()
         } else {
             self.encode_mentions(&mut text, cx)
         };
+        if files {
+            cx.emit(InputAreaEvent::SendFiles(text, mentions, display));
+            return;
+        }
         let preview = self.take_link_preview(&text).filter(|_| !self.editing);
         self.dismiss_mentions(cx);
         self.quick_matches.clear();

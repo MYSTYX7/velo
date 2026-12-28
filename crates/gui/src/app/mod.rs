@@ -4625,8 +4625,8 @@ impl WhatsAppApp {
                     self.send_quoted(text, quoted, mentions.clone(), display, preview, cx);
                 }
             }
-            InputAreaEvent::SendFiles(caption) => {
-                if self.send_waiting_files(caption, cx)
+            InputAreaEvent::SendFiles(text, mentions, shown) => {
+                if self.send_waiting_files(uploads::Caption::new(text, mentions, shown), cx)
                     && let Some(input) = self.input_area.clone()
                 {
                     input.update(cx, |view, cx| view.clear_text(window, cx));

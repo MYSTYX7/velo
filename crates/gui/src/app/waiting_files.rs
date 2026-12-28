@@ -4,6 +4,7 @@
 //! chat leaves it there, and Send only ever takes what waits in the open
 //! one.
 
+use super::uploads::Caption;
 use super::*;
 use crate::components::photo_edit::{CropArea, CropHandle, CropShape, PhotoEdit, PhotoQuality};
 use crate::components::{
@@ -247,7 +248,7 @@ impl WhatsAppApp {
 
     /// Send what waits in the open chat. Answers whether it was handed over;
     /// if not, it all stays where it is.
-    pub(crate) fn send_waiting_files(&mut self, caption: &str, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn send_waiting_files(&mut self, caption: Caption, cx: &mut Context<Self>) -> bool {
         if self.edit_draft.is_some() {
             return false;
         }
@@ -274,7 +275,6 @@ impl WhatsAppApp {
             return false;
         };
         self.photo_quality = waiting.quality;
-        let caption = Some(caption.trim().to_owned()).filter(|text| !text.is_empty());
         let reply = self.reply_to.clone();
         self.waiting_files_changed(cx);
         self.queue_files(jid, reply, waiting, caption, cx);
@@ -788,6 +788,73 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_tag_in_the_line_under_files_tags_the_person(cx: &mut TestAppContext) {
+        const WALK: &str = "walk@g.us";
+        let (mut cx, app) = waiting(cx, &["clip.mp4", "b.png"]);
+        app.update(&mut cx, |app, cx| {
+            let mut group = Chat::new(WALK.into());
+            group.is_group = true;
+            app.chats.push(Arc::new(group));
+            app.invalidate_chat_cache();
+            app.group_rosters.insert(
+                WALK.into(),
+                velo_core::GroupRoster {
+                    jid: WALK.into(),
+                    members: vec![velo_core::GroupMember {
+                        jid: "559900000002@s.whatsapp.net".into(),
+                        name: Some("Ana Maria".into()),
+                        phone: None,
+                        is_admin: false,
+                        is_self: false,
+                    }],
+                    posting_known: true,
+                    posting_blocked: None,
+                    details: None,
+                },
+            );
+            app.add_waiting_files(WALK.into(), None, chosen(&["clip.mp4", "b.png"]), cx);
+        });
+        open(&mut cx, &app, WALK);
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.sync_composer_mentions(cx);
+                let input = app.input_area().unwrap();
+                input.update(cx, |input, cx| input.swap_text("@Ana Ma", window, cx));
+            })
+        });
+        settle(&mut cx);
+        // The first picks the name, the second sends.
+        cx.simulate_keystrokes("enter l o o k enter");
+        settle(&mut cx);
+        cx.read(|cx| {
+            let app = app.read(cx);
+            assert_eq!(
+                sent(app),
+                [
+                    (
+                        WALK.into(),
+                        "clip.mp4".into(),
+                        Some("@559900000002 look".into())
+                    ),
+                    (WALK.into(), "b.png".into(), None),
+                ]
+            );
+            let tagged = app.uploads.tagged();
+            assert_eq!(tagged[0].members, ["559900000002@s.whatsapp.net"]);
+            assert!(tagged[1].is_empty());
+            let chat = app.find_chat(WALK).unwrap();
+            let bubble = chat
+                .messages
+                .iter()
+                .find(|message| !message.content.is_empty())
+                .unwrap();
+            assert_eq!(bubble.content, "@Ana Maria look", "read with the name");
+            let tags = bubble.mentions.as_ref().unwrap();
+            assert_eq!((tags.len(), tags[0].clone()), (1, 0..10));
+        });
+    }
+
+    #[gpui::test]
     fn files_and_their_caption_stay_with_their_chat(cx: &mut TestAppContext) {
         let (mut cx, app) = waiting(cx, &["a.png", "b.txt"]);
         cx.simulate_keystrokes("m i n e");
@@ -829,7 +896,7 @@ mod tests {
             app.finish_attaching(jid, reply, epoch, Ok(chosen(&["a.png"])), cx);
             assert_eq!(names(app, PEER), ["a.png"]);
             assert!(names(app, OTHER).is_empty());
-            assert!(!app.send_waiting_files("", cx));
+            assert!(!app.send_waiting_files(Caption::default(), cx));
             assert!(sent(app).is_empty());
             assert_eq!(app.unsent_label(PEER), Some(crate::tr!(Photo)));
         });
@@ -899,7 +966,7 @@ mod tests {
             assert_eq!(size(app, 2), (40, 40));
             app.rotate_waiting_photo(ids[2], cx);
             app.remove_waiting_file(ids[0], cx);
-            assert!(app.send_waiting_files("", cx));
+            assert!(app.send_waiting_files(Caption::default(), cx));
             let edits = app
                 .attachment_edits
                 .iter()
@@ -1038,7 +1105,7 @@ mod tests {
         cx.simulate_keystrokes("k e e p");
         app.update(&mut cx, |app, cx| {
             app.app_state = AppState::Offline;
-            assert!(!app.send_waiting_files("keep", cx));
+            assert!(!app.send_waiting_files(Caption::plain("keep"), cx));
             cx.notify();
         });
         settle(&mut cx);
@@ -1071,7 +1138,7 @@ mod tests {
         open(&mut cx, &app, PEER);
         app.update(&mut cx, |app, cx| {
             assert_eq!(app.reply_to.as_ref().unwrap().message_id, "ASKED");
-            assert!(app.send_waiting_files("", cx));
+            assert!(app.send_waiting_files(Caption::default(), cx));
             assert!(app.reply_to.is_none(), "answered once");
             let last = app.chats[0].messages.last().unwrap();
             assert_eq!(last.quoted.as_ref().unwrap().message_id, "ASKED");

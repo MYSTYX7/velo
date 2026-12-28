@@ -2221,6 +2221,7 @@ impl Bridge {
                 mime_type,
                 file_name,
                 caption,
+                mentions,
                 local_id,
                 quoted,
             }) => {
@@ -2284,6 +2285,7 @@ impl Bridge {
                             mime_type,
                             file_name,
                             caption,
+                            mentions,
                         },
                         document,
                         id,
@@ -3349,6 +3351,7 @@ mod tests {
             mime_type: "image/jpeg".to_string(),
             file_name: "foto.jpg".to_string(),
             caption: None,
+            mentions: Default::default(),
             local_id: Some("local-1".to_string()),
             quoted: None,
         })
