@@ -50,6 +50,7 @@ use reactions::{
 
 use sender_device::render_sender_device;
 
+use crate::app::message_menu::{Command, MenuEntry};
 use crate::app::{
     BubbleIds, CopyMessage, DeleteMessage, DownloadMessage, EditMessage, OpenMessageLink,
     ReplyToMessage, RetryMessage, SelectMessage, ToggleStarredMessage, WhatsAppApp,
@@ -296,7 +297,9 @@ pub fn render_message_bubble(
     );
 
     #[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
-    if message_id == "review-0-5" && std::env::var_os("VELO_REVIEW_MENU").is_some() {
+    if std::env::var_os("VELO_REVIEW_MENU").is_some()
+        && message_id == crate::app::message_menu::review_message()
+    {
         crate::app::message_menu::REVIEW_MENU
             .with_borrow_mut(|slot| *slot = Some(menu_builder.clone()));
     }
@@ -1010,6 +1013,7 @@ fn can_copy(message: &ChatMessage, saved: bool) -> bool {
 }
 
 /// The commands for one message: the bubble's own, or one photo's in an album.
+/// They are read when the menu is asked for, not on every frame of the row.
 fn message_menu(
     message: &Arc<ChatMessage>,
     chat_jid: &SharedString,
@@ -1017,282 +1021,250 @@ fn message_menu(
     saved: bool,
     pinned: bool,
 ) -> crate::app::message_menu::MenuBuilder {
-    let menu_failed = message.resend().is_some();
+    let message = Arc::clone(message);
+    let jid = chat_jid.clone();
+    Rc::new(move |window, cx| {
+        let selection = gpui_base::TextSelection::selected_text(window, cx);
+        message_commands(&message, &jid, &links, saved, pinned, selection)
+    })
+}
+
+/// Every command `message` has now, in the order the list shows them. Which
+/// of them go in the row of icons is `message_menu::Sorted`'s to say.
+fn message_commands(
+    message: &ChatMessage,
+    jid: &SharedString,
+    links: &[SharedString],
+    saved: bool,
+    pinned: bool,
+    selection: String,
+) -> Vec<MenuEntry> {
     let now_ms = wacore::time::now_millis();
-    let menu_delete_for_me = can_delete_sent(message, false, now_ms);
+    let id: SharedString = message.id.clone().into();
+    let channel = jid.ends_with("@newsletter");
+    let hidden = crate::labs::hidden_by_delete(message);
+    let has_media = message.media.is_some() && !hidden;
+    let sent = !message.is_from_me || message.status.has_left_this_device();
     // Anything with content that has reached the store: not a deleted
     // placeholder, not a system line, not ours still on its way out.
-    let menu_forwardable = !message.revoked
-        && message.system.is_none()
-        && (!message.is_from_me || message.status.has_left_this_device());
-    let menu_delete_for_everyone = can_delete_sent(message, true, now_ms);
-    // Our own sent messages, once the server has them: before that there is
-    // nothing to have been delivered. A channel post has no receipts at all.
-    let menu_info = message.is_from_me
-        && !message.revoked
-        && message.status.has_left_this_device()
-        && !chat_jid.ends_with("@newsletter");
-    let menu_has_media = message.media.is_some() && !crate::labs::hidden_by_delete(message);
-    let menu_can_copy = can_copy(message, saved);
-    // Download is offered only while there is a file to fetch: a text
-    // message has none, and one already saved has nothing left to fetch.
-    let menu_download = menu_has_media && !saved;
-    // A channel says how many reacted and not who.
-    let menu_reactions = !message.reactions.is_empty() && !chat_jid.ends_with("@newsletter");
-    // The list is built when the row is right-clicked rather than here: the
-    // card is drawn at window level, so it can float above the timeline with
-    // the reaction pill on a card of its own above it. Everything the list
-    // needs is read off the row now, because the builder outlives this call.
-    let id = message.id.clone();
-    let jid = chat_jid.clone();
-    let message = Arc::clone(message);
-    Rc::new(move |mut menu, window, cx| {
-        let danger = cx.theme().danger;
-        if menu_info {
-            menu = menu.menu_with_icon(
-                crate::tr!(MessageInfoTitle),
-                Icon::new(IconName::Info),
-                Box::new(crate::app::message_info::ShowMessageInfo {
-                    jid: jid.clone(),
-                    id: id.clone().into(),
-                }),
-            );
-        }
-        menu = menu.menu_with_icon(
-            crate::tr!(Reply),
-            Icon::from(ProductIcon::Reply),
-            Box::new(ReplyToMessage {
-                id: id.clone().into(),
-            }),
-        );
-        let selection = gpui_base::TextSelection::selected_text(window, cx);
-        if !selection.is_empty() && !crate::labs::hidden_by_delete(&message) {
-            menu = menu.menu_with_icon(
-                "Copy selection",
-                Icon::new(IconName::Copy),
-                Box::new(crate::app::CopyLiteral {
-                    text: selection.into(),
-                }),
-            );
-        }
-        // Copy covers the picture and the file as well as the words,
-        // and says which it is offering. With nothing in hand to copy
-        // the entry stays, greyed, the way WhatsApp leaves it.
-        menu = menu.menu_with_icon_and_disabled(
-            if menu_has_media {
+    let forwardable = !message.revoked && message.system.is_none() && sent;
+    let mut entries = vec![MenuEntry::new(
+        Command::Reply,
+        crate::tr!(Reply),
+        ProductIcon::Reply,
+        ReplyToMessage { id: id.clone() },
+    )];
+    // A picture or a file is copied as well as words, and the name says which.
+    if can_copy(message, saved) {
+        entries.push(MenuEntry::new(
+            Command::Copy,
+            if has_media {
                 crate::tr!(Copy)
             } else {
                 crate::tr!(CopyText)
             },
-            Icon::new(IconName::Copy),
-            Box::new(CopyMessage {
+            IconName::Copy,
+            CopyMessage {
                 jid: jid.clone(),
-                id: id.clone().into(),
-            }),
-            !menu_can_copy,
-        );
-        if menu_has_media
-            && let Some(text) = crate::components::media_viewer::caption_text(&message)
-        {
-            menu = menu.menu_with_icon(
-                crate::tr!(CopyCaption),
-                Icon::new(IconName::Copy),
-                Box::new(crate::app::CopyLiteral {
-                    text: text.to_owned().into(),
-                }),
-            );
-        }
-        if crate::app::editing::can_edit_text(&message, wacore::time::now_millis()) {
-            menu = menu.menu_with_icon(
-                crate::tr!(Edit),
-                Icon::from(ProductIcon::Pencil),
-                Box::new(EditMessage {
-                    id: id.clone().into(),
-                }),
-            );
-        }
-        if menu_forwardable {
-            menu = menu.menu_with_icon(
-                crate::tr!(Forward),
-                Icon::from(ProductIcon::Forward),
-                Box::new(crate::app::forward::ForwardMessage {
-                    jid: jid.clone(),
-                    id: id.clone().into(),
-                }),
-            );
-        }
-        if menu_reactions {
-            menu = menu.menu_with_icon(
-                crate::tr!(Reactions),
-                Icon::from(ProductIcon::Smile),
-                Box::new(crate::app::reactors::ShowReactors {
-                    jid: jid.clone(),
-                    id: id.clone().into(),
-                }),
-            );
-        }
-        menu = menu.separator();
-        if !message.revoked
-            && menu_forwardable
-            && !jid.ends_with("@newsletter")
-            && !jid.ends_with("@broadcast")
-        {
-            use crate::app::message_pins::SetPin;
-            use velo_core::MessagePinPeriod;
-
-            let id: gpui::SharedString = id.clone().into();
-            if pinned {
-                menu = menu.menu_with_icon(
-                    crate::tr!(Unpin),
-                    Icon::from(ProductIcon::Pin),
-                    Box::new(SetPin {
-                        jid: jid.clone(),
-                        id,
-                        period: None,
-                    }),
-                );
-            } else {
-                let jid = jid.clone();
-                menu = menu.submenu_with_icon(
-                    Some(Icon::from(ProductIcon::Pin)),
-                    crate::tr!(Pin),
-                    window,
-                    cx,
-                    move |submenu, _, _| {
-                        [
-                            (crate::tr!(PinFor24Hours), MessagePinPeriod::Hours24),
-                            (crate::tr!(PinFor7Days), MessagePinPeriod::Days7),
-                            (crate::tr!(PinFor30Days), MessagePinPeriod::Days30),
-                        ]
-                        .into_iter()
-                        .fold(submenu, |submenu, (label, period)| {
-                            submenu.menu(
-                                label,
-                                Box::new(SetPin {
-                                    jid: jid.clone(),
-                                    id: id.clone(),
-                                    period: Some(period),
-                                }),
-                            )
-                        })
-                    },
-                );
-            }
-        }
-        if menu_forwardable {
-            menu = menu.menu_with_icon(
-                if message.starred {
-                    crate::tr!(Unstar)
-                } else {
-                    crate::tr!(Star)
-                },
-                Icon::new(IconName::Star),
-                Box::new(ToggleStarredMessage {
-                    jid: jid.clone(),
-                    id: id.clone().into(),
-                }),
-            );
-        }
-        if !message.revoked && message.system.is_none() {
-            menu = menu.menu_with_icon(
-                crate::tr!(Select),
-                Icon::from(ProductIcon::SelectBox),
-                Box::new(SelectMessage {
-                    jid: jid.clone(),
-                    id: id.clone().into(),
-                }),
-            );
-        }
-        if menu_download {
-            menu = menu.menu_with_icon(
-                crate::tr!(Download),
-                Icon::from(ProductIcon::Download),
-                Box::new(DownloadMessage {
-                    id: id.clone().into(),
-                }),
-            );
-        }
-        menu = menu.submenu_with_icon(
-            Some(Icon::new(IconName::Bell)),
-            crate::tr!(RemindMe),
-            window,
-            cx,
-            {
-                let jid = jid.clone();
-                let id: gpui::SharedString = id.clone().into();
-                move |submenu, _, _| {
-                    use crate::app::reminders::{RemindMe, RemindWhen};
-                    [
-                        RemindWhen::InFifteenMinutes,
-                        RemindWhen::InAnHour,
-                        RemindWhen::TomorrowMorning,
-                        RemindWhen::TomorrowEvening,
-                    ]
-                    .into_iter()
-                    .fold(submenu, |submenu, when| {
-                        submenu.menu(
-                            when.label(),
-                            Box::new(RemindMe {
-                                jid: jid.clone(),
-                                id: id.clone(),
-                                when,
-                            }),
-                        )
-                    })
-                }
+                id: id.clone(),
             },
-        );
-        // One command per address, naming what it opens: the inline
-        // ranges answer only the pointer, and a menu item is activatable
-        // once the menu is open, which those ranges never are.
-        if !links.is_empty() {
-            menu = menu.separator();
-        }
-        for target in links.iter() {
-            menu = menu
-                .menu_with_icon(
-                    crate::tr!(open_target, target),
-                    Icon::new(IconName::ExternalLink),
-                    Box::new(OpenMessageLink {
-                        url: target.clone(),
-                    }),
-                )
-                .menu_with_icon(
-                    if links.len() == 1 {
-                        crate::tr!(CopyLink).to_owned()
-                    } else {
-                        format!("{} · {target}", crate::tr!(CopyLink))
-                    },
-                    Icon::new(IconName::Copy),
-                    Box::new(crate::app::CopyLiteral {
-                        text: target.clone(),
-                    }),
-                );
-        }
-        // One Delete line: whether "for everyone" is on offer is the
-        // confirmation's question, answered there from the same rules.
-        if menu_delete_for_me || menu_delete_for_everyone {
-            menu = menu.separator().menu_with_icon(
-                crate::tr!(Delete),
-                Icon::from(ProductIcon::Trash).text_color(danger),
-                Box::new(DeleteMessage {
-                    jid: jid.clone(),
-                    id: id.clone().into(),
-                }),
-            );
-        }
-        if menu_failed {
-            menu.separator().menu_with_icon(
-                crate::tr!(SendAgain),
-                Icon::from(ProductIcon::RotateCw),
-                Box::new(RetryMessage {
-                    id: id.clone().into(),
-                }),
-            )
+        ));
+    }
+    if crate::app::editing::can_edit_text(message, now_ms) {
+        entries.push(MenuEntry::new(
+            Command::Edit,
+            crate::tr!(Edit),
+            ProductIcon::Pencil,
+            EditMessage { id: id.clone() },
+        ));
+    }
+    if forwardable {
+        entries.push(MenuEntry::new(
+            Command::Forward,
+            crate::tr!(Forward),
+            ProductIcon::Forward,
+            crate::app::forward::ForwardMessage {
+                jid: jid.clone(),
+                id: id.clone(),
+            },
+        ));
+    }
+    // Our own sent messages, once the server has them: before that there is
+    // nothing to have been delivered. A channel post has no receipts at all.
+    if message.is_from_me && !message.revoked && sent && !channel {
+        entries.push(MenuEntry::new(
+            Command::Info,
+            crate::tr!(MessageInfoTitle),
+            IconName::Info,
+            crate::app::message_info::ShowMessageInfo {
+                jid: jid.clone(),
+                id: id.clone(),
+            },
+        ));
+    }
+    if !selection.is_empty() && !hidden {
+        entries.push(MenuEntry::new(
+            Command::CopySelection,
+            crate::tr!(CopySelection),
+            IconName::Copy,
+            crate::app::CopyLiteral {
+                text: selection.into(),
+            },
+        ));
+    }
+    if has_media && let Some(text) = crate::components::media_viewer::caption_text(message) {
+        entries.push(MenuEntry::new(
+            Command::CopyCaption,
+            crate::tr!(CopyCaption),
+            IconName::Copy,
+            crate::app::CopyLiteral {
+                text: text.to_owned().into(),
+            },
+        ));
+    }
+    // Only while there is a file to fetch: a text message has none, and one
+    // already saved has nothing left to fetch.
+    if has_media && !saved {
+        entries.push(MenuEntry::new(
+            Command::Download,
+            crate::tr!(Download),
+            ProductIcon::Download,
+            DownloadMessage { id: id.clone() },
+        ));
+    }
+    // A channel says how many reacted and not who.
+    if !message.reactions.is_empty() && !channel {
+        entries.push(MenuEntry::new(
+            Command::Reactions,
+            crate::tr!(Reactions),
+            ProductIcon::Smile,
+            crate::app::reactors::ShowReactors {
+                jid: jid.clone(),
+                id: id.clone(),
+            },
+        ));
+    }
+    if forwardable {
+        entries.push(MenuEntry::new(
+            Command::Star,
+            if message.starred {
+                crate::tr!(Unstar)
+            } else {
+                crate::tr!(Star)
+            },
+            IconName::Star,
+            ToggleStarredMessage {
+                jid: jid.clone(),
+                id: id.clone(),
+            },
+        ));
+    }
+    if forwardable && !channel && !jid.ends_with("@broadcast") {
+        use crate::app::message_pins::SetPin;
+        use velo_core::MessagePinPeriod;
+
+        let set = |period| SetPin {
+            jid: jid.clone(),
+            id: id.clone(),
+            period,
+        };
+        entries.push(if pinned {
+            MenuEntry::new(Command::Pin, crate::tr!(Unpin), ProductIcon::Pin, set(None))
         } else {
-            menu
-        }
-    })
+            MenuEntry::choices(
+                Command::Pin,
+                crate::tr!(Pin),
+                ProductIcon::Pin,
+                [
+                    (crate::tr!(PinFor24Hours), MessagePinPeriod::Hours24),
+                    (crate::tr!(PinFor7Days), MessagePinPeriod::Days7),
+                    (crate::tr!(PinFor30Days), MessagePinPeriod::Days30),
+                ]
+                .map(|(label, period)| (label, set(Some(period)))),
+            )
+        });
+    }
+    {
+        use crate::app::reminders::{RemindMe, RemindWhen};
+        entries.push(MenuEntry::choices(
+            Command::RemindMe,
+            crate::tr!(RemindMe),
+            IconName::Bell,
+            [
+                RemindWhen::InFifteenMinutes,
+                RemindWhen::InAnHour,
+                RemindWhen::TomorrowMorning,
+                RemindWhen::TomorrowEvening,
+            ]
+            .map(|when| {
+                (
+                    when.label(),
+                    RemindMe {
+                        jid: jid.clone(),
+                        id: id.clone(),
+                        when,
+                    },
+                )
+            }),
+        ));
+    }
+    if !message.revoked && message.system.is_none() {
+        entries.push(MenuEntry::new(
+            Command::Select,
+            crate::tr!(Select),
+            ProductIcon::SelectBox,
+            SelectMessage {
+                jid: jid.clone(),
+                id: id.clone(),
+            },
+        ));
+    }
+    // One command per address, naming what it opens: the links in the text
+    // answer only the pointer, and an entry here can be reached by keyboard.
+    for target in links {
+        entries.push(MenuEntry::new(
+            Command::OpenLink,
+            crate::tr!(open_target, target),
+            IconName::ExternalLink,
+            OpenMessageLink {
+                url: target.clone(),
+            },
+        ));
+        entries.push(MenuEntry::new(
+            Command::CopyLink,
+            if links.len() == 1 {
+                crate::tr!(CopyLink).to_owned()
+            } else {
+                format!("{} · {target}", crate::tr!(CopyLink))
+            },
+            IconName::Copy,
+            crate::app::CopyLiteral {
+                text: target.clone(),
+            },
+        ));
+    }
+    if message.resend().is_some() {
+        entries.push(MenuEntry::new(
+            Command::SendAgain,
+            crate::tr!(SendAgain),
+            ProductIcon::RotateCw,
+            RetryMessage { id: id.clone() },
+        ));
+    }
+    // One Delete: whether "for everyone" is on offer is the confirmation's
+    // question, answered there from the same rules.
+    if can_delete_sent(message, false, now_ms) || can_delete_sent(message, true, now_ms) {
+        entries.push(MenuEntry::new(
+            Command::Delete,
+            crate::tr!(Delete),
+            ProductIcon::Trash,
+            DeleteMessage {
+                jid: jid.clone(),
+                id,
+            },
+        ));
+    }
+    entries
 }
 
 /// Whether a message is drawn straight on the conversation, its time in a small
@@ -1480,6 +1452,123 @@ fn render_meta(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn quick(message: &ChatMessage, saved: bool) -> Vec<Command> {
+        sorted(message, "peer@example.invalid", saved).0
+    }
+
+    /// The commands of the icon row, then those of the list.
+    fn sorted(message: &ChatMessage, jid: &str, saved: bool) -> (Vec<Command>, Vec<Command>) {
+        let jid = SharedString::from(jid.to_owned());
+        let entries = message_commands(message, &jid, &[], saved, false, String::new());
+        let mut all: Vec<Command> = entries.iter().map(|entry| entry.command).collect();
+        let sorted = crate::app::message_menu::Sorted::new(entries);
+        let quick = sorted.commands(sorted.quick());
+        let list = sorted.commands(sorted.list());
+        let delete = sorted.commands(sorted.delete());
+        assert!(delete.iter().all(|command| *command == Command::Delete));
+        let mut shown = [quick.clone(), list.clone(), delete].concat();
+        all.sort();
+        shown.sort();
+        assert_eq!(all, shown, "every command is shown exactly once");
+        (quick, list)
+    }
+
+    fn sent(text: &str) -> ChatMessage {
+        let mut message = ChatMessage::new_outgoing("own".into(), text.into());
+        message.status = velo_core::MessageStatus::Sent;
+        message
+    }
+
+    fn received(text: &str) -> ChatMessage {
+        ChatMessage::new_incoming("theirs".into(), "peer@example.invalid".into(), text.into())
+    }
+
+    #[test]
+    fn the_icon_row_offers_what_suits_the_message() {
+        use Command::*;
+
+        assert_eq!(
+            sorted(&received("hello"), "peer@example.invalid", false),
+            (
+                vec![Reply, Copy, Forward, Star],
+                vec![Pin, RemindMe, Select]
+            )
+        );
+        assert_eq!(
+            sorted(&sent("hello"), "peer@example.invalid", false),
+            (
+                vec![Reply, Copy, Edit, Forward],
+                vec![Info, Star, Pin, RemindMe, Select]
+            )
+        );
+        let mut old = sent("hello");
+        old.timestamp -= chrono::TimeDelta::hours(1);
+        assert_eq!(quick(&old, false), [Reply, Copy, Forward, Star]);
+    }
+
+    #[test]
+    fn a_photo_with_words_keeps_its_own_commands_in_the_list() {
+        use Command::*;
+
+        let mut photo = sent("The hanging");
+        let mut media =
+            velo_core::MediaContent::image(Arc::new(vec![1]), "image/jpeg".into(), false);
+        media.caption = Some("The hanging".into());
+        photo.media = Some(media);
+        photo.is_text = false;
+        photo.reactions.insert("❤️".into(), vec!["a".into()]);
+        assert_eq!(
+            sorted(&photo, "peer@example.invalid", false),
+            (
+                vec![Reply, Copy, Forward, Star],
+                vec![
+                    Info,
+                    CopyCaption,
+                    Download,
+                    Reactions,
+                    Pin,
+                    RemindMe,
+                    Select
+                ]
+            )
+        );
+    }
+
+    #[test]
+    fn the_next_useful_command_takes_an_empty_place() {
+        use Command::*;
+
+        let mut sticker = received("");
+        let mut media = velo_core::MediaContent::sticker(
+            Arc::new(Vec::new()),
+            "image/webp".into(),
+            false,
+            false,
+        );
+        media.downloadable = None;
+        sticker.media = Some(media);
+        sticker.is_text = false;
+        assert_eq!(quick(&sticker, false), [Reply, Forward, Star, Download]);
+
+        let mut failed = sent("hello");
+        failed.status = velo_core::MessageStatus::Failed;
+        assert_eq!(quick(&failed, false), [Reply, Copy, SendAgain, Select]);
+
+        let mut deleted = received("");
+        deleted.revoked = true;
+        assert_eq!(
+            sorted(&deleted, "peer@example.invalid", false),
+            (vec![Reply], vec![RemindMe])
+        );
+    }
+
+    #[test]
+    fn a_channel_post_has_no_pin() {
+        let (_, list) = sorted(&received("news"), "news@newsletter", false);
+        assert_eq!(list, [Command::RemindMe, Command::Select]);
+    }
+
     use crate::theme::metrics::Density;
 
     #[test]

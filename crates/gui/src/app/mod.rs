@@ -6335,7 +6335,9 @@ impl Render for WhatsAppApp {
             .message_menu
             .as_ref()
             .filter(|_| show_message_menu)
-            .map(|menu| message_menu::render(menu, entity.clone(), cx.product().metrics, cx));
+            .map(|menu| {
+                message_menu::render(menu, entity.clone(), cx.product().metrics, window, cx)
+            });
 
         // Outside the Settings-versus-conversation branch on purpose. The
         // card and the focus it takes were built by the conversation view

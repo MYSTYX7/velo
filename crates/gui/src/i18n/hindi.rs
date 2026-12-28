@@ -210,6 +210,7 @@ hindi_catalog! {
     ZoomOut => "ज़ूम आउट करें";
     FitPhoto => "फ़ोटो को विंडो में फ़िट करें";
     CopyImage => "इमेज कॉपी करें";
+    CopySelection => "चुना हुआ टेक्स्ट कॉपी करें";
     CopyCaption => "कैप्शन कॉपी करें";
     CopyLink => "लिंक कॉपी करें";
     ThisFileCannotBeShownHere => "यह फ़ाइल यहाँ नहीं दिखाई जा सकती।";

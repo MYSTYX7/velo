@@ -212,6 +212,7 @@ catalog! {
     ZoomOut => ("Zoom out", "Reduzir");
     FitPhoto => ("Fit photo to window", "Ajustar foto à janela");
     CopyImage => ("Copy image", "Copiar imagem");
+    CopySelection => ("Copy selection", "Copiar seleção");
     CopyCaption => ("Copy caption", "Copiar legenda");
     CopyLink => ("Copy link", "Copiar link");
     ThisFileCannotBeShownHere => ("This file cannot be shown here.", "Não é possível exibir este arquivo aqui.");
