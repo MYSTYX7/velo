@@ -268,26 +268,39 @@ impl State {
         let save = owner.clone();
         let picture = story.slides.get(page).map(|image| {
             crate::motion::rise_in(
-                div().size_full().child(
-                    img(image.source(false))
-                        .size_full()
-                        .object_fit(ObjectFit::Contain),
-                ),
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        img(image.source(false))
+                            .max_w_full()
+                            .max_h_full()
+                            .object_fit(ObjectFit::Contain),
+                    ),
                 gpui::ElementId::Name(format!("wrapped-{page}").into()),
                 px(12.0),
             )
         });
+        // Measure the space between the toolbar and footer before laying out
+        // the portrait. Its intrinsic height must never grow the flex row.
         let center = div()
+            .relative()
             .flex_1()
             .min_h_0()
             .min_w_0()
             .h_full()
-            .children(picture);
+            .overflow_hidden()
+            .child(div().absolute().inset_0().children(picture));
+        let gutter = || div().w(px(40.0)).flex_shrink_0().flex().justify_center();
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
             .h_full()
             .bg(rgb(0x090c20))
             .text_color(rgb(0xffffff))
@@ -315,7 +328,7 @@ impl State {
                     .flex_1()
                     .min_h_0()
                     .items_center()
-                    .when(page > 0, |el| {
+                    .child(gutter().when(page > 0, |el| {
                         el.child(
                             Button::new("wrapped-prev")
                                 .label("‹")
@@ -324,9 +337,9 @@ impl State {
                                     previous.update(cx, |app, cx| app.wrapped.step(-1, cx));
                                 }),
                         )
-                    })
+                    }))
                     .child(center)
-                    .when(page + 1 < story.slides.len(), |el| {
+                    .child(gutter().when(page + 1 < story.slides.len(), |el| {
                         el.child(
                             Button::new("wrapped-next")
                                 .label("›")
@@ -335,7 +348,7 @@ impl State {
                                     next.update(cx, |app, cx| app.wrapped.step(1, cx));
                                 }),
                         )
-                    }),
+                    })),
             )
             .when(page == 7, |el| {
                 el.child(
