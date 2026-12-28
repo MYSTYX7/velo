@@ -339,7 +339,7 @@ dependencies = [
 
 [[package]]
 name = "velo-platform"
-version = "1.8.0"
+version = "1.8.1"
 dependencies = [
  "futures-channel",
  "futures-lite",
