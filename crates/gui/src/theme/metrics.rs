@@ -418,8 +418,6 @@ tokens! {
     icon_media = scaled(20.0);
     /// The play control at the centre of a video.
     icon_media_large = scaled(32.0);
-    /// The same, once a video is playing and the control gives way to it.
-    icon_media_playing = scaled(24.0);
 
     // ---- fine geometry ------------------------------------------------
     //

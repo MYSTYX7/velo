@@ -246,10 +246,8 @@ impl MediaViewer {
 /// when the viewer reaches that picture, keeping the rest of the album lazy.
 /// Missing references report an error in place and remain navigable/retryable.
 ///
-/// Pictures only. A video's bytes are an encoded stream, and the viewer has
-/// no decoder of its own — opening one would show the "cannot be shown"
-/// placeholder for something it had just called viewable. Video plays in its
-/// bubble until the viewer grows a player.
+/// A video is viewable once its file is here or can be fetched. Its thumbnail
+/// alone is neither: there would be nothing to play. See [`super::viewer_video`].
 ///
 /// A thumbnail that can still fetch its full picture is viewable too: the
 /// viewer opens on the blurry preview at once and sharpens when the bytes
@@ -257,7 +255,7 @@ impl MediaViewer {
 fn is_viewable(message: &ChatMessage) -> bool {
     message.media.as_ref().is_some_and(|media| {
         !crate::labs::hidden_by_delete(message)
-            && media.media_type == MediaType::Image
+            && matches!(media.media_type, MediaType::Image | MediaType::Video)
             && (media.cache_key.is_some()
                 || (!media.data.is_empty() && !media.data_is_preview)
                 || (media.data_is_preview && media.downloadable.is_some()))
@@ -303,9 +301,8 @@ mod tests {
         .with_size(Some(100), Some(100))
     }
 
-    /// Deliberately not `MediaContent::video`, which would call its bytes a
-    /// poster and so a preview: what the gate above has to be shown refusing
-    /// is the *kind*, on media that passes every other test it applies.
+    /// Not `MediaContent::video`, which calls its bytes a poster: this one
+    /// has its file.
     fn video() -> MediaContent {
         MediaContent {
             media_type: MediaType::Video,
@@ -350,20 +347,18 @@ mod tests {
     }
 
     #[test]
-    fn a_video_is_not_something_the_viewer_can_show() {
-        assert!(MediaViewer::open("chat".into(), "clip", &history()).is_none());
-        let viewer = MediaViewer::open("chat".into(), "photo-1", &history()).expect("viewable");
-        assert!(
-            !viewer.items.iter().any(|id| id == "clip"),
-            "and stepping does not land on one"
-        );
+    fn photos_and_videos_share_the_album() {
+        let viewer = MediaViewer::open("chat".into(), "clip", &history()).expect("viewable");
+        assert_eq!(viewer.items, ["photo-1", "clip", "photo-2"]);
+        assert_eq!(viewer.position().as_deref(), Some("2 of 3"));
     }
 
     #[test]
-    fn the_viewer_walks_only_what_it_can_show() {
-        let viewer = MediaViewer::open("chat".into(), "photo-1", &history()).expect("viewable");
-        assert_eq!(viewer.items, vec!["photo-1".to_string(), "photo-2".into()]);
-        assert_eq!(viewer.position().as_deref(), Some("1 of 2"));
+    fn a_video_with_only_its_thumbnail_has_nothing_to_play() {
+        let mut thumbnail = video();
+        thumbnail.data_is_preview = true;
+        let messages = [message("clip", Some(thumbnail))];
+        assert!(MediaViewer::open("chat".into(), "clip", &messages).is_none());
     }
 
     #[test]

@@ -273,9 +273,6 @@ impl Timeline {
     }
 
     /// Where the sample at `decode_index` is shown.
-    // As `stamp_of`: only the browser's feed loop stamps a unit with this,
-    // and a native build compiles no caller of it outside the tests.
-    #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
     fn rank(&self, decode_index: usize) -> usize {
         self.rank_of.get(decode_index).copied().unwrap_or(0)
     }
@@ -555,9 +552,6 @@ impl Track {
 
     /// Where the sample at `decode_index` is shown — the stamp it is fed
     /// under, and the index its picture comes back as.
-    // As `stamp_of`: the browser's decoder is the only caller, because the
-    // desktop's knows the rank it asked for and is never handed one back.
-    #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
     pub fn rank_of(&self, decode_index: usize) -> usize {
         self.timeline.rank(decode_index)
     }

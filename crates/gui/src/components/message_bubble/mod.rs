@@ -63,7 +63,6 @@ use crate::components::{emoji_only, parts};
 use crate::responsive::ResponsiveLayout;
 use crate::theme::{ActiveProductTheme as _, Metrics};
 use crate::utils::format_time_local;
-use crate::video::VideoPlayerState;
 use velo_core::ChatMessage;
 
 /// Everything one bubble needs, gathered by the list.
@@ -103,8 +102,9 @@ pub struct BubbleProps {
     /// gap is narrow and the corners are tight.
     pub meets_above: bool,
     pub meets_below: bool,
-    pub video_player_state: Option<VideoPlayerState>,
-    pub video_frame: Option<Arc<RenderImage>>,
+    /// A played video's first picture, once its file has taken the place of
+    /// the thumbnail.
+    pub video_poster: Option<Arc<RenderImage>>,
     pub decoded_image: Option<RetainedImage>,
     /// The picture a location or a link preview carried with it.
     pub card_image: Option<RetainedImage>,
@@ -799,8 +799,7 @@ pub fn render_message_bubble(
                                             entity.clone(),
                                             MediaProps {
                                                 chat_jid: props.chat_jid.clone(),
-                                                video_player_state: props.video_player_state,
-                                                video_frame: props.video_frame.clone(),
+                                                video_poster: props.video_poster.clone(),
                                                 decoded_image: props.decoded_image.clone(),
                                                 audio: props.audio,
                                                 playback_speed: props.playback_speed,

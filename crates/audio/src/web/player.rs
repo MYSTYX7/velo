@@ -22,7 +22,7 @@ use tokio::sync::oneshot;
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::Closure;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
-use web_sys::{AudioBuffer, AudioBufferSourceNode, AudioContext};
+use web_sys::{AudioBuffer, AudioBufferSourceNode, AudioContext, GainNode};
 
 use crate::playback_start::PlaybackStart;
 use crate::player::PlayerError;
@@ -32,6 +32,9 @@ use crate::player::PlayerError;
 /// Native preparation yields PCM instead; each platform keeps its own
 /// representation behind the same public prepare/install API.
 pub struct PreparedAudio(Vec<u8>);
+
+/// A video's sound track and its rate, waiting for a buffer.
+pub struct PreparedTrack(std::sync::Arc<[f32]>, u32);
 
 /// Where the clip's state lives.
 ///
@@ -91,6 +94,11 @@ struct Playing {
     /// switched to 2× while `decodeAudioData` was still working started at 1×
     /// under a control already reading 2×.
     chosen: f32,
+    /// What a video's track goes through on its way out. A voice note has
+    /// none: it plays at full volume, having no control to turn it up again.
+    gain: Option<GainNode>,
+    /// How loud a video's track plays, now and from here on.
+    track_volume: f32,
     duration: f64,
     is_playing: bool,
     finished: bool,
@@ -136,6 +144,8 @@ impl Default for Playing {
             rate: 1.0,
             follows_speed: true,
             chosen: 1.0,
+            gain: None,
+            track_volume: 1.0,
             duration: 0.0,
             is_playing: false,
             finished: false,
@@ -218,6 +228,16 @@ impl AudioPlayer {
         if let Some(node) = state.node.as_ref() {
             node.playback_rate().set_value(self.speed);
             state.rate = f64::from(self.speed);
+        }
+    }
+
+    /// How loud a video's sound track plays, now and from here on, in
+    /// `0.0..=1.0`. Voice notes do not follow it.
+    pub fn set_track_volume(&mut self, volume: f32) {
+        let mut state = self.state.borrow_mut();
+        state.track_volume = volume.clamp(0.0, 1.0);
+        if let Some(gain) = &state.gain {
+            gain.gain().set_value(state.track_volume);
         }
     }
 
@@ -512,26 +532,34 @@ impl AudioPlayer {
         self.play(prepared.0)
     }
 
-    /// Play raw f32 PCM samples at the given rate.
+    /// Hold a video's sound track for [`play_track`](Self::play_track).
+    ///
+    /// Nothing to convert: the browser plays any rate. The split exists for
+    /// the desktop, which has a whole track to resample.
+    ///
+    /// # Errors
+    ///
+    /// No samples.
+    pub fn prepare_track(
+        samples: &std::sync::Arc<[f32]>,
+        rate: u32,
+    ) -> Result<PreparedTrack, PlayerError> {
+        if samples.is_empty() {
+            return Err(PlayerError::EmptyAudio);
+        }
+        Ok(PreparedTrack(std::sync::Arc::clone(samples), rate))
+    }
+
+    /// Play a prepared track from `from` seconds into it.
     ///
     /// Always at 1×, for the same reason the native player is: this is a
     /// video's audio track and the picture is not being re-timed.
     ///
     /// # Errors
     ///
-    /// No audio context, no samples, or a buffer the browser refused to
-    /// allocate.
-    /// Borrowed, not owned: the samples are copied into a `WebAudio` buffer
-    /// and nothing here keeps them, so taking the caller's `Vec` was a copy
-    /// of the whole track that the page then dropped.
-    pub fn play_samples(
-        &mut self,
-        samples: &[f32],
-        src_sample_rate: u32,
-    ) -> Result<(), PlayerError> {
-        if samples.is_empty() {
-            return Err(PlayerError::EmptyAudio);
-        }
+    /// No audio context, or a buffer the browser refused to allocate.
+    pub fn play_track(&mut self, track: PreparedTrack, from: f32) -> Result<(), PlayerError> {
+        let PreparedTrack(samples, src_sample_rate) = track;
         let context = self.context()?;
         self.stop();
         let _ = context.resume();
@@ -545,7 +573,7 @@ impl AudioPlayer {
         // shared, so `copy_to_channel` refuses every buffer it is given. The
         // call's playout hit the same wall; see docs/engineering-rules.md.
         buffer
-            .copy_to_channel_with_f32_array(&js_sys::Float32Array::from(samples), 0)
+            .copy_to_channel_with_f32_array(&js_sys::Float32Array::from(&*samples), 0)
             .map_err(|e| PlayerError::DeviceError(format!("{e:?}")))?;
 
         {
@@ -559,7 +587,13 @@ impl AudioPlayer {
             state.follows_speed = false;
         }
         // 1×, not `self.speed`: see the doc comment.
-        start(&context, &buffer, &self.state, 1.0, 0.0);
+        start(
+            &context,
+            &buffer,
+            &self.state,
+            1.0,
+            f64::from(from.max(0.0)),
+        );
         Ok(())
     }
 
@@ -704,10 +738,20 @@ fn start(
     node.set_buffer(Some(buffer));
     node.playback_rate().set_value(speed);
     state.borrow_mut().rate = f64::from(speed);
-    if node
-        .connect_with_audio_node(&context.destination())
-        .is_err()
-    {
+    // Through a volume of its own where the clip is a video's track.
+    let track = (!state.borrow().follows_speed)
+        .then(|| context.create_gain().ok())
+        .flatten()
+        .filter(|gain| {
+            gain.gain().set_value(state.borrow().track_volume);
+            gain.connect_with_audio_node(&context.destination()).is_ok()
+        });
+    let connected = match &track {
+        Some(gain) => node.connect_with_audio_node(gain),
+        None => node.connect_with_audio_node(&context.destination()),
+    };
+    state.borrow_mut().gain = track;
+    if connected.is_err() {
         warn!("the browser refused to connect the source node");
         give_up(state);
         return;

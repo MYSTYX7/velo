@@ -22,7 +22,6 @@ use crate::components::parts;
 use crate::responsive::ResponsiveLayout;
 use crate::theme::ActiveProductTheme as _;
 use crate::utils::{mime_to_image_format, scale_media_dimensions};
-use crate::video::VideoPlayerState;
 use velo_core::{DownloadableMedia, MediaType};
 
 /// What a media bubble needs from the app, read out before the row is built.
@@ -32,8 +31,7 @@ use velo_core::{DownloadableMedia, MediaType};
 /// instead.
 pub(super) struct MediaProps {
     pub chat_jid: SharedString,
-    pub video_player_state: Option<VideoPlayerState>,
-    pub video_frame: Option<Arc<RenderImage>>,
+    pub video_poster: Option<Arc<RenderImage>>,
     pub decoded_image: Option<RetainedImage>,
     pub audio: Option<super::AudioProgress>,
     pub playback_speed: f32,
@@ -171,8 +169,7 @@ pub(super) fn render_media_content(
     }
     let MediaProps {
         chat_jid,
-        video_player_state,
-        video_frame,
+        video_poster,
         decoded_image,
         audio,
         playback_speed,
@@ -458,8 +455,7 @@ pub(super) fn render_media_content(
             message_id,
             entity,
             VideoProps {
-                state: video_player_state,
-                frame: video_frame,
+                frame: video_poster,
                 poster: decoded_image,
                 size: (picture_w, picture_h),
             },
@@ -641,30 +637,6 @@ fn render_media_placeholder(
                 .text_color(cx.theme().muted_foreground)
                 .child(text),
         )
-}
-
-/// One decoded video frame, filling the player's box.
-fn render_video_frame(
-    frame: Arc<RenderImage>,
-    width: f32,
-    height: f32,
-    fit: ObjectFit,
-    corners: Corners<gpui::Pixels>,
-    message_id: &str,
-) -> gpui::AnyElement {
-    div()
-        .w_full()
-        .h_full()
-        .child(
-            fill_picture(
-                img(crate::video::video_image(frame)),
-                (width, height),
-                corners,
-                message_id,
-            )
-            .object_fit(fit),
-        )
-        .into_any_element()
 }
 
 /// The format this row's `data` decodes as, when those bytes are a picture.
@@ -1071,13 +1043,12 @@ fn format_bytes(bytes: u64) -> Option<String> {
     })
 }
 
-/// What a video row draws besides the media itself.
+/// The picture of a video bubble.
 ///
-/// Together because they are one answer: which of the three is drawn depends
-/// on the other two, and a fourth loose argument beside them is how this grew
-/// past what anyone reads at a call site.
+/// Together because they are one answer: which of the two is drawn depends on
+/// the other.
 struct VideoProps {
-    state: Option<VideoPlayerState>,
+    /// The first picture of a video that has been played.
     frame: Option<Arc<RenderImage>>,
     /// Decoded once by the app. See `MediaProps`.
     poster: Option<RetainedImage>,
@@ -1085,6 +1056,11 @@ struct VideoProps {
     size: (f32, f32),
 }
 
+/// A video in the conversation: its picture and a play button.
+///
+/// It opens in the viewer and plays there, the way a photo opens. Playing in
+/// the bubble as well would be a second player to hand over to the first, in
+/// a box too small to watch.
 fn render_video_player(
     media_content: velo_core::MediaContent,
     message_id: String,
@@ -1094,102 +1070,77 @@ fn render_video_player(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let VideoProps {
-        state: video_player_state,
-        frame: video_frame,
+        frame,
         poster,
         size: (display_w, display_h),
     } = video;
-    // Without its size the box is a guess, and filling a guess could cut away
-    // most of a clip while it plays.
-    let frame_fit = if media_content.width.is_some() && media_content.height.is_some() {
-        ObjectFit::Cover
-    } else {
-        ObjectFit::Contain
-    };
-
-    let button_id: SharedString = format!("video-{}", message_id).into();
-    let state = video_player_state.unwrap_or(VideoPlayerState::Idle);
-    let downloadable = media_content.downloadable.clone();
+    let button_id: SharedString = format!("video-{message_id}").into();
     let can_download = media_content.can_download();
     let can_play = can_download || (!media_content.data_is_preview && media_content.has_data());
     let pending = media_content.data_is_preview && can_download;
-    let is_playing = state.is_playing();
-    let is_paused = state.is_paused();
-    let is_loading = state.is_loading();
-    let is_error = state.is_error();
     let scrim = parts::scrim(cx);
-    let on_scrim = parts::on_scrim(cx);
     let metrics = cx.product().metrics;
+    let open = {
+        let id = message_id.clone();
+        move |window: &mut gpui::Window, cx: &mut App| {
+            cx.stop_propagation();
+            entity.update(cx, |app, cx| app.open_media_viewer(&id, window, cx));
+        }
+    };
+    let press = open.clone();
+
+    // A video carries its thumbnail only until its own file arrives:
+    // `adopt_full_bytes` then puts the MP4 in `data`, and the first picture
+    // decoded from it is the only one left to draw.
+    let picture = if let Some(cached) = poster {
+        // Decoded once. Rebuilding it from the bytes clones the whole buffer
+        // and hashes every byte of it to name the image, per repaint.
+        Some(img(if pending {
+            cached.preview_source(true)
+        } else {
+            cached.tile_source(false)
+        }))
+    } else if let Some(format) = still_image_format(&media_content) {
+        Some(render_image_from_bytes(
+            media_content.data,
+            format,
+            display_w,
+            display_h,
+            pending,
+        ))
+    } else {
+        frame.map(|frame| img(crate::video::video_image(frame)))
+    };
 
     rounded_corners(div(), corners)
+        .id(SharedString::from(format!("video-open-{message_id}")))
+        .debug_selector({
+            let id = message_id.clone();
+            move || format!("video-open-{id}")
+        })
         .relative()
         .w(px(display_w))
         .h(px(display_h))
         .overflow_hidden()
-        .child(
-            // Frame is a pre-decoded RGBA `RenderImage`; render with the
-            // standard `img()` element. GPU-side YUV surfaces (the old
-            // `surface()` path) are macOS-only upstream.
-            //
-            // The poster sits between the two frame arms rather than after
-            // them, because a video carries its poster only until its own
-            // file arrives: `adopt_full_bytes` then puts the MP4 in `data`,
-            // and a decoded frame is the only picture left to draw.
-            if let Some(frame) = video_frame.clone().filter(|_| is_playing || is_paused) {
-                render_video_frame(frame, display_w, display_h, frame_fit, corners, &message_id)
-            } else if let Some(cached) = poster {
-                // The poster, decoded once. Rebuilding it from the bytes
-                // clones the whole buffer and hashes every byte of it to name
-                // the image, per repaint.
-                div()
-                    .w_full()
-                    .h_full()
-                    .child(fill_picture(
-                        img(if pending {
-                            cached.preview_source(true)
-                        } else {
-                            cached.tile_source(false)
-                        }),
-                        (display_w, display_h),
-                        corners,
-                        &message_id,
-                    ))
-                    .into_any_element()
-            } else if let Some(format) = still_image_format(&media_content) {
-                div()
-                    .w_full()
-                    .h_full()
-                    .child(fill_picture(
-                        render_image_from_bytes(
-                            media_content.data,
-                            format,
-                            display_w,
-                            display_h,
-                            pending,
-                        ),
-                        (display_w, display_h),
-                        corners,
-                        &message_id,
-                    ))
-                    .into_any_element()
-            } else if let Some(frame) = video_frame {
-                render_video_frame(frame, display_w, display_h, frame_fit, corners, &message_id)
-            } else {
-                rounded_corners(div(), corners)
-                    .w_full()
-                    .h_full()
-                    .bg(cx.theme().list_active)
-                    .flex()
-                    .justify_center()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(crate::tr!(VideoText)),
-                    )
-                    .into_any_element()
-            },
-        )
+        .when(can_play, |el| {
+            el.cursor_pointer()
+                .on_click(move |_, window, cx| open(window, cx))
+        })
+        .child(match picture {
+            Some(picture) => div()
+                .size_full()
+                .child(fill_picture(
+                    picture,
+                    (display_w, display_h),
+                    corners,
+                    &message_id,
+                ))
+                .into_any_element(),
+            None => rounded_corners(div(), corners)
+                .size_full()
+                .bg(cx.theme().list_active)
+                .into_any_element(),
+        })
         .child(
             // Rounded like the picture: a clip is a rectangle, so a square
             // wash would show in the corners.
@@ -1201,74 +1152,9 @@ fn render_video_player(
                 .items_center()
                 // The viewer's pair of tokens, not the theme's inks: this is
                 // a dark wash over a picture, so what goes on it is the ink
-                // for a scrim in *either* preset. Drawn with `foreground` it
-                // was near-black on near-black the moment the light preset
-                // existed — and the wash itself was a literal colour, which
-                // is the same mistake one layer down.
+                // for a scrim in *either* preset.
                 .bg(scrim.opacity(0.4))
-                .when(is_playing, |el| el.bg(scrim.opacity(0.)))
-                .child(if is_loading {
-                    div()
-                        .size(metrics.media_control())
-                        .rounded_full()
-                        .bg(scrim.opacity(0.55))
-                        .flex()
-                        .justify_center()
-                        .items_center()
-                        .child(
-                            if cx.reduce_motion()
-                                || !crate::motion::continuous(crate::motion::level())
-                            {
-                                Icon::new(IconName::LoaderCircle)
-                                    .size(metrics.icon())
-                                    .text_color(on_scrim)
-                                    .into_any_element()
-                            } else {
-                                gpui_component::spinner::Spinner::new()
-                                    .color(on_scrim)
-                                    .into_any_element()
-                            },
-                        )
-                        .into_any_element()
-                } else if is_error {
-                    // toggle_video's Error arm restarts the download; without
-                    // a handler a transient failure left the video stuck.
-                    //
-                    // A `Button`, like the play and pause it stands in for:
-                    // this is a command rather than a surface, and drawn as a
-                    // `div` there was no way to reach a failed video from the
-                    // keyboard at all.
-                    div()
-                        .size(metrics.media_control())
-                        .rounded_full()
-                        .bg(cx.theme().danger.opacity(0.65))
-                        .flex()
-                        .justify_center()
-                        .items_center()
-                        .child(
-                            Button::new(button_id)
-                                .icon(
-                                    Icon::new(IconName::Redo)
-                                        .text_color(on_scrim)
-                                        .size(metrics.icon_media()),
-                                )
-                                .ghost()
-                                .disabled(!can_play)
-                                .when(can_play, |button| button.cursor_pointer())
-                                .on_click({
-                                    let downloadable = downloadable.clone();
-                                    move |_, _window, cx| {
-                                        cx.stop_propagation();
-                                        let msg_id = message_id.clone();
-                                        let downloadable = downloadable.clone();
-                                        entity.update(cx, |app, cx| {
-                                            app.toggle_video(msg_id, downloadable, cx);
-                                        });
-                                    }
-                                }),
-                        )
-                        .into_any_element()
-                } else if !is_playing {
+                .child(
                     div()
                         .size(metrics.media_control())
                         .rounded_full()
@@ -1278,58 +1164,20 @@ fn render_video_player(
                                 // A child, because a `Button` resizes its icon
                                 // to its own size step.
                                 .child(
-                                    Icon::default()
-                                        .path("icons/play.svg")
-                                        .text_color(on_scrim)
+                                    Icon::new(crate::components::ProductIcon::Play)
+                                        .text_color(parts::on_scrim(cx))
                                         .size(metrics.icon_media_large()),
                                 )
                                 .ghost()
                                 .size_full()
                                 .p_0()
                                 .rounded_full()
+                                .accessibility_label(crate::tr!(Play))
                                 .disabled(!can_play)
                                 .when(can_play, |button| button.cursor_pointer())
-                                .on_click({
-                                    let downloadable = downloadable.clone();
-                                    move |_, _window, cx| {
-                                        cx.stop_propagation();
-                                        let msg_id = message_id.clone();
-                                        let downloadable = downloadable.clone();
-                                        entity.update(cx, |app, cx| {
-                                            app.toggle_video(msg_id, downloadable, cx);
-                                        });
-                                    }
-                                }),
-                        )
-                        .into_any_element()
-                } else {
-                    Button::new(button_id)
-                        .icon(
-                            Icon::default()
-                                .path("icons/pause.svg")
-                                // The same ink as the controls it replaces:
-                                // this one sits over a *playing* frame rather
-                                // than the wash, which is exactly when a
-                                // fixed white is a guess about someone else's
-                                // video.
-                                .text_color(on_scrim.opacity(0.6))
-                                .size(metrics.icon_media_playing()),
-                        )
-                        .ghost()
-                        .cursor_pointer()
-                        .on_click({
-                            let downloadable = downloadable.clone();
-                            move |_, _window, cx| {
-                                cx.stop_propagation();
-                                let msg_id = message_id.clone();
-                                let downloadable = downloadable.clone();
-                                entity.update(cx, |app, cx| {
-                                    app.toggle_video(msg_id, downloadable, cx);
-                                });
-                            }
-                        })
-                        .into_any_element()
-                }),
+                                .on_click(move |_, window, cx| press(window, cx)),
+                        ),
+                ),
         )
 }
 
@@ -1428,8 +1276,7 @@ mod tests {
                         self.app.clone(),
                         super::MediaProps {
                             chat_jid: "synthetic-sticker-chat@chat.invalid".into(),
-                            video_player_state: None,
-                            video_frame: None,
+                            video_poster: None,
                             decoded_image: self.cached.clone(),
                             audio: None,
                             playback_speed: 1.0,
