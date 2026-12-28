@@ -419,6 +419,10 @@ hindi_catalog! {
     ScheduleMessage => "संदेश शेड्यूल करें";
     PickerEmoji => "इमोजी";
     PickerStickers => "स्टिकर";
+    GiphyInfo => "खोज के शब्द GIPHY को भेजे जाते हैं। भेजने से पहले GIF चुनकर देखें।";
+    GiphyEmpty => "कोई GIF नहीं मिला। दूसरी खोज करें।";
+    GiphyError => "GIPHY से लोड नहीं हुआ। फिर कोशिश करें।";
+    GiphyLength => "50 तक अक्षर लिखें।";
     PickerGifs => "GIF";
     GifPickerEmpty => "आपके भेजे या मिले GIF यहाँ दिखेंगे। भेजने के लिए अटैच → GIF या लूपिंग वीडियो चुनें।";
     AttachGif => "GIF या लूपिंग वीडियो";

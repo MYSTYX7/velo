@@ -4,6 +4,7 @@
 //! only this component re-renders, NOT the parent app.
 
 mod dictation;
+mod giphy;
 mod link_preview;
 mod mentions;
 
@@ -48,6 +49,7 @@ pub enum InputAreaEvent {
     /// Which conversation is the app's to know, and the files are chosen
     /// after the press — a dialog the composer neither owns nor waits for.
     AttachFiles(AttachmentCategory),
+    AttachGiphy(String),
     /// Write a poll for the open chat.
     CreatePoll,
     /// Share one of your contacts as a card.
@@ -115,6 +117,7 @@ enum PickerTab {
     Emoji,
     Stickers,
     Gifs,
+    Giphy,
 }
 
 impl PickerTab {
@@ -123,6 +126,7 @@ impl PickerTab {
             Self::Emoji => "emoji",
             Self::Stickers => "stickers",
             Self::Gifs => "gifs",
+            Self::Giphy => "giphy",
         }
     }
 }
@@ -210,6 +214,7 @@ pub struct InputAreaView {
     mentions: mentions::Picker,
     emoji_search: Entity<InputState>,
     picker_tab: PickerTab,
+    online: giphy::Picker,
     recent_media: Vec<PickerMedia>,
     /// Which sticker shelf is showing: a built-in pack, or `None` for the
     /// ones from your chats.
@@ -287,8 +292,17 @@ impl InputAreaView {
 
         let emoji_search =
             cx.new(|cx| InputState::new(window, cx).placeholder(super::emoji_grid::placeholder()));
-        cx.subscribe(&emoji_search, |_, _, _: &InputEvent, cx| cx.notify())
-            .detach();
+        cx.subscribe(&emoji_search, |view, _, event: &InputEvent, cx| {
+            if view.picker_tab == PickerTab::Giphy {
+                match event {
+                    InputEvent::PressEnter { shift: false, .. } => view.search_giphy(cx),
+                    InputEvent::Change => view.online = Default::default(),
+                    _ => {}
+                }
+            }
+            cx.notify();
+        })
+        .detach();
         Self {
             emoji_open: false,
             attach_open: false,
@@ -299,6 +313,7 @@ impl InputAreaView {
             mentions: Default::default(),
             emoji_search,
             picker_tab: PickerTab::default(),
+            online: Default::default(),
             recent_media: Vec::new(),
             sticker_pack: Some(crate::components::sticker_packs::PACKS[0].0.into()),
             input,
@@ -849,6 +864,8 @@ impl InputAreaView {
     pub fn forget_recent_media(&mut self, cx: &mut Context<Self>) {
         self.emoji_open = false;
         self.recent_media.clear();
+        self.online = Default::default();
+        self.picker_tab = PickerTab::Emoji;
         cx.notify();
     }
 
@@ -888,6 +905,7 @@ impl InputAreaView {
                 })
                 .on_click(cx.listener(move |view, _, window, cx| {
                     if view.picker_tab != which {
+                        view.online = Default::default();
                         view.emoji_search
                             .update(cx, |state, cx| state.set_value("", window, cx));
                         window.focus(&view.emoji_search.read(cx).focus_handle(cx), cx);
@@ -899,6 +917,7 @@ impl InputAreaView {
         };
         let tabs = div()
             .flex()
+            .flex_wrap()
             .gap(metrics.space_sm())
             .child(tab_button(PickerTab::Emoji, crate::tr!(PickerEmoji), cx))
             .child(tab_button(
@@ -906,8 +925,12 @@ impl InputAreaView {
                 crate::tr!(PickerStickers),
                 cx,
             ))
-            .child(tab_button(PickerTab::Gifs, crate::tr!(PickerGifs), cx));
+            .child(tab_button(PickerTab::Gifs, crate::tr!(PickerGifs), cx))
+            .when(crate::platform::giphy::enabled(), |tabs| {
+                tabs.child(tab_button(PickerTab::Giphy, "GIPHY", cx))
+            });
         let page = match tab {
+            PickerTab::Giphy => self.giphy_page(metrics, cx).into_any_element(),
             PickerTab::Emoji => self.render_emoji_page(metrics, cx).into_any_element(),
             PickerTab::Stickers | PickerTab::Gifs => self
                 .render_media_page(tab == PickerTab::Stickers, &query, metrics, cx)
@@ -934,8 +957,16 @@ impl InputAreaView {
     ) -> impl IntoElement + use<> {
         // A search looks through every pack and your chats at once; without
         // one, the shelf the chips picked.
-        let mut builtin = crate::components::sticker_packs::tiles();
-        let user_shelves = crate::components::sticker_packs::user_shelves();
+        let mut builtin = if stickers {
+            crate::components::sticker_packs::tiles()
+        } else {
+            Vec::new()
+        };
+        let user_shelves = if stickers {
+            crate::components::sticker_packs::user_shelves()
+        } else {
+            Vec::new()
+        };
         builtin.extend(
             user_shelves
                 .iter()
@@ -1303,9 +1334,14 @@ impl InputAreaView {
             .disabled(self.edit_pending)
             .on_click(cx.listener(|view, _, window, cx| {
                 view.emoji_open = !view.emoji_open;
+                if !view.emoji_open && view.picker_tab == PickerTab::Giphy {
+                    view.online = Default::default();
+                    view.emoji_search
+                        .update(cx, |s, cx| s.set_value("", window, cx));
+                }
                 if view.emoji_open {
                     super::emoji_grid::reset_cursor();
-                    if view.picker_tab == PickerTab::Emoji {
+                    if matches!(view.picker_tab, PickerTab::Emoji | PickerTab::Giphy) {
                         window.focus(&view.emoji_search.read(cx).focus_handle(cx), cx);
                     }
                     cx.emit(InputAreaEvent::PickerOpened);
@@ -2210,6 +2246,41 @@ mod tests {
             cx.update(|cx| assert_eq!(input.read(cx).input.read(cx).text(), "draft.txt"));
         }
         assert_eq!(*paste_requests.borrow(), 2);
+    }
+
+    #[gpui::test]
+    fn giphy_search_limits_input_and_resets_on_account_change(test_cx: &mut gpui::TestAppContext) {
+        use gpui::Focusable as _;
+        let VisualComposerFixture {
+            mut cx,
+            input,
+            _events,
+            ..
+        } = visual_setup(test_cx);
+        cx.update(|window, cx| {
+            input.update(cx, |view, cx| {
+                view.emoji_open = true;
+                view.picker_tab = super::PickerTab::Giphy;
+                view.emoji_search
+                    .update(cx, |s, cx| s.set_value("a".repeat(51), window, cx));
+                window.focus(&view.emoji_search.read(cx).focus_handle(cx), cx);
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            input.update(cx, |view, cx| {
+                assert_eq!(view.online.notice, Some(crate::tr!(GiphyLength)));
+                assert!(view.online.task.is_none());
+                assert!(view.input.read(cx).text().is_empty());
+                view.forget_recent_media(cx);
+                assert!(view.online.notice.is_none());
+                assert!(!view.emoji_open);
+                assert!(view.picker_tab == super::PickerTab::Emoji);
+            })
+        });
     }
 
     #[gpui::test]

@@ -263,7 +263,7 @@ fn kind_for_category(
 
 /// File.type can be a generic MIME even for a picture. Only infer from its
 /// extension in the media chooser when the bytes confirm that family.
-fn selected_kind_and_mime(
+pub(super) fn selected_kind_and_mime(
     file_name: &str,
     declared_mime: &str,
     bytes: &[u8],

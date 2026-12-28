@@ -4795,6 +4795,7 @@ impl WhatsAppApp {
                 }
             }
             InputAreaEvent::PreviewLink(target) => self.preview_link(target.clone(), cx),
+            InputAreaEvent::AttachGiphy(url) => self.attach_giphy(url.clone(), cx),
             InputAreaEvent::AttachFiles(category) => {
                 self.attach_category(*category, cx);
             }

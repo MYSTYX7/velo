@@ -39,6 +39,7 @@ pub mod download;
 pub mod drop;
 pub mod files;
 pub mod fonts;
+pub(crate) mod giphy;
 pub mod identity;
 pub mod keyboard;
 pub mod launch;

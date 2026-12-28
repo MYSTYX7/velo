@@ -440,6 +440,10 @@ catalog! {
     ScheduleMessage => ("Schedule message", "Agendar mensagem");
     PickerEmoji => ("Emoji", "Emoji");
     PickerStickers => ("Stickers", "Figurinhas");
+    GiphyInfo => ("Search sends only your search terms to GIPHY. Choose a GIF to review before sending.", "Busque no GIPHY e confira o GIF antes de enviar. Apenas os termos da busca são compartilhados.");
+    GiphyEmpty => ("No GIFs found. Try another search.", "Nenhum GIF encontrado. Tente outra busca.");
+    GiphyError => ("Could not load from GIPHY. Please try again.", "Falha ao carregar do GIPHY. Tente novamente.");
+    GiphyLength => ("Use up to 50 characters.", "Use até 50 caracteres.");
     PickerGifs => ("GIFs", "GIFs");
     GifPickerEmpty => ("GIFs you send or receive show up here. To send one, use Attach → GIF or looping video.", "Os GIFs que você envia ou recebe aparecem aqui. Para enviar um, use Anexar → GIF ou vídeo em loop.");
     AttachGif => ("GIF or looping video", "GIF ou vídeo em loop");

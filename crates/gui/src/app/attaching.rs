@@ -289,6 +289,22 @@ impl WhatsAppApp {
         .detach();
     }
 
+    pub(super) fn attach_giphy(&mut self, url: String, cx: &mut Context<Self>) {
+        let Some((jid, reply, epoch)) = self.prepare_incoming_files(cx) else {
+            return;
+        };
+        let picked = cx.background_spawn(async move { crate::platform::giphy::download(url) });
+        cx.spawn(async move |entity: WeakEntity<Self>, cx| {
+            let chosen = picked
+                .await
+                .ok_or_else(|| crate::tr!(GiphyError).to_string());
+            let _ = entity.update(cx, |app, cx| {
+                app.finish_attaching(jid, reply, epoch, chosen, cx)
+            });
+        })
+        .detach();
+    }
+
     /// Ask for files under the category selected from the attachment button.
     /// The same captured destination, account epoch, and captioned confirmation
     /// apply to both picker categories.

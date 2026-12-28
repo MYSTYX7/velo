@@ -3,6 +3,15 @@
 Every release, newest first. The full notes, with downloads, are on the
 [releases page](https://github.com/Ruchin-Audichya/velo/releases).
 
+## 1.8.1 · Unreleased
+
+- Switch between linked accounts and manage names and pictures (#62). A failed account removal keeps drafts and pictures.
+- Load earlier poll votes and show whether a vote succeeds (#93). React with custom emoji or stickers (#95).
+- Open chats, calls and status from the desktop tray (#12). Reconciled #14 with the synchronized pins already in 1.8.0.
+- Search GIPHY from the desktop composer when configured. Choose a result to review before sending. Local GIFs work without GIPHY.
+- When a media session disconnects during setup, wait briefly for the same session to reconnect and retry once. Repeated errors share one notice. Download notices no longer display internal diagnostics.
+- Restart the desktop client and daemon together after upgrading. IPC 65 rejects older or partially updated clients.
+
 ## [1.8.0](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.8.0) · 27 December 2026 UTC
 
 - Invite links use stricter route matching, the macOS Apple Event direct object and explicit deadlines for previews and joins. The window wakes when a link arrives instead of polling every 700 ms. Follow-up to #29.
