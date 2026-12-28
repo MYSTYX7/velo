@@ -284,6 +284,97 @@ fn search(data: &[Emoji], query: &str) -> Vec<usize> {
     hits
 }
 
+/// The emoji for a name as it is typed, best first, as places in the catalog.
+///
+/// Stricter than [`search`]: only the start of a word counts, or `:la` would
+/// offer every flag. Somebody's own emoji come before others that fit as well.
+pub(crate) fn by_name(typed: &str, most: usize) -> Vec<usize> {
+    let data = catalog();
+    let typed = normalize(&typed.replace(['_', '-'], " "));
+    let words: Vec<_> = typed.split_whitespace().collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let mood = mood_match(&typed);
+    // Half a word may be the start of another one: `:heart` is no heartbreak.
+    let first_mood = if mood.is_some_and(|(word, _)| word == typed) {
+        1
+    } else {
+        30
+    };
+    let mood: Vec<_> = mood
+        .into_iter()
+        .flat_map(|(_, glyphs)| glyphs.split_whitespace())
+        .collect();
+    HISTORY.with_borrow(|h| {
+        let mut found: Vec<_> = data
+            .iter()
+            .enumerate()
+            // Tones are chosen in the panel, not among the names.
+            .filter(|(_, item)| {
+                !item
+                    .emoji
+                    .contains(|c| ('\u{1f3fb}'..='\u{1f3ff}').contains(&c))
+            })
+            .filter_map(|(index, item)| {
+                let in_name = |fits: fn(&str, &str) -> bool| {
+                    words
+                        .iter()
+                        .all(|word| item.key.split([' ', '-', ':']).any(|w| fits(w, word)))
+                };
+                let tagged = |fits: fn(&str, &str) -> bool| {
+                    words
+                        .iter()
+                        .all(|word| item.tags.split(' ').any(|w| fits(w, word)))
+                };
+                let same = |w: &str, word: &str| w == word;
+                let starts = |w: &str, word: &str| w.starts_with(word);
+                let in_mood = mood
+                    .iter()
+                    .position(|glyph| *glyph == item.emoji)
+                    .map(|at| first_mood + at);
+                // Among the names with the whole word the shortest is the
+                // plain one: a red heart before a heart with an arrow.
+                let (rank, long) = if item.key == typed {
+                    (0, 0)
+                } else if let Some(rank) = in_mood.filter(|rank| *rank < 20) {
+                    (rank, 0)
+                } else if in_name(same) {
+                    (20, item.key.len())
+                } else if let Some(rank) = in_mood {
+                    (rank, 0)
+                } else if in_name(starts) {
+                    (40, 0)
+                } else if tagged(same) {
+                    (41, 0)
+                } else if tagged(starts) {
+                    (42, 0)
+                } else {
+                    return None;
+                };
+                let used = h.recent.iter().find(|(i, _)| *i == index);
+                let used = std::cmp::Reverse(used.map_or(0, |(_, n)| *n));
+                Some((rank, used, long, index))
+            })
+            .collect();
+        found.sort_unstable();
+        let mut ids: Vec<_> = found.into_iter().map(|(.., i)| i).take(most).collect();
+        if h.tone != 0 {
+            // The chosen tone stands in for the plain one it puts it before.
+            for id in &mut ids {
+                let mut one = vec![*id];
+                prefer_tone(data, &mut one, h.tone);
+                *id = one[0];
+            }
+        }
+        ids
+    })
+}
+
+pub(crate) fn glyph_at(index: usize) -> Option<&'static str> {
+    catalog().get(index).map(|item| item.emoji.as_str())
+}
+
 const TONES: [(&str, &str); 6] = [
     ("👋", "Default skin tone"),
     ("👋🏻", "Light skin tone"),
@@ -695,6 +786,25 @@ mod tests {
         assert_eq!(columns_for(gpui::px(120.), cell), MIN_COLUMNS);
         assert_eq!(columns_for(gpui::px(419.), cell), 10);
         assert_eq!(columns_for(gpui::px(4000.), cell), MAX_COLUMNS);
+    }
+
+    #[test]
+    fn a_typed_name_finds_its_emoji() {
+        let found = |typed| -> Vec<&str> {
+            let ids = by_name(typed, 24);
+            ids.into_iter().filter_map(glyph_at).collect()
+        };
+        assert_eq!(found("laugh")[..4], ["😂", "🤣", "😆", "😹"]);
+        assert_eq!(found("pizza")[0], "🍕");
+        assert_eq!(found("heart")[0], "❤️", "the plain one, not a broken one");
+        assert_eq!(found("thumbs_up")[0], "👍");
+        assert!(found("la").iter().all(|glyph| *glyph != "🇵🇰"));
+        assert!(found("thumbs").iter().all(|glyph| !glyph.contains('🏽')));
+        assert!(found("zzzz").is_empty());
+        HISTORY.with_borrow_mut(|h| h.tone = 3);
+        let toned = found("thumbs_up");
+        HISTORY.with_borrow_mut(|h| h.tone = 0);
+        assert_eq!(toned[0], "👍🏽");
     }
 
     #[test]

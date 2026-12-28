@@ -4,8 +4,10 @@
 //! only this component re-renders, NOT the parent app.
 
 mod dictation;
+mod emoji_names;
 mod link_preview;
 mod mentions;
+mod typed_at;
 
 pub(crate) use dictation::{language_choices, megabytes, save_language, voice};
 
@@ -200,6 +202,7 @@ pub struct InputAreaView {
     /// not always one, and the design asks it to grow with what is typed.
     input: Entity<TextareaState>,
     emoji_open: bool,
+    emoji_names: emoji_names::Picker,
     /// Whether the attachment card is open.
     attach_open: bool,
     attach_index: usize,
@@ -248,12 +251,14 @@ pub struct InputAreaView {
     /// Voice-effect chips stay behind this control until asked for.
     voice_fx_open: bool,
     dictation: dictation::Dictation,
+    place: typed_at::BoxPlace,
 }
 
 impl EventEmitter<InputAreaEvent> for InputAreaView {}
 
 impl InputAreaView {
     pub fn init_bindings(cx: &mut App) {
+        emoji_names::init_bindings(cx);
         mentions::init_bindings(cx);
         // Only this textarea treats Control+Enter as a newline. Other fields
         // retain the component library's secondary-confirm shortcut.
@@ -289,6 +294,7 @@ impl InputAreaView {
             .detach();
         Self {
             emoji_open: false,
+            emoji_names: Default::default(),
             attach_open: false,
             attach_index: 0,
             attach_focus: cx.focus_handle().tab_stop(true),
@@ -321,6 +327,7 @@ impl InputAreaView {
             can_record: velo_audio::can_record(),
             voice_fx_open: false,
             dictation: Default::default(),
+            place: Default::default(),
         }
     }
 
@@ -336,6 +343,8 @@ impl InputAreaView {
             InputEvent::PressEnter { shift: false, .. } => {
                 if self.mentions.visible() {
                     self.accept_mention(window, cx);
+                } else if self.emoji_names.visible() {
+                    self.accept_emoji_name(window, cx);
                 } else {
                     self.submit_input(window, cx);
                 }
@@ -345,9 +354,13 @@ impl InputAreaView {
                 self.on_keystroke(cx);
                 self.follow_quick_replies(window, cx);
                 self.refresh_mentions(cx);
+                self.refresh_emoji_names(cx);
                 self.follow_link(cx);
             }
-            InputEvent::Blur => self.dismiss_mentions(cx),
+            InputEvent::Blur => {
+                self.dismiss_mentions(cx);
+                self.dismiss_emoji_names(cx);
+            }
             _ => {}
         }
     }
@@ -511,6 +524,7 @@ impl InputAreaView {
         // Before the draft is read: what was dictated goes with its chat.
         self.end_dictation(window, cx);
         self.dismiss_mentions(cx);
+        self.dismiss_emoji_names(cx);
         let old = self.input.read(cx).content();
         self.input.update(cx, |state, cx| {
             // Multi-line `set_value` parks the caret at the start. A restored
@@ -521,6 +535,7 @@ impl InputAreaView {
         });
         self.voice_fx_open = false;
         self.refresh_mentions(cx);
+        self.refresh_emoji_names(cx);
         self.follow_link(cx);
         old
     }
@@ -549,6 +564,7 @@ impl InputAreaView {
         };
         let preview = self.take_link_preview(&text).filter(|_| !self.editing);
         self.dismiss_mentions(cx);
+        self.dismiss_emoji_names(cx);
         self.quick_matches.clear();
         self.input.update(cx, |state, cx| {
             state.set_value("", window, cx);
@@ -566,6 +582,7 @@ impl InputAreaView {
     pub fn clear_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.end_dictation(window, cx);
         self.dismiss_mentions(cx);
+        self.dismiss_emoji_names(cx);
         self.input
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.follow_link(cx);
@@ -712,6 +729,7 @@ impl Render for InputAreaView {
                 .absolute()
                 .inset_0(),
             )
+            .child(self.place.measure())
             // A floor, not a ceiling: the layout's slot is what an empty
             // composer occupies, and the field grows the strip from there.
             .min_h(height)
@@ -826,6 +844,9 @@ impl Render for InputAreaView {
                             }),
                     ),
                 )
+            })
+            .when(self.emoji_names.visible(), |el| {
+                self.with_emoji_names(el, metrics, cx)
             })
             .children(self.render_dictation(metrics, cx))
             .child(self.render_composer(control, metrics, cx))
@@ -1199,6 +1220,8 @@ impl InputAreaView {
         let row = div()
             .key_context(if self.mentions.visible() {
                 "MessageComposer MentionPicker"
+            } else if self.emoji_names.visible() {
+                "MessageComposer EmojiNames"
             } else {
                 "MessageComposer"
             })
@@ -2033,6 +2056,97 @@ mod tests {
             assert_eq!(&*sent.borrow(), &[expected]);
             sent.borrow_mut().clear();
         }
+    }
+
+    #[test]
+    fn an_emoji_is_typed_by_its_name() {
+        let ComposerFixture {
+            mut cx,
+            window,
+            input,
+            ..
+        } = setup();
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let observed = sent.clone();
+        let _subscription = cx.update(|cx| {
+            cx.subscribe(&input, move |_, event: &InputAreaEvent, _| {
+                if let InputAreaEvent::SendMessage(text, ..) = event {
+                    observed.borrow_mut().push(text.clone());
+                }
+            })
+        });
+        let last = |text: &str| crate::components::emoji_grid::by_name(text, 24).len() - 1;
+        let glyph = |text: &str, at: usize| {
+            let found = crate::components::emoji_grid::by_name(text, 24);
+            crate::components::emoji_grid::glyph_at(found[at]).unwrap()
+        };
+        assert!(last("laugh") > 2);
+        for (text, keys, expected) in [
+            (
+                "é 😀 :laugh",
+                vec!["tab"],
+                format!("é 😀 {}", glyph("laugh", 0)),
+            ),
+            (":laugh", vec!["enter"], glyph("laugh", 0).to_owned()),
+            (":laugh", vec!["right", "tab"], glyph("laugh", 1).to_owned()),
+            (
+                ":laugh",
+                vec!["left", "tab"],
+                glyph("laugh", last("laugh")).to_owned(),
+            ),
+            (
+                ":laugh",
+                vec!["right", "left", "tab"],
+                glyph("laugh", 0).to_owned(),
+            ),
+        ] {
+            cx.update_window(*window, |_, window, cx| {
+                input.update(cx, |view, cx| {
+                    view.swap_text(text, window, cx);
+                    assert!(view.emoji_names.visible());
+                });
+            })
+            .unwrap();
+            cx.run_until_parked();
+            for key in keys {
+                cx.update_window(*window, |_, window, cx| {
+                    window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+                })
+                .unwrap();
+                cx.run_until_parked();
+            }
+            assert!(sent.borrow().is_empty());
+            cx.update(|cx| {
+                let view = input.read(cx);
+                assert!(!view.emoji_names.visible());
+                let field = view.input.read(cx);
+                assert_eq!(field.text().to_string(), expected);
+                assert_eq!(field.cursor(), expected.len());
+            });
+            cx.update_window(*window, |_, window, cx| {
+                window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            assert_eq!(&*sent.borrow(), &[expected]);
+            sent.borrow_mut().clear();
+        }
+        // Escape leaves the words alone, and Enter then sends them.
+        cx.update_window(*window, |_, window, cx| {
+            input.update(cx, |view, cx| {
+                view.swap_text(":laugh", window, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        for key in ["escape", "enter"] {
+            cx.update_window(*window, |_, window, cx| {
+                window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+        assert_eq!(&*sent.borrow(), &[":laugh"]);
     }
 
     #[test]
