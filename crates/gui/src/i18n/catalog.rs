@@ -358,6 +358,10 @@ catalog! {
     NoVotesYet => ("No votes yet", "Nenhum voto ainda");
     OnePersonVoted => ("1 person voted", "1 pessoa votou");
     Requested => ("Requested", "Solicitado");
+    NotSent => ("Not sent", "Não enviado");
+    NotificationNow => ("now", "agora");
+    OneMoreMessage => ("1 more message", "Mais 1 mensagem");
+    TestNotificationWorks => ("Your notifications are working.", "Suas notificações estão funcionando.");
     Download => ("Download", "Baixar");
     Preparing => ("Preparing…", "Preparando…");
     Unavailable => ("Unavailable", "Indisponível");

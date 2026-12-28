@@ -652,6 +652,10 @@ fn notifications(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> Any
                     .label("Send test")
                     .accessibility_id("test-message-alert")
                     .on_click(move |_, _, cx| {
+                        #[cfg(windows)]
+                        if crate::own_notification::show_test(cx) {
+                            return;
+                        }
                         if let Err(error) = notifications::test_message_alert() {
                             test.update(cx, |app, cx| app.report_desktop_setting_error(error, cx));
                         }

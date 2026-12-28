@@ -4,7 +4,8 @@ use std::path::Path;
 use std::ptr::null_mut;
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::UI::Notifications::{
-    NotificationSetting, ToastNotification, ToastNotificationManager, ToastNotifier,
+    NotificationSetting, ToastNotification, ToastNotificationManager, ToastNotificationMode,
+    ToastNotifier,
 };
 use windows::core::{HSTRING, h};
 use windows_registry::CURRENT_USER;
@@ -232,6 +233,41 @@ pub fn test_message_alert() -> Result<(), String> {
     notifier.Show(&notice).map_err(|error| error.to_string())?;
     chime_for(&notifier);
     Ok(())
+}
+
+/// Whether Velo may draw a notification itself now: they are on for it, and
+/// nothing asks for quiet. Otherwise the message is Windows' to deal with.
+///
+/// Two questions about quiet, because neither answers for the other: full
+/// screen programs and presentations are only in the shell's state, and
+/// Windows 11's Do not disturb only in the notification mode.
+pub fn may_show_own() -> bool {
+    let on = notifier().and_then(|notifier| notifier.Setting());
+    if on.ok() != Some(NotificationSetting::Enabled) {
+        return false;
+    }
+    let settings =
+        format!(r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\{APP_ID}");
+    let banner = CURRENT_USER
+        .open(settings)
+        .and_then(|key| key.get_u32("ShowBanner"));
+    if banner.ok() == Some(0) {
+        return false;
+    }
+    let mut state = 0;
+    // A valid writable output for the duration of the platform call.
+    if unsafe { SHQueryUserNotificationState(&mut state) } >= 0
+        && state != QUNS_ACCEPTS_NOTIFICATIONS
+    {
+        return false;
+    }
+    // Since Windows 11 22H2; older ones have no such call and say no more.
+    let mode =
+        ToastNotificationManager::GetDefault().and_then(|manager| manager.NotificationMode());
+    !matches!(
+        mode,
+        Ok(ToastNotificationMode::PriorityOnly | ToastNotificationMode::AlarmsOnly)
+    )
 }
 
 fn notification_block_reason(setting: NotificationSetting) -> Option<&'static str> {

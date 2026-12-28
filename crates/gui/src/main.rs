@@ -22,6 +22,8 @@ mod components;
 mod i18n;
 mod labs;
 mod motion;
+#[cfg(windows)]
+mod own_notification;
 mod platform;
 mod responsive;
 mod retained_image;
@@ -181,6 +183,8 @@ fn open_the_window() {
             // that delegate exists, and before the session can deliver an
             // incoming message.
             crate::platform::request_notification_authorization();
+            #[cfg(windows)]
+            own_notification::start(view.downgrade(), app_notification_window, cx);
             // The theme file is watched for the window's whole life,
             // not for the part of it that is pairing. Armed from the
             // pairing screen alone, a window that opened onto an
