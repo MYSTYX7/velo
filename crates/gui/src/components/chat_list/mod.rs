@@ -32,6 +32,7 @@ const CHAT_LIST_CONTEXT: &str = "ChatList";
 /// Everything the sidebar draws, gathered by the caller so this stays a pure
 /// function of one frame's state.
 pub struct ChatListProps<'a> {
+    pub wrapped_year: Option<i32>,
     pub cache: ChatListCache,
     pub destination: Destination,
     pub loading: bool,
@@ -133,6 +134,9 @@ pub fn render_chat_list(
                 .cloned()
                 .map(|input| render_search(input, metrics, cx)),
         )
+        .when_some(props.wrapped_year, |el, year| {
+            el.child(crate::app::wrapped::banner(year, entity.clone()))
+        })
         .when(props.destination == Destination::Channels, |el| {
             el.children(props.channel_follow.cloned().map(|input| {
                 let follow = entity.clone();

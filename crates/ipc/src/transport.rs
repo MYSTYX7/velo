@@ -329,7 +329,10 @@ use std::path::PathBuf;
 ///
 /// 59 also requires group mention and reply indicators. Both changes were
 /// developed against v57, so reject either partial v58 implementation.
-pub const PROTOCOL_VERSION: u32 = 59;
+///
+/// 60 adds LoadWrapped and its private Wrapped response. An older daemon
+/// cannot answer the recap request.
+pub const PROTOCOL_VERSION: u32 = 60;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

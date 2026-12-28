@@ -12,6 +12,10 @@ thread_local! {
  static CACHE: RefCell<VecDeque<(usize,RetainedImage)>>=const { RefCell::new(VecDeque::new()) };
 }
 
+pub(crate) fn wrapped_bitmap(text: &str) -> Option<&'static [u8]> {
+    bitmap(super::emoji_grid::glyph_index_in_any_style(text)?)
+}
+
 fn bitmap(index: usize) -> Option<&'static [u8]> {
     let start = index.checked_mul(8)?;
     let record = INDEX.get(start..)?.first_chunk::<8>()?;

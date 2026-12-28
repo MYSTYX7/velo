@@ -433,6 +433,7 @@ impl WhatsAppApp {
             || self.close_scheduled_list(cx)
             || self.cancel_chat_confirmation(cx)
             || self.cancel_invite_prompt(cx)
+            || self.close_wrapped(cx)
         {
             return;
         }

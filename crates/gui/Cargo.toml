@@ -47,6 +47,7 @@ gpui-base = { git = "https://github.com/longbridge/gpui-kit.git", features = ["g
 gpui-component = { git = "https://github.com/longbridge/gpui-kit.git", features = ["gpui-fast"] }
 gpui-kit-assets = { git = "https://github.com/longbridge/gpui-kit.git", features = ["gpui-fast"] }
 
+resvg = "0.46.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 # Ordered maps for deterministic cache eviction
 indexmap = "2.14.2"

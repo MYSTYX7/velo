@@ -60,6 +60,7 @@ pub(crate) mod sticker_hub;
 mod timeline_ctl;
 mod viewer;
 mod whats_new;
+pub(crate) mod wrapped;
 
 pub use calls::CallCard;
 pub(crate) use calls_ctl::UNHEARD_AFTER_MS;
@@ -829,6 +830,7 @@ type CardImage = (Arc<Vec<u8>>, RetainedImage);
 /// Main application struct
 pub struct WhatsAppApp {
     pub(crate) calls_open: bool,
+    pub(crate) wrapped: wrapped::State,
     pub(crate) call_history_view: Option<Entity<crate::components::call_history::CallHistory>>,
     pub(crate) shared_files_open: bool,
     /// Contact info / Group info, opened from the chat header's name.
@@ -1863,6 +1865,7 @@ impl WhatsAppApp {
         }
         Self {
             calls_open: false,
+            wrapped: wrapped::State::default(),
             call_history_view: None,
             shared_files_open: false,
             contact_info_open: false,
@@ -3298,6 +3301,7 @@ impl WhatsAppApp {
     /// someone it was never written for.
     fn clear_account_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.calls_open = false;
+        self.wrapped = wrapped::State::default();
         self.call_history_view = None;
         // The microphone and the speaker belong to the account too. This is
         // the same departure a disconnect or a logout makes — the connected
@@ -4165,6 +4169,7 @@ impl WhatsAppApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.wrapped.close();
         // What is scheduled here, for the strip above the composer: cheap,
         // a small file the daemon reads.
         self.refresh_scheduled(cx);
@@ -6058,6 +6063,16 @@ impl Render for WhatsAppApp {
             }))
             .on_action(cx.listener(|app, _: &OpenSettings, window, cx| {
                 app.open_settings(window, cx);
+            }))
+            .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _, cx| {
+                if app.wrapped_visible(cx) {
+                    match event.keystroke.key.as_str() {
+                        "left" => app.wrapped.step(-1, cx),
+                        "right" => app.wrapped.step(1, cx),
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                }
             }))
             .on_action(cx.listener(|app, _: &CloseOverlay, window, cx| {
                 app.close_overlay(window, cx);

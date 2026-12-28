@@ -38,6 +38,8 @@ pub fn render_connected_view(
     window: &mut Window,
     cx: &mut Context<WhatsAppApp>,
 ) -> impl IntoElement + use<> {
+    app.refresh_wrapped(cx);
+    let wrapped = app.wrapped.open();
     app.ensure_file_drop(cx);
     app.ensure_input_area(window, cx);
     app.ensure_chat_search_input(window, cx);
@@ -144,6 +146,7 @@ pub fn render_connected_view(
     let chat_list_cache = app.get_chat_list_cache(cx);
     let list_selected_jid = app.chat_list_selection_jid(&chat_list_cache);
     let list_props = ChatListProps {
+        wrapped_year: app.wrapped_year(),
         cache: chat_list_cache,
         destination: app.destination(),
         loading: app.chat_list_loading(cx),
@@ -413,6 +416,8 @@ pub fn render_connected_view(
     // Why the message box would only fail here, when the daemon has said.
     let composer_access = composer_access(open_chat.as_deref(), members);
     // The two panes, whichever destination they belong to.
+    let show_list = layout.show_sidebar() && (!wrapped || !layout.is_mobile());
+    let show_main = wrapped || (layout.show_chat_area() && !compact_details);
     let panes = div()
         .flex()
         .flex_1()
@@ -422,7 +427,7 @@ pub fn render_connected_view(
             !crate::theme::material::native_enabled(cx) && !liquid_glass::active(cx),
             |el| el.bg(material::ground(material::Area::Lists, cx, cx.theme().sidebar)),
         )
-        .when(layout.show_sidebar(), |el| {
+        .when(show_list, |el| {
             let sidebar = match status_list {
                 Some(props) => {
                     render_status_list(props, entity.clone(), layout, cx).into_any_element()
@@ -500,8 +505,10 @@ pub fn render_connected_view(
                     }),
             )
         })
-        .when(layout.show_chat_area() && !compact_details, |el| {
-            if destination == Destination::Status {
+        .when(show_main, |el| {
+            if wrapped {
+                el.child(app.wrapped.viewer(entity.clone()))
+            } else if destination == Destination::Status {
                 el.child(render_status_view(status_view, entity.clone(), layout, cx))
             } else {
                 el.child(render_chat_area(

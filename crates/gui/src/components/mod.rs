@@ -45,6 +45,7 @@ pub use chat_item::render_chat_item;
 pub use chat_list::{AccountSummary, ChatListProps, render_chat_list};
 pub use conversation_search::render_conversation_search;
 pub(crate) use emoji_art::symbol as emoji_symbol;
+pub(crate) use emoji_art::wrapped_bitmap;
 pub use empty_state::EmptyState;
 pub use icons::ProductIcon;
 pub use input_area_view::{InputAreaEvent, InputAreaView, PickerMedia, ReplyDraft};

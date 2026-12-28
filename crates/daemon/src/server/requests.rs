@@ -167,6 +167,24 @@ pub(super) async fn handle_request(
         ClientRequest::SendContact(request) => {
             acted(dispatch(hub, commands, Action::SendContact(request)).await)
         }
+        ClientRequest::LoadWrapped { year, hidden } => {
+            let id = match addressed(id, "a Wrapped request needs an id") {
+                Ok(id) => id,
+                Err(answer) => return answer,
+            };
+            out_of_band(
+                hub,
+                commands,
+                id,
+                Action::LoadWrapped {
+                    id,
+                    year,
+                    hidden,
+                    answer_to: outbox.clone(),
+                },
+            )
+            .await
+        }
         ClientRequest::LoadCallHistory { refresh } => {
             let id = match addressed(id, "a call history request needs an id") {
                 Ok(id) => id,
