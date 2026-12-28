@@ -242,7 +242,12 @@ pub(super) fn render(stats: &Wrapped) -> Option<Vec<Vec<u8>>> {
     intro.center(284, 92, PAPER, &number(stats.sent + stats.received));
     intro.center(340, 60, PAPER, "messages");
     intro.center(407, 30, MINT, &format!("{} sent", number(stats.sent)));
-    intro.center(451, 30, LILAC, &format!("{} received", number(stats.received)));
+    intro.center(
+        451,
+        30,
+        LILAC,
+        &format!("{} received", number(stats.received)),
+    );
     intro.ribbon(MINT, "M-15 486Q179 596 263 519T421 497");
     intro.center(578, 25, PAPER, &stats.year.to_string());
 

@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use chrono::{Local, Timelike};
 use gpui::{
-    ClipboardItem, Context, Entity, Image, ImageFormat, ObjectFit, StyledImage as _, Task, div, img,
-    prelude::*, px, rgb,
+    ClipboardItem, Context, Entity, Image, ImageFormat, ObjectFit, StyledImage as _, Task, div,
+    img, prelude::*, px, rgb,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use velo_core::Wrapped;
@@ -343,13 +343,11 @@ impl State {
                         .flex()
                         .justify_center()
                         .gap_2()
-                        .child(
-                            Button::new("wrapped-save")
-                                .label("Save")
-                                .on_click(move |_, _, cx| {
-                                    save.update(cx, |app, cx| app.wrapped.export(false, cx));
-                                }),
-                        )
+                        .child(Button::new("wrapped-save").label("Save").on_click(
+                            move |_, _, cx| {
+                                save.update(cx, |app, cx| app.wrapped.export(false, cx));
+                            },
+                        ))
                         .child(
                             Button::new("wrapped-share")
                                 .label("Copy to share")
