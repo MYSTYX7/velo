@@ -343,7 +343,9 @@ use std::path::PathBuf;
 /// reacted with on message and reaction frames. A v59 daemon would read a
 /// reaction with a sticker as one with an empty emoji, and take the reader's
 /// reaction back.
-pub const PROTOCOL_VERSION: u32 = 62;
+///
+/// 65 combines these changes with native tray navigation. Reject partial builds.
+pub const PROTOCOL_VERSION: u32 = 65;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

@@ -425,6 +425,15 @@ pub enum ClientScope {
     Account { account: AccountId },
 }
 
+/// Main views available from the native tray.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrayDestination {
+    Chats,
+    Calls,
+    Status,
+}
+
 /// A daemon-to-client frame.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -722,6 +731,8 @@ pub enum DaemonMessage {
     /// clicked. The window attaches to that account, and the chat that was
     /// clicked is waiting there as an ordinary [`DaemonMessage::OpenChat`].
     FocusAccount { account: velo_core::AccountId },
+    /// The native tray asked for a particular view.
+    Navigate { destination: TrayDestination },
     /// A message the daemon accepted could not be delivered.
     ///
     /// Also versionless, and for the same reason: nothing about the daemon's

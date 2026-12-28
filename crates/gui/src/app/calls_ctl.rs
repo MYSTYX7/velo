@@ -1657,7 +1657,7 @@ pub(crate) fn exercise_call_frame_adoption(
     let mut retired = false;
     while let Ok(event) = events.try_recv() {
         match event {
-            FromDaemon::ShowWindow
+            FromDaemon::Navigate(_) | FromDaemon::ShowWindow
             | FromDaemon::OpenChat(_)
             | FromDaemon::Accounts(_)
             | FromDaemon::Summaries(_)
