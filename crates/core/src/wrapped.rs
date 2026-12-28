@@ -33,3 +33,29 @@ impl Wrapped {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{Datelike, Local, TimeZone};
+
+    #[test]
+    fn wrapped_visibility_follows_local_midnight_for_the_whole_season() {
+        for year in [2024, 2025, 2026, 2027, 2028] {
+            let start = Local.with_ymd_and_hms(year, 12, 24, 0, 0, 0).unwrap();
+            let end = Local.with_ymd_and_hms(year + 1, 1, 8, 0, 0, 0).unwrap();
+            let tick = chrono::Duration::milliseconds(1);
+            let period = Wrapped::period(year);
+            assert!(period.contains(&(start - tick).date_naive()));
+            assert!(!period.contains(&start.date_naive()));
+            assert_eq!(Wrapped::season((start - tick).date_naive()), None);
+            for offset in 0..15 {
+                let day = start.date_naive() + chrono::Duration::days(offset);
+                assert_eq!(Wrapped::season(day), Some(year));
+            }
+            assert_eq!(Wrapped::season((end - tick).date_naive()), Some(year));
+            assert_eq!(Wrapped::season(end.date_naive()), None);
+            assert_eq!(period.start.year(), year);
+        }
+    }
+}
