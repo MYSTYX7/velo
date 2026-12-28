@@ -60,6 +60,8 @@ pub(super) struct Accounts {
     list: Vec<AccountOverview>,
     /// Unsent text of the accounts this window has left, by chat.
     drafts: HashMap<AccountId, HashMap<String, InputContent>>,
+    /// The supervisor accepted removal but may still be draining the session.
+    removing: HashSet<AccountId>,
     pub(super) confirming: Option<AccountConfirmation>,
     pub(crate) renaming: Option<(AccountId, Entity<InputState>)>,
     adding: bool,
@@ -209,6 +211,7 @@ impl WhatsAppApp {
     /// The daemon's account list changed.
     pub(super) fn adopt_accounts(&mut self, snapshot: AccountsSnapshot, cx: &mut Context<Self>) {
         self.accounts.list = snapshot.accounts;
+        self.reconcile_removals(cx);
         let list = &self.accounts.list;
         let here = |id: AccountId| list.iter().any(|account| account.id == id);
         // A list caught in the middle of a reset is briefly short of the
@@ -802,13 +805,24 @@ impl WhatsAppApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.switch_account_inner(id, true, window, cx);
+    }
+
+    fn switch_account_inner(
+        &mut self,
+        id: AccountId,
+        discard_unpaired: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let leaving = self.account_selection.active;
         if id == leaving {
             return;
         }
         // Somebody who opened "Add account" and thought better of it leaves
         // an empty slot behind, which would sit in the switcher for good.
-        let abandoned = matches!(self.app_state, AppState::WaitingForPairing { .. })
+        let abandoned = discard_unpaired
+            && matches!(self.app_state, AppState::WaitingForPairing { .. })
             && self
                 .overview(leaving)
                 .is_some_and(|account| account.identity.is_none());
@@ -938,34 +952,60 @@ impl WhatsAppApp {
             return;
         };
         let answer = control.remove_account(id);
-        // The window lets go first, so it is never left attached to an
-        // account that is being deleted under it.
+        // Detach immediately, keeping the draft in the per-account map.
+        // Switching away from a pairing screen must not request removal twice.
         if id == self.account_selection.active
             && let Some(next) = self.next_account(id)
         {
-            self.switch_account(next, window, cx);
-        }
-        self.accounts.drafts.remove(&id);
-        if self.account_selection.pictures.remove(&id.get()).is_some() {
-            self.save_account_selection(cx);
+            self.switch_account_inner(next, false, window, cx);
         }
         cx.spawn(async move |app: WeakEntity<Self>, cx| {
-            let answer = answer.await;
-            let _ = app.update(cx, |app, cx| match answer {
-                Ok(Ok(())) => {
-                    app.notify_user(crate::tr!(removing_account, name), notices::Tone::Info, cx)
-                }
-                Ok(Err(failure)) => app.notify_user(
-                    crate::tr!(account_not_removed, name, failure.detail),
-                    notices::Tone::Problem,
-                    cx,
-                ),
-                // The daemon went away; the list it sends when it is back
-                // says whether the account is still there.
-                Err(_) => {}
-            });
+            let answer = answer.await.ok();
+            let _ = app.update(cx, |app, cx| app.removal_answer(id, name, answer, cx));
         })
         .detach();
+    }
+
+    fn removal_answer(
+        &mut self,
+        id: AccountId,
+        name: String,
+        answer: Option<Result<(), crate::session::Failure>>,
+        cx: &mut Context<Self>,
+    ) {
+        match answer {
+            Some(Ok(())) => {
+                self.accounts.removing.insert(id);
+                // The list can arrive before the reply on the control connection.
+                self.reconcile_removals(cx);
+                self.notify_user(crate::tr!(removing_account, name), notices::Tone::Info, cx);
+            }
+            Some(Err(failure)) => self.notify_user(
+                crate::tr!(account_not_removed, name, failure.detail),
+                notices::Tone::Problem,
+                cx,
+            ),
+            None => self.notify_user(crate::tr!(AccountsUnavailable), notices::Tone::Problem, cx),
+        }
+    }
+
+    /// Accepted means teardown started, not that it completed. A reset may
+    /// also omit a row briefly, so only discard an acknowledged removal.
+    fn reconcile_removals(&mut self, cx: &mut Context<Self>) {
+        let accounts = &mut self.accounts;
+        let mut save = false;
+        accounts.removing.retain(|id| {
+            if let Some(row) = accounts.list.iter().find(|row| row.id == *id) {
+                // A failed teardown keeps its local state for a retry.
+                return row.status != AccountStatus::Error;
+            }
+            accounts.drafts.remove(id);
+            save |= self.account_selection.pictures.remove(&id.get()).is_some();
+            false
+        });
+        if save {
+            self.save_account_selection(cx);
+        }
     }
 
     /// Put a text field where an account's name is.
@@ -1273,6 +1313,68 @@ mod tests {
                 })
                 .unwrap();
         });
+    }
+
+    #[test]
+    fn refused_or_interrupted_removal_keeps_drafts_and_pictures() {
+        with_window(|cx, _, app| {
+            app.update(cx, |app, cx| {
+                let target = id(2);
+                app.accounts
+                    .drafts
+                    .entry(target)
+                    .or_default()
+                    .insert("chat".into(), "draft".into());
+                app.account_selection
+                    .pictures
+                    .insert(2, "remembered".into());
+                for answer in [
+                    None,
+                    Some(Err(crate::session::Failure::permanent("refused"))),
+                ] {
+                    app.removal_answer(target, "Work".into(), answer, cx);
+                    let mut snapshot = sample_accounts();
+                    snapshot.accounts.pop();
+                    app.adopt_accounts(snapshot, cx);
+                    assert_eq!(app.accounts.drafts[&target]["chat"].text(), "draft");
+                    assert_eq!(app.kept_picture(target).as_deref(), Some("remembered"));
+                    app.adopt_accounts(sample_accounts(), cx);
+                }
+            });
+        });
+    }
+
+    #[test]
+    fn accepted_removal_waits_for_the_list_and_cleans_only_the_removed_account() {
+        for list_first in [false, true] {
+            with_window(|cx, _, app| {
+                app.update(cx, |app, cx| {
+                    let target = id(2);
+                    app.accounts
+                        .drafts
+                        .entry(target)
+                        .or_default()
+                        .insert("chat".into(), "draft".into());
+                    app.account_selection.pictures.insert(2, "work".into());
+                    app.account_selection.pictures.insert(1, "home".into());
+                    let mut snapshot = sample_accounts();
+                    snapshot.accounts.pop();
+                    if list_first {
+                        app.adopt_accounts(snapshot.clone(), cx);
+                        assert!(app.accounts.drafts.contains_key(&target));
+                    }
+                    app.removal_answer(target, "Work".into(), Some(Ok(())), cx);
+                    if !list_first {
+                        assert!(app.accounts.drafts.contains_key(&target));
+                        assert!(app.kept_picture(target).is_some());
+                        app.adopt_accounts(snapshot, cx);
+                    }
+                    assert!(!app.accounts.drafts.contains_key(&target));
+                    assert!(app.kept_picture(target).is_none());
+                    assert_eq!(app.kept_picture(id(1)).as_deref(), Some("home"));
+                });
+            });
+        }
     }
 
     #[test]
