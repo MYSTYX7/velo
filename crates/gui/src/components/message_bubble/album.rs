@@ -266,7 +266,17 @@ fn reactions(message: &ChatMessage) -> Option<SharedString> {
         .collect();
     emoji.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(b.0)));
     let total: usize = emoji.iter().map(|(_, from)| from.len()).sum();
-    let mut shown: Vec<String> = emoji.iter().take(3).map(|(e, _)| (*e).clone()).collect();
+    let mut shown: Vec<String> = emoji
+        .iter()
+        .take(3)
+        .map(|(reaction, _)| {
+            if velo_core::is_sticker_reaction(reaction) {
+                crate::tr!(StickerText).to_owned()
+            } else {
+                (*reaction).clone()
+            }
+        })
+        .collect();
     if total > 1 {
         shown.push(total.to_string());
     }

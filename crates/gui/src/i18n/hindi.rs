@@ -665,4 +665,11 @@ hindi_catalog! {
     AutoDownloadDocumentsHint => "आने वाले दस्तावेज़ अपने-आप डाउनलोड करें।";
     AutoDownloadSaveToDownloads => "Downloads फ़ोल्डर में सहेजें";
     AutoDownloadSaveToDownloadsHint => "नए फ़ोटो, ऑडियो, वीडियो और दस्तावेज़ आते ही Downloads फ़ोल्डर में कॉपी करें।";
+    QuickReactions => "त्वरित प्रतिक्रियाएँ";
+    QuickReactionsHint => "संदेश पर प्रतिक्रिया देते समय ये पहले दिखती हैं। बदलने के लिए किसी एक को चुनें।";
+    QuickReactionsAdd => "त्वरित प्रतिक्रिया जोड़ें";
+    QuickReactionsReset => "हमेशा वाली छह रखें";
+    ReactionNotSent => "आपकी प्रतिक्रिया नहीं भेजी गई। फिर से कोशिश करें।";
+    StickersFromChats => "चैट से";
+    NoStickersHere => "यहाँ अभी कोई स्टिकर नहीं है। जो आप भेजते या पाते हैं, वे चैट से में दिखेंगे।";
 }

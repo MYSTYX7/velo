@@ -84,7 +84,7 @@ const VOICE_NOTE_MIME: &str = "audio/ogg; codecs=opus";
 
 /// Some animated stickers arrive wrapped in the `lottie_sticker_message`
 /// future-proof envelope instead of the top-level `sticker_message`.
-fn effective_sticker(msg: &wa::Message) -> Option<&wa::message::StickerMessage> {
+pub(super) fn effective_sticker(msg: &wa::Message) -> Option<&wa::message::StickerMessage> {
     msg.sticker_message.as_option().or_else(|| {
         msg.lottie_sticker_message
             .as_option()

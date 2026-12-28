@@ -13,7 +13,7 @@ use crate::store::chat_rows::{chat_row, recompute_chat_preview};
 use crate::store::contacts::{apply_removal_tombstone_to_history, upsert_contact_push_name};
 use crate::store::edit::apply_edit;
 use crate::store::message_rows::{NewMessage, StoredRow, insert_message};
-use crate::store::reaction::apply_reaction;
+use crate::store::reaction::{Sticker, apply_reaction, apply_sticker_reaction};
 use crate::store::read_state::UNREAD_MARKER;
 use crate::store::revoke::apply_revoke;
 use crate::store::writer::ChangeSet;
@@ -462,7 +462,18 @@ pub(super) fn apply_history_message(
                 }
             }
             MessageOp::Reaction { target_id, emoji } => {
-                apply_reaction(conn, device_id, chat, &target_id, sender, &emoji, ts_ms)?;
+                let reactor = crate::store::message_identity::stored_sender(sender, from_me);
+                apply_reaction(conn, device_id, chat, &target_id, &reactor, &emoji, ts_ms)?;
+            }
+            MessageOp::StickerReaction { target_id, proto } => {
+                let reactor = crate::store::message_identity::stored_sender(sender, from_me);
+                let sticker = Sticker {
+                    id: msg_id,
+                    proto: &proto,
+                };
+                apply_sticker_reaction(
+                    conn, device_id, chat, &target_id, &reactor, sticker, ts_ms,
+                )?;
             }
             // Not from history another member shares: every member holds the
             // poll's secret, so a sharer could write anybody's vote, ours too.
@@ -536,7 +547,11 @@ pub(super) fn apply_history_message(
 
     // Reactions the server aggregated onto the target message.
     for reaction in &wmi.reactions {
-        let Some(text) = reaction.text.as_deref() else {
+        let Some(text) = reaction
+            .text
+            .as_deref()
+            .filter(|text| !text.starts_with(crate::materialize::STICKER_REACTION))
+        else {
             continue;
         };
         let reactor = reaction
@@ -544,14 +559,17 @@ pub(super) fn apply_history_message(
             .as_option()
             .and_then(|k| {
                 if k.from_me.unwrap_or(false) {
-                    Some("")
+                    Some(String::new())
                 } else {
-                    k.participant.as_deref().or(k.remote_jid.as_deref())
+                    k.participant
+                        .as_deref()
+                        .or(k.remote_jid.as_deref())
+                        .map(|jid| crate::store::message_identity::stored_sender(jid, false))
                 }
             })
-            .unwrap_or("");
+            .unwrap_or_default();
         let reaction_ts = reaction.sender_timestamp_ms.unwrap_or(ts_ms);
-        apply_reaction(conn, device_id, chat, msg_id, reactor, text, reaction_ts)?;
+        apply_reaction(conn, device_id, chat, msg_id, &reactor, text, reaction_ts)?;
     }
 
     // Votes the phone already opened and folded onto the poll. Our own phone:

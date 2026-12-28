@@ -75,6 +75,7 @@ pub use chat::{
     PollContent, PollVote, ReleasedMedia, Resend, SubgroupKind, download_cache_key,
 };
 pub use chat::{fallback_chat_name, fallback_sender_name, is_phone_label, outranks_label};
+pub use chat::{is_sticker_reaction, reaction_text, sticker_reaction};
 pub use events::{AvatarOutcome, AvatarResolution, ReceiptType, UiEvent, UploadPhase};
 pub use group::{
     GroupApplication, GroupCommand, GroupMember, GroupReply, GroupRoster, GroupSummary,

@@ -550,10 +550,12 @@ mod tests {
                         reaction_picker_full: false,
                         reaction_picker_query: String::new(),
                         reaction_picker_search: None,
+                        reaction_picker_stickers: None,
                         pinned: false,
                         selecting: false,
                         selected: false,
                         reaction_faces,
+                        reaction_stickers: Default::default(),
                     };
                     render_message_bubble(props, self.app.clone(), layout, cx)
                 }))

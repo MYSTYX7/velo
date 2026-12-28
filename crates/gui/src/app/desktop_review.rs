@@ -13,10 +13,16 @@
 //! side by side: 1 has the ordinary messages, 2 loading, failure and controls.
 //! VELO_REVIEW_MENTIONS=1 puts the "@" mark on the two chats with unread
 //! messages, and in the open chat shows the "@" button once scrolled up.
+//! VELO_REVIEW_QUICK_REACTIONS shows the quick `strip` on the last message, or
+//! the row in Settings: `setting`, or `choosing` with its emoji grid open.
+//! VELO_REVIEW_QUICK_ROW gives the row other emoji, with spaces between.
+//! VELO_REVIEW_CHAT=sticker-reactions, with -hover, -list or -picker after it,
+//! shows reactions with stickers.
 use super::*;
 use crate::components::{BubbleText, message_bubble::BubbleProps};
 use crate::theme::{self, Preset, ThemeSettings};
 use gpui::{Bounds, WindowBounds, WindowOptions, px, size};
+use gpui_component::ActiveTheme as _;
 
 const CHATS: [(&str, &str); 8] = [
     ("Mira", "See you at the studio!"),
@@ -105,6 +111,15 @@ fn review_settings() -> ThemeSettings {
             |_| Default::default(),
             |id| id.parse().expect("review doodle size"),
         ),
+        // VELO_REVIEW_QUICK_ROW is a list of emoji with spaces between.
+        quick_reactions: {
+            let row = std::env::var("VELO_REVIEW_QUICK_ROW").ok().map(|row| {
+                row.split_whitespace()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            });
+            theme::quick_reactions::resolve(row.as_deref(), &mut Vec::new())
+        },
         ..Default::default()
     }
 }
@@ -719,6 +734,27 @@ fn review_chat_polish(
                 app.open_reactors(&show, cx);
             }
         }
+        // The chips with stickers in them; "-list" and "-hover" for who gave
+        // them, "-picker" for the page they are chosen on.
+        "sticker-reactions"
+        | "sticker-reactions-hover"
+        | "sticker-reactions-list"
+        | "sticker-reactions-picker" => {
+            seed_reactions_review_chat(app);
+            seed_sticker_reactions(app);
+            app.select_chat(REACTIONS_CHAT.into(), ChatOpen::ToCompose, window, cx);
+            if mode.ends_with("-list") {
+                let show = reactors::ShowReactors {
+                    jid: REACTIONS_CHAT.into(),
+                    id: "review-reactions-0".into(),
+                };
+                app.open_reactors(&show, cx);
+            }
+            if mode.ends_with("-picker") {
+                app.open_full_reaction_picker("review-reactions-7", window, cx);
+                app.show_reaction_stickers(true, window, cx);
+            }
+        }
         "group" | "reaction" | "mention" => {
             seed_group_review_chat(app);
             app.select_chat("review-chat@g.us".into(), ChatOpen::ToCompose, window, cx);
@@ -1263,6 +1299,40 @@ fn seed_reactions_review_chat(app: &mut WhatsAppApp) {
     app.invalidate_chat_cache();
 }
 
+/// One of the built-in stickers as somebody would react with it.
+fn review_sticker(name: &str) -> (String, velo_core::MediaContent) {
+    use sha2::Digest as _;
+    let bytes = crate::components::sticker_packs::bytes(name).expect("built-in sticker");
+    let key = velo_core::sticker_reaction(&sha2::Sha256::digest(&bytes));
+    let picture =
+        velo_core::MediaContent::sticker(Arc::new(bytes), "image/webp".into(), false, false);
+    (key, picture)
+}
+
+/// Stickers among the reactions: some given by several, one by us alone, and
+/// one whose picture has not arrived.
+fn seed_sticker_reactions(app: &mut WhatsAppApp) {
+    let (first, first_picture) = review_sticker(REVIEW_STICKER);
+    let (second, second_picture) = review_sticker("hinglish-03");
+    let lost = velo_core::sticker_reaction(b"lost");
+    app.reaction_stickers.remember(&first, &first_picture);
+    app.reaction_stickers.remember(&second, &second_picture);
+    let given = [
+        (0, &first, "fixture0@example.invalid"),
+        (0, &first, "fixture5@example.invalid"),
+        (0, &second, "guest20@example.invalid"),
+        (1, &second, "1@lid"),
+        (3, &first, "fixture3@example.invalid"),
+        (4, &lost, "guest3@example.invalid"),
+    ];
+    let chat = app.find_chat_mut(REACTIONS_CHAT).expect("review chat");
+    for (row, sticker, who) in given {
+        chat.messages[row].add_reaction(sticker.clone(), who.into());
+    }
+}
+
+const REVIEW_STICKER: &str = "hinglish-01";
+
 /// The window with the card of one reaction on it, as under a pointer.
 struct ReactorsHover {
     app: Entity<WhatsAppApp>,
@@ -1278,6 +1348,29 @@ impl Render for ReactorsHover {
                 .top(px(120.))
                 .child(self.card.clone()),
         )
+    }
+}
+
+/// The quick reactions as Settings shows them, without the page above them.
+struct QuickReactionsSetting(Entity<WhatsAppApp>);
+
+impl Render for QuickReactionsSetting {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let metrics = cx.product().metrics;
+        let app = self.0.read(cx);
+        div()
+            .size_full()
+            .bg(cx.theme().background)
+            .p(metrics.space_xxl())
+            .children(app.settings(cx).map(|settings| {
+                crate::views::render_quick_reactions(
+                    &settings.draft.quick_reactions,
+                    app.quick_reaction_editor(),
+                    self.0.clone(),
+                    metrics,
+                    cx,
+                )
+            }))
     }
 }
 
@@ -1723,12 +1816,47 @@ fn synthetic_desktop() {
             if !passive {
                 window.activate_window();
             }
-            if std::env::var("VELO_REVIEW_CHAT").as_deref() == Ok("reactions-hover") {
+            // The strip on the last message, or "setting" and "choosing" for
+            // the row in Settings, without and with its grid open.
+            if let Ok(mode) = std::env::var("VELO_REVIEW_QUICK_REACTIONS") {
+                app.update(cx, |app, cx| {
+                    if mode == "strip" {
+                        let id = app
+                            .selected_chat_data()
+                            .and_then(|chat| chat.messages.last())
+                            .map(|message| message.id.clone());
+                        if let Some(id) = id {
+                            app.toggle_reaction_picker(&id, cx);
+                        }
+                        return;
+                    }
+                    let mut state = SettingsState::new(review_settings());
+                    state.section = SettingsSection::Appearance;
+                    app.settings
+                        .update(cx, |settings, cx| settings.show(state, cx));
+                    if mode == "choosing" {
+                        app.edit_quick_reaction(1, window, cx);
+                    }
+                });
+                if mode != "strip" {
+                    let setting = cx.new(|cx| {
+                        cx.observe(&app, |_, _, cx| cx.notify()).detach();
+                        QuickReactionsSetting(app)
+                    });
+                    return cx.new(|cx| gpui_component::Root::new(setting, window, cx));
+                }
+            }
+            let hovered = match std::env::var("VELO_REVIEW_CHAT").as_deref() {
+                Ok("reactions-hover") => Some("👍".to_owned()),
+                Ok("sticker-reactions-hover") => Some(review_sticker(REVIEW_STICKER).0),
+                _ => None,
+            };
+            if let Some(hovered) = hovered {
                 let card = reactors::ReactorsCard::build(
                     app.clone(),
                     REACTIONS_CHAT.into(),
                     "review-reactions-0".into(),
-                    "👍".into(),
+                    hovered.into(),
                     cx,
                 );
                 let hover = cx.new(|_| ReactorsHover { app, card });
@@ -2096,10 +2224,12 @@ impl Render for PhotoSheet {
                             reaction_picker_full: false,
                             reaction_picker_query: String::new(),
                             reaction_picker_search: None,
+                            reaction_picker_stickers: None,
                             pinned: false,
                             selecting: false,
                             selected: false,
                             reaction_faces: HashMap::new(),
+                            reaction_stickers: Default::default(),
                         };
                         (row.adjust)(&mut props);
                         crate::components::render_message_bubble(

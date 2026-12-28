@@ -283,6 +283,15 @@ impl Render for ReactorsCard {
             .take(shown)
             .map(|jid| app.reactor(&self.chat_jid, jid))
             .collect();
+        // In a chip it is small; here is the room to see what it is.
+        let sticker = velo_core::is_sticker_reaction(&self.emoji).then(|| {
+            crate::components::message_bubble::reaction_symbol(
+                &self.emoji,
+                app.reaction_sticker(&self.emoji, cx).as_ref(),
+                metrics.touch_target() * 1.5,
+                cx,
+            )
+        });
         // Clear of the chips, so the one beside it stays in sight.
         div()
             .py(metrics.reaction_height())
@@ -297,6 +306,13 @@ impl Render for ReactorsCard {
                         .border_1()
                         .border_color(cx.theme().border)
                         .shadow_md()
+                        .children(sticker.map(|sticker| {
+                            div()
+                                .flex()
+                                .justify_center()
+                                .py(metrics.space_sm())
+                                .child(sticker)
+                        }))
                         .font_family(cx.theme().font_family.clone())
                         .text_color(cx.theme().popover_foreground)
                         .children(
@@ -421,10 +437,18 @@ pub(super) fn render_reactors(
                                             .max_w(metrics.touch_target() * 2.0)
                                             .truncate()
                                             .pr(metrics.space_md())
-                                            .child(crate::components::emoji_symbol(
-                                                emoji,
-                                                metrics.reaction_emoji(),
-                                            )),
+                                            .child(
+                                                crate::components::message_bubble::reaction_symbol(
+                                                    emoji,
+                                                    state.reaction_sticker(emoji, cx).as_ref(),
+                                                    if velo_core::is_sticker_reaction(emoji) {
+                                                        metrics.reaction_sticker()
+                                                    } else {
+                                                        metrics.reaction_emoji()
+                                                    },
+                                                    cx,
+                                                ),
+                                            ),
                                     ),
                                 )
                             })

@@ -129,6 +129,7 @@ pub(super) fn stored_to_chat_message(stored: velo_chat_store::StoredMessage) -> 
         is_read: is_read || system.is_some(),
         media,
         reactions: std::collections::HashMap::new(),
+        reaction_stickers: std::collections::HashMap::new(),
         // The store has tracked the real delivery state all along; the UI used
         // to flatten it to a bool and lose the delivered/read distinction that
         // the second tick exists to show.

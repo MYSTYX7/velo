@@ -580,6 +580,7 @@ fn render_row(
             let reaction_faces = app.reaction_faces(chat_jid, msg);
             let unasked = app.unasked_reactors(&reaction_faces);
             let poll_unasked = app.poll_unasked(chat_jid, msg);
+            let unasked_stickers = app.unasked_reaction_stickers(msg);
             let props = BubbleProps {
                 // How a channel's posts come by their ids is not known.
                 sender_device: (!chat_jid.ends_with("@newsletter"))
@@ -643,6 +644,7 @@ fn render_row(
                 reaction_picker_full: app.reaction_picker_full(),
                 reaction_picker_query: app.reaction_picker_query().to_string(),
                 reaction_picker_search: app.reaction_picker_search(),
+                reaction_picker_stickers: app.reaction_picker_stickers(),
                 selecting: app
                     .message_selection()
                     .first()
@@ -654,6 +656,7 @@ fn render_row(
                 },
                 is_preparing: app.is_audio_preparing(message_id),
                 reaction_faces,
+                reaction_stickers: app.reaction_sticker_images(msg, cx),
             };
 
             let bubble = render_message_bubble(props, entity.clone(), layout, cx);
@@ -686,6 +689,14 @@ fn render_row(
                 let (chat, id) = (chat_jid.clone(), msg.id.clone());
                 cx.defer(move |cx| {
                     entity.update(cx, |app, cx| app.ask_earlier_votes(&chat, &id, cx));
+                });
+            }
+            if !unasked_stickers.is_empty() {
+                let entity = entity.clone();
+                cx.defer(move |cx| {
+                    entity.update(cx, |app, cx| {
+                        app.want_reaction_stickers(unasked_stickers, cx);
+                    });
                 });
             }
             let app = entity.read(cx);

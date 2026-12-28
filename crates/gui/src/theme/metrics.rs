@@ -470,6 +470,8 @@ tokens! {
     /// The emoji in a reaction chip, and the pictures beside it.
     reaction_emoji = scaled(20.0);
     reaction_avatar = scaled(18.0);
+    /// A sticker needs a little more than an emoji to be told apart.
+    reaction_sticker = scaled(24.0);
     /// How far beyond the viewport the timeline keeps rows laid out.
     ///
     /// About a screen either way, which is a claim about the rows rather than

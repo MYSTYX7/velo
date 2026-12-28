@@ -761,4 +761,11 @@ catalog! {
     AutoDownloadDocumentsHint => ("Automatically download incoming document attachments.", "Baixar automaticamente documentos recebidos.");
     AutoDownloadSaveToDownloads => ("Save to Downloads folder", "Salvar na pasta Downloads");
     AutoDownloadSaveToDownloadsHint => ("Copy new photos, audio, videos and documents to your Downloads folder as they arrive.", "Copiar novas fotos, áudios, vídeos e documentos para a pasta Downloads assim que chegarem.");
+    QuickReactions => ("Quick reactions", "Reações rápidas");
+    QuickReactionsHint => ("Offered first when you react to a message. Choose one to change it.", "Oferecidas primeiro quando você reage a uma mensagem. Escolha uma para trocá-la.");
+    QuickReactionsAdd => ("Add a quick reaction", "Adicionar uma reação rápida");
+    QuickReactionsReset => ("Use the usual six", "Usar as seis de sempre");
+    ReactionNotSent => ("Your reaction was not sent. Try again.", "Sua reação não foi enviada. Tente novamente.");
+    StickersFromChats => ("From chats", "Das conversas");
+    NoStickersHere => ("No stickers here yet. Those you send or receive appear under From chats.", "Ainda não há figurinhas aqui. As que você envia ou recebe aparecem em Das conversas.");
 }

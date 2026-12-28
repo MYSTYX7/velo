@@ -21,6 +21,7 @@ use super::accent::Accent;
 use super::doodle::{DoodleSize, UnknownDoodleSizeError};
 use super::metrics::Density;
 use super::palette::{Palette, Preset, Rgb};
+use super::quick_reactions;
 use super::window_material::{SeeThrough, WindowMaterial};
 
 /// Base font size in logical pixels, which `Root` turns into the window's
@@ -71,6 +72,10 @@ pub struct ThemeFile {
     /// `small`, `medium` or `large`: the drawings of a doodle wallpaper.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub doodle_size: Option<String>,
+    /// The emoji offered first when reacting, in order. Omitted means the
+    /// usual six.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quick_reactions: Option<Vec<String>>,
     /// `off`, `minimal`, `balanced` or `expressive`.
     pub motion: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -115,6 +120,7 @@ pub struct ThemeSettings {
     pub language: crate::i18n::Language,
     pub wallpaper: super::wallpaper::Wallpaper,
     pub doodle_size: DoodleSize,
+    pub quick_reactions: Vec<&'static str>,
     pub motion: crate::motion::MotionLevel,
     pub reduce_transparency: bool,
     pub window_material: WindowMaterial,
@@ -146,6 +152,7 @@ impl Default for ThemeSettings {
             language: crate::i18n::Language::default(),
             wallpaper: super::wallpaper::Wallpaper::default(),
             doodle_size: DoodleSize::default(),
+            quick_reactions: quick_reactions::USUAL.to_vec(),
             motion: crate::motion::MotionLevel::default(),
             reduce_transparency: false,
             window_material: WindowMaterial::default(),
@@ -315,6 +322,9 @@ impl ThemeSettings {
             }),
         };
 
+        let quick_reactions =
+            quick_reactions::resolve(file.quick_reactions.as_deref(), &mut problems);
+
         let motion = match file.motion.as_deref() {
             None => crate::motion::MotionLevel::default(),
             Some(name) => crate::motion::MotionLevel::parse(name).unwrap_or_else(|| {
@@ -368,6 +378,7 @@ impl ThemeSettings {
                 .unwrap_or_default(),
             wallpaper,
             doodle_size,
+            quick_reactions,
             motion,
             reduce_transparency: file.reduce_transparency.unwrap_or_default(),
             window_material,
@@ -464,6 +475,12 @@ impl ThemeSettings {
             // Older readers reject a document with a key they do not know.
             doodle_size: (self.doodle_size != DoodleSize::default())
                 .then(|| self.doodle_size.id().to_string()),
+            quick_reactions: (self.quick_reactions != quick_reactions::USUAL).then(|| {
+                self.quick_reactions
+                    .iter()
+                    .map(|emoji| (*emoji).to_owned())
+                    .collect()
+            }),
             motion: Some(self.motion.id().to_string()),
             reduce_transparency: self.reduce_transparency.then_some(true),
             window_material: (self.window_material != WindowMaterial::default())
@@ -761,6 +778,7 @@ mod tests {
             language: crate::i18n::Language::Portuguese,
             wallpaper: crate::theme::wallpaper::Wallpaper::Ocean,
             doodle_size: DoodleSize::Small,
+            quick_reactions: vec!["🔥", "🎉"],
             motion: crate::motion::MotionLevel::Expressive,
             reduce_transparency: true,
             window_material: WindowMaterial::MicaAlt,
@@ -792,6 +810,21 @@ mod tests {
         assert_eq!(reloaded.language, settings.language);
         assert_eq!(reloaded.wallpaper, settings.wallpaper);
         assert_eq!(reloaded.doodle_size, settings.doodle_size);
+        assert_eq!(reloaded.quick_reactions, settings.quick_reactions);
+    }
+
+    /// The usual six are not written, and one emoji this version does not
+    /// know costs neither its neighbours nor the rest of the file.
+    #[test]
+    fn quick_reactions_are_absent_by_default_and_survive_an_unknown_one() {
+        assert!(!preview(&ThemeSettings::default()).contains("quick_reactions"));
+        let odd = resolve(r#"{ "font_size": 18, "quick_reactions": ["🔥", "?", "🎉"] }"#);
+        assert_eq!(odd.quick_reactions, ["🔥", "🎉"]);
+        assert_eq!(odd.problems.len(), 1);
+        assert_eq!(odd.font_size, 18.0);
+        let empty = resolve(r#"{ "quick_reactions": [] }"#);
+        assert_eq!(empty.quick_reactions, quick_reactions::USUAL);
+        assert!(empty.problems.is_empty());
     }
 
     /// Older versions refuse a file with a key they do not know, so an opaque

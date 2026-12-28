@@ -59,7 +59,7 @@ pub use protocol::{
     ContactSummary, DaemonEvent, DaemonMessage, Download, EditMessage, EnsureAvatars, FileMatch,
     GroupInvitePreview, GroupMembers, InstallPlugin, JoinedInvite, LoadChats, LoadMessages,
     MarkAudioPlayed, MarkRead, MarkStatusWatched, MessageInfoRequest, MessagePreview, PageCursor,
-    PairingCode, PollRef, ProtocolError, Repeat, Request, RequestId, RevokeMessage,
+    PairingCode, PollRef, ProtocolError, ReactionSticker, Repeat, Request, RequestId, RevokeMessage,
     ScheduledMessage, SendAudio, SendContact, SendMedia, SendPoll, SendReaction, SendText,
     StarMessage, StateSnapshot, StateVersion, Typing, VotePoll,
 };

@@ -2198,23 +2198,43 @@ impl Bridge {
                 );
                 CommandOutcome::Accepted
             }
-            Action::SendReaction(velo_ipc::SendReaction {
-                chat_jid,
-                message_id,
-                emoji,
-            }) => {
+            Action::SendReaction {
+                id,
+                request:
+                    velo_ipc::SendReaction {
+                        chat_jid,
+                        message_id,
+                        emoji,
+                        sticker,
+                    },
+                answer_to,
+            } => {
+                // Before a staged sticker is taken: see `too_busy`.
                 let Some(permit) = self.permit() else {
                     return too_busy();
                 };
-                // Nothing to draw ahead of the send: the front end paints
-                // its own reaction optimistically and the network echo
-                // confirms it, so the task's answer is dropped like a send's
-                // own delivery is — `hold` only keeps the permit for it.
-                let task = client.send_reaction(chat_jid, message_id, emoji);
+                let sticker = match sticker {
+                    None => None,
+                    Some(source) => match self.reaction_sticker(source).await {
+                        Ok(sticker) => Some(sticker),
+                        Err(refusal) => return CommandOutcome::Refused(refusal),
+                    },
+                };
+                // Accepted now, so that a second tap is not kept waiting
+                // behind the first one's round trip, and answered when the
+                // network has: the front end drew its reaction ahead of this
+                // and takes it back if it did not go out.
+                let task = match sticker {
+                    Some(sticker) => client.send_sticker_reaction(chat_jid, message_id, sticker),
+                    None => client.send_reaction(chat_jid, message_id, emoji),
+                };
                 hold(
                     permit,
                     [velo_session::spawn(async move {
-                        let _ = task.await;
+                        let result = task.await;
+                        if let Some(id) = id {
+                            answer_now(&answer_to, answered(id, mutation_answer(id, result)));
+                        }
                     })],
                 );
                 CommandOutcome::Accepted
@@ -2908,6 +2928,46 @@ impl Bridge {
         }
     }
 
+    /// The sticker a reaction names, with the bytes of a staged one.
+    ///
+    /// Taken as a file send takes its payload, and off this thread for the
+    /// same reason.
+    async fn reaction_sticker(
+        &self,
+        source: velo_ipc::ReactionSticker,
+    ) -> Result<velo_session::ReactionSticker, String> {
+        let upload = match source {
+            velo_ipc::ReactionSticker::Upload { upload } => upload,
+            velo_ipc::ReactionSticker::Message {
+                chat_jid,
+                message_id,
+            } => {
+                return Ok(velo_session::ReactionSticker::Message {
+                    chat_jid,
+                    message_id,
+                });
+            }
+            velo_ipc::ReactionSticker::Reaction { key } => {
+                return Ok(velo_session::ReactionSticker::Given(key));
+            }
+        };
+        let account_media = crate::media::AccountMedia::new(self.hub.account_id());
+        let key = upload.clone();
+        let taken = velo_session::unblock(move || {
+            account_media.take_for_send(&key, velo_core::OutgoingMedia::Sticker)
+        })
+        .await;
+        match taken {
+            Ok(Some((data, _))) => Ok(velo_session::ReactionSticker::Bytes(data)),
+            Ok(None) => Err(format!(
+                "nothing cached under {upload}; stage it before sending"
+            )),
+            Err(e) => Err(format!(
+                "the payload staged under {upload} could not be read: {e}"
+            )),
+        }
+    }
+
     pub(super) fn permit(&self) -> Option<OwnedSemaphorePermit> {
         Arc::clone(&self.in_flight).try_acquire_owned().ok()
     }
@@ -3427,11 +3487,21 @@ mod tests {
     }
 
     fn send_reaction() -> Action {
-        Action::SendReaction(velo_ipc::SendReaction {
-            chat_jid: fixtures::PEER.to_string(),
-            message_id: "3EB0A".to_string(),
-            emoji: "👍".to_string(),
-        })
+        let (answer_to, _) = tokio::sync::mpsc::channel(1);
+        reaction_answered_to(None, answer_to)
+    }
+
+    fn reaction_answered_to(id: Option<RequestId>, answer_to: Outbox) -> Action {
+        Action::SendReaction {
+            id,
+            request: velo_ipc::SendReaction {
+                chat_jid: fixtures::PEER.to_string(),
+                message_id: "3EB0A".to_string(),
+                emoji: "👍".to_string(),
+                sticker: None,
+            },
+            answer_to,
+        }
     }
 
     #[tokio::test]
@@ -3456,6 +3526,23 @@ mod tests {
             b.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
         );
+    }
+
+    /// A sticker that was never staged is said to be missing, and one that
+    /// was is taken: nothing else would ever remove it.
+    #[tokio::test]
+    async fn a_staged_sticker_is_taken_for_its_reaction() {
+        let bridge = connected();
+        let key = staged_key("reaction-sticker");
+        crate::media::put(&key, b"webp").expect("a staged payload");
+        let source = || velo_ipc::ReactionSticker::Upload {
+            upload: key.clone(),
+        };
+        assert_eq!(
+            bridge.reaction_sticker(source()).await,
+            Ok(velo_session::ReactionSticker::Bytes(b"webp".to_vec()))
+        );
+        assert!(bridge.reaction_sticker(source()).await.is_err());
     }
 
     /// The refusal for being busy asks the client to retry, so it must not
@@ -3566,6 +3653,36 @@ mod tests {
             bridge.act(&client, send_reaction()).await,
             CommandOutcome::Accepted
         );
+        client.close(Duration::from_secs(1)).await;
+    }
+
+    /// The window drew the reaction before it was sent, so one that did not
+    /// go out has to say so under the id it was asked with.
+    #[tokio::test]
+    async fn a_reaction_that_fails_is_answered_after_it_was_accepted() {
+        let mut bridge = connected();
+        let client = client();
+        let (answer_to, mut answers) = tokio::sync::mpsc::channel(2);
+
+        // There is no session behind this client, so the send cannot work.
+        assert_eq!(
+            bridge
+                .act(&client, reaction_answered_to(Some(42), answer_to))
+                .await,
+            CommandOutcome::Accepted
+        );
+        let frame = tokio::time::timeout(Duration::from_secs(5), answers.recv())
+            .await
+            .expect("an answer in time")
+            .expect("an answer");
+        let frame: DaemonMessage = serde_json::from_str(&frame).unwrap();
+        assert!(matches!(
+            frame,
+            DaemonMessage::Error {
+                id: Some(42),
+                error: ProtocolError::Refused { .. }
+            }
+        ));
         client.close(Duration::from_secs(1)).await;
     }
 

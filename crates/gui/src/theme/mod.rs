@@ -29,6 +29,7 @@ pub mod liquid_glass;
 pub mod material;
 pub mod metrics;
 pub mod palette;
+pub mod quick_reactions;
 pub mod wallpaper;
 pub mod window_material;
 
@@ -140,6 +141,8 @@ pub struct ProductTheme {
     /// What the conversation is drawn on.
     pub wallpaper: wallpaper::Wallpaper,
     pub doodle_size: doodle::DoodleSize,
+    /// The emoji offered first when reacting, in order.
+    pub quick_reactions: Vec<&'static str>,
     /// How much the interface moves.
     pub motion: crate::motion::MotionLevel,
     pub reduce_transparency: bool,
@@ -211,6 +214,7 @@ impl ProductTheme {
             dark_theme: settings.dark_theme,
             wallpaper: settings.wallpaper,
             doodle_size: settings.doodle_size,
+            quick_reactions: settings.quick_reactions,
             motion: settings.motion,
             reduce_transparency: settings.reduce_transparency,
             window_material: settings.window_material,
@@ -242,6 +246,7 @@ impl ProductTheme {
             language: self.language,
             wallpaper: self.wallpaper,
             doodle_size: self.doodle_size,
+            quick_reactions: self.quick_reactions.clone(),
             motion: self.motion,
             reduce_transparency: self.reduce_transparency,
             window_material: self.window_material,

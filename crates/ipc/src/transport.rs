@@ -338,7 +338,12 @@ use std::path::PathBuf;
 /// or has failed instead of when it is taken. A v59 daemon would refuse the
 /// first, and a v59 window would never learn that a vote did not go through.
 /// It also adds `QuotedKind::Poll`, which v59 cannot read.
-pub const PROTOCOL_VERSION: u32 = 61;
+///
+/// 62 adds `SendReaction.sticker`, and the pictures of the stickers people
+/// reacted with on message and reaction frames. A v59 daemon would read a
+/// reaction with a sticker as one with an empty emoji, and take the reader's
+/// reaction back.
+pub const PROTOCOL_VERSION: u32 = 62;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

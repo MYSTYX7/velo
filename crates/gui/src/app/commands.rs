@@ -340,6 +340,7 @@ impl WhatsAppApp {
             return;
         };
         self.cancel_camera_preview(cx);
+        self.quick_reaction_editor = None;
         self.settings
             .update(cx, |settings, _| settings.devices.cancel_prepared_call());
         if section == SettingsSection::AudioVideo {
@@ -396,6 +397,7 @@ impl WhatsAppApp {
     /// discard — `revert_theme` is the way back.
     pub fn close_settings(&mut self, cx: &mut Context<Self>) -> bool {
         self.cancel_camera_preview(cx);
+        self.quick_reaction_editor = None;
         let closed = self.settings.update(cx, |settings, cx| settings.close(cx));
         if closed {
             cx.notify();
@@ -419,6 +421,7 @@ impl WhatsAppApp {
         }
         if self.close_message_menu(window, cx)
             || self.close_reaction_picker(window, cx)
+            || self.close_quick_reaction_editor(cx)
             || self.cancel_message_delete(cx)
             || self.cancel_forward_picker(cx)
             || self.cancel_selection(cx)

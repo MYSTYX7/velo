@@ -147,7 +147,15 @@ pub(super) async fn handle_request(
             acted(dispatch(hub, commands, Action::SendMedia(*request)).await)
         }
         ClientRequest::SendReaction(request) => {
-            acted(dispatch(hub, commands, Action::SendReaction(*request)).await)
+            let action = Action::SendReaction {
+                id,
+                request: *request,
+                answer_to: outbox.clone(),
+            };
+            match id {
+                Some(id) => out_of_band(hub, commands, id, action).await,
+                None => acted(dispatch(hub, commands, action).await),
+            }
         }
         ClientRequest::StarMessage(request) => {
             acted(dispatch(hub, commands, Action::StarMessage(*request)).await)

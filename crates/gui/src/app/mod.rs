@@ -43,11 +43,14 @@ pub(crate) mod message_menu;
 pub(crate) mod message_pins;
 mod messages;
 pub mod notices;
+mod own_reactions;
 mod paging;
 pub(crate) mod people;
 mod plugins_ctl;
 pub(crate) mod poll_composer;
 pub(crate) mod poll_votes;
+pub(crate) mod quick_reactions;
+pub(crate) mod reaction_stickers;
 pub(crate) mod reactors;
 mod recording;
 mod recovery;
@@ -344,6 +347,7 @@ pub use notices::what_went_wrong;
 pub use search::ConversationSearch;
 pub use settings::{SettingsSection, SettingsState};
 pub use status::{Destination, StatusPane};
+pub use timeline_ctl::StickerPage;
 pub use viewer::MediaViewer;
 
 use std::cell::RefCell;
@@ -1072,6 +1076,14 @@ pub struct WhatsAppApp {
     earlier_votes: ballots::EarlierVotes,
     /// The larger pictures of the links on screen.
     link_pictures: link_pictures::LinkPictures,
+    /// This window's own reactions still waiting for an answer, by chat and
+    /// message. See [`own_reactions`].
+    pending_reactions: std::collections::HashMap<(String, String), own_reactions::PendingReaction>,
+    reaction_turn: u64,
+    /// The pictures of the stickers people reacted with.
+    reaction_stickers: reaction_stickers::ReactionStickers,
+    /// The grid open under the quick reactions in Settings.
+    quick_reaction_editor: Option<quick_reactions::QuickReactionEditor>,
     /// Where both paged lists continue, and whether either is asking. See
     /// [`paging`].
     pages: Entity<paging::Pages>,
@@ -1283,6 +1295,8 @@ pub struct WhatsAppApp {
     /// rather than the six-emoji strip under the bubble.
     reaction_picker_full: bool,
     reaction_picker_query: String,
+    /// The sticker page of that grid, while it is the one showing.
+    reaction_picker_stickers: Option<StickerPage>,
     reaction_picker_search: Option<Entity<gpui_component::input::InputState>>,
     reaction_picker_subscription: Option<gpui::Subscription>,
     /// Messages chosen for a bulk action, in the chat they were chosen in.
@@ -1982,6 +1996,10 @@ impl WhatsAppApp {
             ballots: Default::default(),
             earlier_votes: Default::default(),
             link_pictures: Default::default(),
+            pending_reactions: std::collections::HashMap::new(),
+            reaction_turn: 0,
+            reaction_stickers: Default::default(),
+            quick_reaction_editor: None,
             pages: cx.new(|_| paging::Pages::new()),
             watched_status: std::collections::HashSet::new(),
             viewer: cx.new(viewer::Viewer::new),
@@ -2071,6 +2089,7 @@ impl WhatsAppApp {
             reaction_picker_for: None,
             reaction_picker_full: false,
             reaction_picker_query: String::new(),
+            reaction_picker_stickers: None,
             reaction_picker_search: None,
             reaction_picker_subscription: None,
             message_selection: Vec::new(),
@@ -3422,6 +3441,8 @@ impl WhatsAppApp {
         self.jump_new_count = 0;
         self.forward_picker = None;
         self.forwarding = Default::default();
+        self.pending_reactions.clear();
+        self.reaction_stickers = Default::default();
         // The reader is a selection too, and a JID-keyed one. Left alone, it
         // pointed the new account at the old account's contact: at their
         // updates if that contact exists there — watched by nobody in this
@@ -3777,6 +3798,10 @@ impl WhatsAppApp {
 
     pub fn reaction_picker_query(&self) -> &str {
         &self.reaction_picker_query
+    }
+
+    pub fn reaction_picker_stickers(&self) -> Option<StickerPage> {
+        self.reaction_picker_stickers.clone()
     }
 
     pub fn reaction_picker_search(&self) -> Option<Entity<gpui_component::input::InputState>> {
@@ -4288,6 +4313,8 @@ impl WhatsAppApp {
             self.reaction_picker_for = None;
             self.reaction_picker_full = false;
             self.link_pictures.retry();
+            self.reaction_picker_stickers = None;
+            self.reaction_stickers.retry();
             // The menu was raised over this conversation's rows, so it goes
             // with them.
             self.dismiss_message_menu(window, cx);
@@ -5736,10 +5763,19 @@ impl WhatsAppApp {
         message_id: String,
         sender: String,
         emoji: String,
+        sticker: Option<MediaContent>,
         cx: &mut App,
     ) {
+        if let Some(sticker) = &sticker {
+            self.reaction_stickers.remember(&emoji, sticker);
+        }
+        if self.own_addresses().contains(&sender) {
+            self.own_reaction_received(&chat_jid, &message_id, &emoji, cx);
+            return;
+        }
         if let Some(chat) = self.find_chat_mut(&chat_jid) {
-            if chat.add_reaction(&message_id, emoji.clone(), sender.clone()) {
+            if let Some(message) = chat.messages.iter_mut().find(|m| m.id == message_id) {
+                message.add_reaction_with(emoji.clone(), sticker, sender.clone());
                 if !emoji.is_empty() && self.selected_chat.as_ref() == Some(&chat_jid) {
                     self.reaction_arrivals.record(&chat_jid, &message_id);
                 }
@@ -5747,7 +5783,7 @@ impl WhatsAppApp {
                 self.invalidate_message_cache(&chat_jid, cx);
                 info!(
                     "Added reaction '{}' from {} to message {} in {}",
-                    emoji,
+                    velo_core::reaction_text(&emoji),
                     observe_str(&sender),
                     message_id,
                     observe_str(&chat_jid)

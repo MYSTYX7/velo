@@ -1,20 +1,47 @@
 //! Reactions, and the hover actions on a bubble.
 
+use crate::retained_image::RetainedImage;
 use crate::theme::liquid_glass::{self, Surface};
 use std::collections::HashMap;
 
 use gpui::{
     Animation, AnimationExt as _, App, Entity, InteractiveElement as _, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _,
+    SharedString, StatefulInteractiveElement as _, Styled, StyledImage as _, div,
+    prelude::FluentBuilder as _,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::{Icon, IconName, Sizable as _};
 
 use crate::app::reactors::{ReactionFace, ReactorsCard};
-use crate::app::{BubbleIds, WhatsAppApp};
-use crate::components::{Avatar, ProductIcon, parts};
-use crate::theme::Metrics;
+use crate::app::{BubbleIds, StickerPage, WhatsAppApp};
+use crate::components::{Avatar, PickerMedia, ProductIcon, parts, sticker_packs};
+use crate::theme::{ActiveProductTheme as _, Metrics};
+
+/// What somebody reacted with: their emoji, or a small still of their
+/// sticker. Until its picture is here a sticker is the sticker sign.
+pub(crate) fn reaction_symbol(
+    reaction: &str,
+    sticker: Option<&RetainedImage>,
+    size: gpui::Pixels,
+    cx: &App,
+) -> gpui::AnyElement {
+    if !velo_core::is_sticker_reaction(reaction) {
+        return crate::components::emoji_art::symbol(reaction, size);
+    }
+    match sticker {
+        // Averaged down like an emoji, which is also what keeps an animated
+        // one still at this size.
+        Some(image) => gpui::img(image.emoji_source(size))
+            .size(size)
+            .object_fit(gpui::ObjectFit::Contain)
+            .into_any_element(),
+        None => Icon::new(ProductIcon::AttachSticker)
+            .size(size)
+            .text_color(cx.theme().muted_foreground)
+            .into_any_element(),
+    }
+}
 
 /// The reaction chips hanging off a bubble's lower edge.
 ///
@@ -27,6 +54,7 @@ pub fn render_reactions_with_total(
     is_from_me: bool,
     show_total: bool,
     mut faces: HashMap<String, Vec<ReactionFace>>,
+    stickers: &HashMap<String, RetainedImage>,
     chat_jid: &SharedString,
     message_id: &str,
     max_width: gpui::Pixels,
@@ -102,9 +130,15 @@ pub fn render_reactions_with_total(
                                 .max_w(metrics.touch_target() * 2.0)
                                 .truncate()
                                 .line_height(gpui::relative(1.0))
-                                .child(crate::components::emoji_art::symbol(
+                                .child(reaction_symbol(
                                     &emoji,
-                                    metrics.reaction_emoji(),
+                                    stickers.get(&*emoji),
+                                    if velo_core::is_sticker_reaction(&emoji) {
+                                        metrics.reaction_sticker()
+                                    } else {
+                                        metrics.reaction_emoji()
+                                    },
+                                    cx,
                                 )),
                         )
                         .when(shown > 0, |el| {
@@ -177,22 +211,26 @@ pub fn render_reaction_picker(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let cell = metrics.touch_target() * 0.75;
-    let strip =
-        div()
-            .flex()
-            .gap(metrics.space_xxs())
-            .items_center()
-            .px(metrics.space_xs())
-            .py(metrics.space_xxs())
-            .mt(metrics.space_xs())
-            .rounded_full()
-            .bg(cx.theme().popover)
-            .border_1()
-            .border_color(cx.theme().border)
-            .shadow_md()
-            .map(|el| liquid_glass::glass_panel(el, Surface::Popover, cx))
-            .children(WhatsAppApp::QUICK_REACTIONS.into_iter().enumerate().map(
-                |(index, emoji)| {
+    let strip = div()
+        .flex()
+        .gap(metrics.space_xxs())
+        .items_center()
+        .px(metrics.space_xs())
+        .py(metrics.space_xxs())
+        .mt(metrics.space_xs())
+        .rounded_full()
+        .bg(cx.theme().popover)
+        .border_1()
+        .border_color(cx.theme().border)
+        .shadow_md()
+        .map(|el| liquid_glass::glass_panel(el, Surface::Popover, cx))
+        .children(
+            cx.product()
+                .quick_reactions
+                .iter()
+                .copied()
+                .enumerate()
+                .map(|(index, emoji)| {
                     let picker_entity = entity.clone();
                     let picker_id = message_id.to_string();
                     let picker_emoji = emoji.to_string();
@@ -243,8 +281,33 @@ pub fn render_reaction_picker(
                             app.toggle_reaction(&picker_id, &picker_emoji, window, cx)
                         });
                     })
-                },
-            ));
+                }),
+        )
+        .child({
+            let id = message_id.to_owned();
+            gpui_component::button::Button::new(SharedString::from(format!(
+                "quick-react-more-{message_id}"
+            )))
+            .ghost()
+            .rounded_full()
+            .size(cell)
+            .p_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(cx.theme().primary.opacity(0.11))
+            .child(
+                Icon::new(IconName::Plus)
+                    .small()
+                    .text_color(cx.theme().popover_foreground),
+            )
+            .tooltip(crate::tr!(More))
+            .accessibility_label(crate::tr!(More))
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                entity.update(cx, |app, cx| app.open_full_reaction_picker(&id, window, cx));
+            })
+        });
     crate::motion::rise_in(
         strip,
         SharedString::from(format!("quick-react-strip-{message_id}")),
@@ -287,7 +350,7 @@ fn reaction_pill_cell(metrics: Metrics) -> gpui::Pixels {
     metrics.touch_target() * 0.75
 }
 
-/// The six quick reactions and the "+" as a card of their own, floating above
+/// The quick reactions and the "+" as a card of their own, floating above
 /// the message menu the way WhatsApp draws them.
 ///
 /// A press reacts on the way down, in the capture phase. The menu below
@@ -316,7 +379,7 @@ pub fn render_reaction_pill(
         .border_1()
         .border_color(cx.theme().border.opacity(0.65))
         .shadow_md()
-        .children(WhatsAppApp::QUICK_REACTIONS.into_iter().map(|emoji| {
+        .children(cx.product().quick_reactions.iter().copied().map(|emoji| {
             let press_entity = entity.clone();
             let press_id = message_id.to_string();
             let press_emoji = emoji.to_string();
@@ -410,11 +473,12 @@ pub fn render_reaction_pill(
 
 /// The full emoji grid behind the pill's "+": the bundled Unicode table
 /// the composer's picker searches, drawn under the bubble the way the
-/// six-emoji strip is. One tap reacts and closes it, like the strip.
+/// quick strip is. One tap reacts and closes it, like the strip.
 pub fn render_full_reaction_picker(
     message_id: &str,
     query: &str,
     search: Option<Entity<gpui_component::input::InputState>>,
+    stickers: Option<&StickerPage>,
     entity: Entity<WhatsAppApp>,
     metrics: Metrics,
     cx: &App,
@@ -448,9 +512,35 @@ pub fn render_full_reaction_picker(
                 app.close_reaction_picker(window, cx);
             });
         })
+        .child(
+            div()
+                .flex()
+                .gap(metrics.space_sm())
+                .child(page_tab(
+                    false,
+                    stickers.is_some(),
+                    entity.clone(),
+                    metrics,
+                    cx,
+                ))
+                .child(page_tab(
+                    true,
+                    stickers.is_some(),
+                    entity.clone(),
+                    metrics,
+                    cx,
+                )),
+        )
         .children(search.map(|search| {
-            div().flex().flex_col().gap(metrics.space_xs()).child(
-                crate::components::emoji_grid::grid(
+            if let Some(page) = stickers {
+                return render_sticker_page(id, query, search, page, entity, metrics, cx)
+                    .into_any_element();
+            }
+            div()
+                .flex()
+                .flex_col()
+                .gap(metrics.space_xs())
+                .child(crate::components::emoji_grid::grid(
                     "reaction-grid",
                     query,
                     search,
@@ -462,9 +552,206 @@ pub fn render_full_reaction_picker(
                     move |window, cx| {
                         dismiss.update(cx, |app, cx| app.close_reaction_picker(window, cx));
                     },
-                ),
-            )
+                ))
+                .into_any_element()
         }))
+}
+
+/// One of the picker's two pages, as the composer's panel names its own.
+fn page_tab(
+    stickers: bool,
+    on_stickers: bool,
+    entity: Entity<WhatsAppApp>,
+    metrics: Metrics,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let selected = stickers == on_stickers;
+    let primary = cx.theme().primary;
+    gpui_component::button::Button::new(if stickers {
+        "reaction-page-stickers"
+    } else {
+        "reaction-page-emoji"
+    })
+    .ghost()
+    .small()
+    .rounded_full()
+    .px(metrics.space_lg())
+    .label(if stickers {
+        crate::tr!(PickerStickers)
+    } else {
+        crate::tr!(PickerEmoji)
+    })
+    .map(|el| {
+        if selected {
+            el.bg(primary.opacity(0.18)).text_color(primary)
+        } else {
+            el.text_color(cx.theme().muted_foreground)
+        }
+    })
+    .on_click(move |_, window, cx| {
+        cx.stop_propagation();
+        entity.update(cx, |app, cx| {
+            app.show_reaction_stickers(stickers, window, cx)
+        });
+    })
+}
+
+/// Tiles on one page of stickers.
+const MOST_TILES: usize = 60;
+
+/// The stickers `page` shows: its shelf, or every one a search finds.
+fn offered(page: &StickerPage, packs: &[PickerMedia], query: &str) -> Vec<PickerMedia> {
+    let query = query.trim().to_lowercase();
+    if !query.is_empty() {
+        return packs
+            .iter()
+            .chain(page.from_chats.iter())
+            .filter(|item| item.label.to_lowercase().contains(&query))
+            .take(MOST_TILES)
+            .cloned()
+            .collect();
+    }
+    match page.shelf.as_deref() {
+        Some(shelf) => packs
+            .iter()
+            .filter(|item| item.builtin.as_deref().map(sticker_packs::pack_of) == Some(shelf))
+            .cloned()
+            .collect(),
+        None => page.from_chats.iter().take(MOST_TILES).cloned().collect(),
+    }
+}
+
+/// The stickers to react with: the packs and those in the chats, as the
+/// composer's panel has them.
+fn render_sticker_page(
+    message_id: String,
+    query: &str,
+    search: Entity<gpui_component::input::InputState>,
+    page: &StickerPage,
+    entity: Entity<WhatsAppApp>,
+    metrics: Metrics,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let mut packs = sticker_packs::tiles();
+    let imported = sticker_packs::user_shelves();
+    packs.extend(
+        imported
+            .iter()
+            .flat_map(|shelf| shelf.tiles.iter().cloned()),
+    );
+    let tiles = offered(page, &packs, query);
+    let empty = tiles.is_empty();
+    let primary = cx.theme().primary;
+    let shelf_chip = |shelf: Option<SharedString>, label: SharedString| {
+        let selected = page.shelf == shelf;
+        let app = entity.clone();
+        let id = shelf.clone().unwrap_or_else(|| "chats".into());
+        gpui_component::button::Button::new(SharedString::from(format!("reaction-shelf-{id}")))
+            .ghost()
+            .small()
+            .rounded_full()
+            .label(label)
+            .border_1()
+            .border_color(if selected { primary } else { cx.theme().border })
+            .when(selected, |el| {
+                el.bg(primary.opacity(0.14)).text_color(primary)
+            })
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                app.update(cx, |app, cx| {
+                    app.show_reaction_sticker_shelf(shelf.clone(), cx)
+                });
+            })
+    };
+    let shelves = div()
+        .flex()
+        .flex_wrap()
+        .gap(metrics.space_sm())
+        .children(
+            sticker_packs::PACKS
+                .iter()
+                .map(|(shelf, label)| shelf_chip(Some((*shelf).into()), (*label).into())),
+        )
+        .children(
+            imported
+                .iter()
+                .map(|shelf| shelf_chip(Some(shelf.id.clone()), shelf.title.clone())),
+        )
+        .child(shelf_chip(None, crate::tr!(StickersFromChats).into()));
+    let close = entity.clone();
+    let tile = metrics.touch_target() * 1.9;
+    div()
+        .flex()
+        .flex_col()
+        .gap(metrics.space_sm())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(metrics.space_sm())
+                .child(
+                    div()
+                        .flex_1()
+                        .child(gpui_component::input::Input::new(&search)),
+                )
+                .child(
+                    gpui_component::button::Button::new("reaction-stickers-close")
+                        .icon(IconName::Close)
+                        .ghost()
+                        .accessibility_label(crate::tr!(Close))
+                        .on_click(move |_, window, cx| {
+                            close.update(cx, |app, cx| {
+                                app.close_reaction_picker(window, cx);
+                            });
+                        }),
+                ),
+        )
+        .child(shelves)
+        .child(
+            div()
+                .id("reaction-stickers")
+                .h(metrics.touch_target() * 4.2)
+                .overflow_y_scroll()
+                .flex()
+                .flex_wrap()
+                .content_start()
+                .gap(metrics.space_sm())
+                .when(empty, |el| {
+                    el.child(
+                        div()
+                            .p(metrics.space_sm())
+                            .text_size(metrics.text_small())
+                            .text_color(cx.theme().muted_foreground)
+                            .child(crate::tr!(NoStickersHere)),
+                    )
+                })
+                .children(tiles.into_iter().map(|item| {
+                    let app = entity.clone();
+                    let message_id = message_id.clone();
+                    let label = SharedString::from(item.label.clone());
+                    gpui_component::button::Button::new(SharedString::from(format!(
+                        "reaction-sticker-{}-{}",
+                        item.chat_jid, item.message_id
+                    )))
+                    .ghost()
+                    .size(tile)
+                    .p(metrics.space_xs())
+                    .rounded(metrics.radius_lg())
+                    .child(
+                        gpui::img(item.image.clone())
+                            .size(tile - metrics.space_xs() * 2.0)
+                            .object_fit(gpui::ObjectFit::Contain),
+                    )
+                    .tooltip(label.clone())
+                    .accessibility_label(label)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        app.update(cx, |app, cx| {
+                            app.react_with_sticker(&message_id, &item, window, cx)
+                        });
+                    })
+                })),
+        )
 }
 
 /// React, reply and copy, revealed on hover.
@@ -564,6 +851,28 @@ pub fn render_hover_actions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_looks_through_the_packs_and_the_chats_at_once() {
+        let mut from_chat = sticker_packs::tiles()[0].clone();
+        from_chat.builtin = None;
+        from_chat.label = "Kai of the reading circle".into();
+        let mut page = StickerPage {
+            from_chats: [from_chat].into(),
+            shelf: Some("english".into()),
+        };
+        let packs = sticker_packs::tiles();
+        let shelf = offered(&page, &packs, "");
+        assert!(!shelf.is_empty());
+        assert!(
+            shelf.iter().all(|item| {
+                sticker_packs::pack_of(item.builtin.as_deref().unwrap()) == "english"
+            })
+        );
+        assert_eq!(offered(&page, &packs, "READING CIRCLE").len(), 1);
+        page.shelf = None;
+        assert_eq!(offered(&page, &packs, " ").len(), 1);
+    }
 
     #[test]
     fn each_emoji_waits_its_turn_then_settles_at_full_size() {

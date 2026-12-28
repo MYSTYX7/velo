@@ -52,6 +52,20 @@ pub(super) fn apply_revoke(
     changes: &mut ChangeSet,
 ) -> QueryResult<bool> {
     use schema::messages::dsl;
+    // A sticker reaction is a message on the wire and none in the chat.
+    if let Some(changed) = super::reaction::take_back_sticker(
+        conn,
+        device_id,
+        chat,
+        target_id,
+        (target_from_me, sender),
+        ts_ms,
+    )? {
+        if changed {
+            changes.message_chats.insert(chat.to_owned());
+        }
+        return Ok(false);
+    }
     if let Some(target) = resolve_target(
         conn,
         device_id,

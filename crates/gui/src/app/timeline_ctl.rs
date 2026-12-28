@@ -1,7 +1,18 @@
 //! Acting on a message: replying, retrying, reacting, jumping to a quote.
 
 use super::*;
+use crate::components::PickerMedia;
 use crate::components::message_bubble::POLL_FACES;
+use crate::session::StickerSource;
+
+/// The stickers the reaction picker offers.
+#[derive(Clone)]
+pub struct StickerPage {
+    /// Those in this account's chats, gathered as the page opened.
+    pub from_chats: std::rc::Rc<[PickerMedia]>,
+    /// The pack showing, or none for the ones in the chats.
+    pub shelf: Option<gpui::SharedString>,
+}
 
 /// [`Resend`] with the message let go of.
 ///
@@ -245,13 +256,6 @@ impl WhatsAppApp {
         }
     }
 
-    /// The emojis the quick-react strip offers, in the order it offers them.
-    ///
-    /// Fixed rather than the full emoji table: this is a reaction control,
-    /// not an emoji picker, and anything typed beyond these travels the
-    /// composer's own path. Kept here rather than in the bubble so the strip
-    /// and the context menu cannot disagree about what a tap sends.
-    pub const QUICK_REACTIONS: [&'static str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
     /// Open the quick-react strip under one message, or close it when it is
     /// already that message's.
@@ -259,6 +263,7 @@ impl WhatsAppApp {
         let open = self.reaction_picker_for.as_deref() == Some(message_id);
         self.reaction_picker_for = (!open).then(|| message_id.to_string());
         self.reaction_picker_full = false;
+        self.reaction_picker_stickers = None;
         // The strip moves every row below it, so the cached measurements the
         // list laid out against are laid out against a timeline without it.
         if let Some(jid) = self.selected_chat_jid() {
@@ -267,7 +272,7 @@ impl WhatsAppApp {
         cx.notify();
     }
 
-    /// Put the reaction picker away, whether it is the six-emoji strip or the
+    /// Put the reaction picker away, whether it is the quick strip or the
     /// full grid.
     ///
     /// Returns whether anything was open, so Escape can spend the press on it
@@ -285,6 +290,7 @@ impl WhatsAppApp {
             .is_some_and(|search| search.read(cx).focus_handle(cx).is_focused(window));
         self.reaction_picker_for = None;
         self.reaction_picker_full = false;
+        self.reaction_picker_stickers = None;
         self.reaction_picker_query.clear();
         // Closing takes every row below back to the height it was measured
         // at, the mirror of what opening did.
@@ -301,15 +307,78 @@ impl WhatsAppApp {
     /// Send `emoji` as our reaction to `message_id`, or take ours back when
     /// it names the reaction already drawn as ours.
     ///
-    /// Painted optimistically: the row is updated before the daemon answers,
-    /// and the network echo arriving as `ReactionReceived` confirms it. Our
-    /// own sender is the LID first, which is the canonical form the echo
-    /// carries — stamping the phone number beside it would draw one person
-    /// as two until the next history load.
+    /// Drawn before the daemon answers, and taken back if it does not go out.
+    /// See [`super::own_reactions`].
     pub fn toggle_reaction(
         &mut self,
         message_id: &str,
         emoji: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A sticker's chip: the same sticker, from whoever gave it.
+        let sticker =
+            velo_core::is_sticker_reaction(emoji).then(|| StickerSource::Given(emoji.to_owned()));
+        self.give_reaction(message_id, emoji, sticker, window, cx);
+    }
+
+    /// React with a sticker from the picker, or take it back when it is the
+    /// one already given.
+    pub(crate) fn react_with_sticker(
+        &mut self,
+        message_id: &str,
+        picked: &PickerMedia,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use sha2::Digest as _;
+        let of_file = |bytes: Vec<u8>| {
+            let key = velo_core::sticker_reaction(&sha2::Sha256::digest(&bytes));
+            let picture = MediaContent::sticker(
+                Arc::new(bytes.clone()),
+                "image/webp".to_owned(),
+                false,
+                false,
+            );
+            (key, picture, StickerSource::Bytes(bytes))
+        };
+        let found = match &picked.builtin {
+            Some(name) => crate::components::sticker_packs::bytes(name).map(of_file),
+            None => self
+                .find_chat(&picked.chat_jid)
+                .and_then(|chat| chat.messages.iter().find(|m| m.id == picked.message_id))
+                .and_then(|message| message.media.clone())
+                .and_then(|mut picture| match &picture.downloadable {
+                    Some(file) if !file.file_sha256.is_empty() => {
+                        let key = velo_core::sticker_reaction(&file.file_sha256);
+                        if picture.data_is_preview {
+                            picture.data = Arc::default();
+                            picture.data_is_preview = false;
+                        }
+                        let source = StickerSource::Message {
+                            chat_jid: picked.chat_jid.clone(),
+                            message_id: picked.message_id.clone(),
+                        };
+                        Some((key, picture, source))
+                    }
+                    // Just sent from here: the file is all there is of it.
+                    _ => (!picture.data_is_preview && !picture.data.is_empty())
+                        .then(|| of_file(picture.data.to_vec())),
+                }),
+        };
+        let Some((key, picture, source)) = found else {
+            self.notify_user(crate::tr!(ReactionNotSent), notices::Tone::Problem, cx);
+            return;
+        };
+        self.reaction_stickers.remember(&key, &picture);
+        self.give_reaction(message_id, &key, Some(source), window, cx);
+    }
+
+    fn give_reaction(
+        &mut self,
+        message_id: &str,
+        emoji: &str,
+        sticker: Option<StickerSource>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -320,14 +389,10 @@ impl WhatsAppApp {
             warn!("Cannot react: this window is offline");
             return;
         }
-        let Some(own) = self
-            .account_lid
-            .clone()
-            .or_else(|| self.account_jid.clone())
-        else {
+        if self.own_addresses().is_empty() {
             warn!("Cannot react: the account identity is not known yet");
             return;
-        };
+        }
         let Some(chat) = self.selected_chat_data() else {
             return;
         };
@@ -336,32 +401,18 @@ impl WhatsAppApp {
         };
         // Lifted before sending, which needs `self` mutably.
         let chat_jid = chat.jid.clone();
-        let already_ours = message
-            .reactions
-            .get(emoji)
-            .is_some_and(|senders| senders.contains(&own));
-        let send = if already_ours {
-            String::new()
-        } else {
-            emoji.to_string()
-        };
-
-        // The account connection, not the control plane: a reaction touches
-        // the account, and the daemon refuses account requests anywhere
-        // else. `control()` is the process-wide connection beside it, which
-        // is why this sent nothing on a page until it moved here.
-        if let Some(session) = &self.client {
-            session.send_reaction(&chat_jid, message_id, &send);
-        }
-        if !already_ours {
+        let already_ours = self.own_reaction(message) == emoji;
+        let send = if already_ours { "" } else { emoji };
+        let by_emoji = sticker.is_none();
+        self.send_own_reaction(
+            chat_jid,
+            message_id.to_owned(),
+            send.to_owned(),
+            sticker.filter(|_| !already_ours),
+            cx,
+        );
+        if !already_ours && by_emoji {
             crate::components::emoji_grid::record(emoji);
-        }
-        // Optimistic, in the same form the echo will confirm: an empty send
-        // removes rather than adds, which is the one spelling
-        // `add_reaction` already gives a removal.
-        if let Some(chat) = self.find_chat_mut(&chat_jid) {
-            chat.add_reaction(message_id, send, own);
-            self.invalidate_message_cache(&chat_jid, cx);
         }
         // Picking from the full grid takes the grid away under the search
         // box that had the keyboard; hand the caret back to the composer
@@ -373,15 +424,17 @@ impl WhatsAppApp {
                 .is_some_and(|search| search.read(cx).focus_handle(cx).is_focused(window));
         self.reaction_picker_for = None;
         self.reaction_picker_full = false;
+        self.reaction_picker_stickers = None;
         if search_focused {
             self.focus_composer(window, cx);
         }
         cx.notify();
     }
 
-    /// Open the full emoji grid under one message: the "+" at the end of
-    /// the context menu's reaction pill. The menu is dismissed by the pill
-    /// itself, so the grid opens where the inline strip always has.
+    /// Open the full emoji grid under one message: the "+" at the end of the
+    /// quick strip and of the context menu's reaction pill. The menu is
+    /// dismissed by the pill itself, so the grid opens where the inline strip
+    /// always has.
     pub fn open_full_reaction_picker(
         &mut self,
         message_id: &str,
@@ -412,12 +465,55 @@ impl WhatsAppApp {
         self.reaction_picker_query.clear();
         self.reaction_picker_for = Some(message_id.to_string());
         self.reaction_picker_full = true;
+        self.reaction_picker_stickers = None;
         // The grid moves every row below it, for the same reason the strip
         // does: the cached measurements were laid out without it.
         if let Some(jid) = self.selected_chat_jid() {
             self.invalidate_message_cache(&jid, cx);
         }
         cx.notify();
+    }
+
+    /// Turn the full picker to its stickers, or back to its emoji.
+    pub(crate) fn show_reaction_stickers(
+        &mut self,
+        stickers: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if stickers == self.reaction_picker_stickers.is_some() {
+            return;
+        }
+        self.reaction_picker_stickers = stickers.then(|| StickerPage {
+            from_chats: self
+                .picker_media()
+                .into_iter()
+                .filter(|item| item.sticker)
+                .collect(),
+            shelf: Some(crate::components::sticker_packs::PACKS[0].0.into()),
+        });
+        if let Some(search) = &self.reaction_picker_search {
+            search.update(cx, |state, cx| state.set_value("", window, cx));
+            window.focus(&search.read(cx).focus_handle(cx), cx);
+        }
+        self.reaction_picker_query.clear();
+        // The two pages are not of one height.
+        if let Some(jid) = self.selected_chat_jid() {
+            self.invalidate_message_cache(&jid, cx);
+        }
+        cx.notify();
+    }
+
+    /// Which stickers the page shows: a pack, or the ones in the chats.
+    pub(crate) fn show_reaction_sticker_shelf(
+        &mut self,
+        shelf: Option<gpui::SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(page) = &mut self.reaction_picker_stickers {
+            page.shelf = shelf;
+            cx.notify();
+        }
     }
 
     /// Entry point reserved for the emoji and sticker picker.

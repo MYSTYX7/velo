@@ -45,6 +45,10 @@ pub struct ChatMessage {
     /// Reactions on this message (emoji -> list of sender JIDs)
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub reactions: HashMap<String, Vec<String>>,
+    /// The pictures of the reactions above that are stickers, by the same
+    /// key. They carry no bytes: a front end fetches the ones it draws.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub reaction_stickers: HashMap<String, MediaContent>,
     /// How far an outgoing message got. Meaningless for an incoming one:
     /// read it through [`Self::delivery`], which returns `None` there rather
     /// than reporting our own send state for someone else's message.
@@ -295,6 +299,7 @@ impl ChatMessage {
             is_read: false,
             media: None,
             reactions: HashMap::new(),
+            reaction_stickers: HashMap::new(),
             status: MessageStatus::Pending,
             quoted: None,
             revoked: false,
@@ -334,6 +339,7 @@ impl ChatMessage {
             is_read: false,
             media: None,
             reactions: HashMap::new(),
+            reaction_stickers: HashMap::new(),
             status: MessageStatus::default(),
             quoted: None,
             revoked: false,

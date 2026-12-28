@@ -241,6 +241,7 @@ impl WhatsAppApp {
                             client.mark_chat_read(&jid, Some(newest));
                         }
                     }
+                    self.redraw_pending_reactions(&jid);
                     self.invalidate_message_cache(&jid, cx);
                 }
                 None => {

@@ -144,6 +144,7 @@ impl SettingsState {
             || self.draft.language != self.original.language
             || self.draft.wallpaper != self.original.wallpaper
             || self.draft.doodle_size != self.original.doodle_size
+            || self.draft.quick_reactions != self.original.quick_reactions
             || self.draft.motion != self.original.motion
             || self.draft.reduce_transparency != self.original.reduce_transparency
             || self.draft.window_material != self.original.window_material
@@ -576,6 +577,22 @@ impl Settings {
             settings.draft.doodle_size = size;
             settings.save_choice(
                 |saved, draft| saved.doodle_size = draft.doodle_size,
+                crate::theme::config::save,
+            );
+        }
+        self.apply_draft(window, cx);
+    }
+
+    pub(super) fn change_quick_reactions(
+        &mut self,
+        change: impl FnOnce(&mut Vec<&'static str>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(settings) = &mut self.open {
+            change(&mut settings.draft.quick_reactions);
+            settings.save_choice(
+                |saved, draft| saved.quick_reactions.clone_from(&draft.quick_reactions),
                 crate::theme::config::save,
             );
         }

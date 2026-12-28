@@ -179,6 +179,8 @@ pub(crate) enum WriterMsg {
         target_from_me: bool,
         target_participant: Option<String>,
         emoji: String,
+        /// The sticker it was made with: its message id and encoded content.
+        sticker: Option<(String, Vec<u8>)>,
         timestamp_ms: i64,
     },
     SharedHistoryAttempt(crate::PendingHistoryBundle),
@@ -1049,6 +1051,35 @@ impl ChatStore {
         emoji: &str,
         timestamp: DateTime<Utc>,
     ) -> Result<()> {
+        self.queue_reaction(chat, target, emoji.to_owned(), None, timestamp)
+    }
+
+    /// Record a sticker this client just sent as its reaction, under the id
+    /// of the message it went out in. [`record_revoke`](Self::record_revoke)
+    /// with that id takes it back.
+    pub fn record_sticker_reaction(
+        &self,
+        chat: &Jid,
+        target: &wa::MessageKey,
+        sticker_id: &str,
+        sticker: &wa::Message,
+        timestamp: DateTime<Utc>,
+    ) -> Result<()> {
+        let sticker = (
+            sticker_id.to_owned(),
+            waproto::codec::message_to_vec(sticker),
+        );
+        self.queue_reaction(chat, target, String::new(), Some(sticker), timestamp)
+    }
+
+    fn queue_reaction(
+        &self,
+        chat: &Jid,
+        target: &wa::MessageKey,
+        emoji: String,
+        sticker: Option<(String, Vec<u8>)>,
+        timestamp: DateTime<Utc>,
+    ) -> Result<()> {
         let target_id = target.id.clone().ok_or_else(|| {
             ChatStoreError::Store(StoreError::Validation(
                 "reaction target key missing id".into(),
@@ -1060,7 +1091,8 @@ impl ChatStore {
                 target_id,
                 target_from_me: target.from_me.unwrap_or(false),
                 target_participant: target.participant.clone(),
-                emoji: emoji.to_owned(),
+                emoji,
+                sticker,
                 timestamp_ms: timestamp.timestamp_millis(),
             })
             .map_err(|error| ChatStoreError::Store(StoreError::Validation(error.to_string())))
@@ -1752,6 +1784,7 @@ mod migration_tests {
                     "INSERT INTO chats (device_id, jid) VALUES (1, 'a@s.whatsapp.net'), (2, 'b@s.whatsapp.net')",
                     "INSERT INTO messages (device_id, chat_jid, msg_id, sender_jid, timestamp_ms, kind) VALUES (1, 'a@s.whatsapp.net', 'a', 'a@s.whatsapp.net', 1, 'text'), (2, 'b@s.whatsapp.net', 'b', 'b@s.whatsapp.net', 1, 'text')",
                     "INSERT INTO reactions (device_id, chat_jid, msg_id, sender_jid, emoji, ts_ms) VALUES (1, 'a@s.whatsapp.net', 'a', 'a@s.whatsapp.net', '👍', 1), (2, 'b@s.whatsapp.net', 'b', 'b@s.whatsapp.net', '👍', 1)",
+                    "INSERT INTO reaction_stickers (device_id, chat_jid, sticker_id, target_id, proto) VALUES (1, 'a@s.whatsapp.net', 's', 'a', X''), (2, 'b@s.whatsapp.net', 's', 'b', X'')",
                     "INSERT INTO poll_votes (device_id, chat_jid, msg_id, voter_jid, selected, voted_ms) VALUES (1, 'a@s.whatsapp.net', 'a', 'a@s.whatsapp.net', X'', 1), (2, 'b@s.whatsapp.net', 'b', 'b@s.whatsapp.net', X'', 1)",
                     "INSERT INTO contacts (device_id, jid) VALUES (1, 'a@s.whatsapp.net'), (2, 'b@s.whatsapp.net')",
                     "INSERT INTO message_receipts (device_id, chat_jid, msg_id, user_jid, receipt_type, ts_ms) VALUES (1, 'a@s.whatsapp.net', 'a', 'a@s.whatsapp.net', 3, 1), (2, 'b@s.whatsapp.net', 'b', 'b@s.whatsapp.net', 3, 1)",
@@ -1778,6 +1811,7 @@ mod migration_tests {
             "chats",
             "messages",
             "reactions",
+            "reaction_stickers",
             "poll_votes",
             "contacts",
             "message_receipts",

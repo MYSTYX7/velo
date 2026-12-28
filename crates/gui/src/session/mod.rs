@@ -95,8 +95,8 @@ use velo_ipc::{CallAction, ClientRequest, Link, PageCursor, Request, RequestId};
 use portable_atomic::AtomicU64;
 use tokio::sync::oneshot;
 use velo_ipc::{
-    Download, EditMessage, LoadChats, LoadMessages, MarkRead, MarkStatusWatched, RevokeMessage,
-    SendAudio, SendMedia, SendReaction, SendText, Typing, VotePoll,
+    Download, EditMessage, LoadChats, LoadMessages, MarkRead, MarkStatusWatched, ReactionSticker,
+    RevokeMessage, SendAudio, SendMedia, SendReaction, SendText, Typing, VotePoll,
 };
 
 pub use self::sink::Events;
@@ -326,6 +326,20 @@ impl From<&velo_ipc::ProtocolError> for Failure {
 /// an event per block when a window is minimized or busy.
 pub(crate) type ByteSender = tokio::sync::watch::Sender<(u32, u64)>;
 
+/// Where the sticker to react with is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StickerSource {
+    /// A file of this side's.
+    Bytes(Vec<u8>),
+    /// One in a chat.
+    Message {
+        chat_jid: String,
+        message_id: String,
+    },
+    /// One somebody already gave the same message, by its reaction key.
+    Given(String),
+}
+
 /// What to do when a request comes back, by the id it was sent under.
 ///
 /// The daemon answers everything under the id it was asked with, so this is
@@ -336,6 +350,12 @@ enum Awaiting {
     Account(oneshot::Sender<Result<velo_core::AccountId, String>>),
     /// A message mutation whose result must reach the action that opened it.
     Mutation(oneshot::Sender<Result<(), Failure>>),
+    /// The same for a reaction with a sticker of this side's, which carries
+    /// what it staged for the reason a send does.
+    StickerReaction {
+        tell: oneshot::Sender<Result<(), Failure>>,
+        staged: String,
+    },
     Download(
         oneshot::Sender<Result<std::sync::Arc<Vec<u8>>, Failure>>,
         Option<ByteSender>,
@@ -430,6 +450,7 @@ impl Awaiting {
         match self {
             Self::Account(tx) => tx.is_closed(),
             Self::Mutation(tx) => tx.is_closed(),
+            Self::StickerReaction { tell, .. } => tell.is_closed(),
             Self::Download(tx, _) => tx.is_closed(),
             Self::Storage(tx) => tx.is_closed(),
             Self::CallDevices(tx) => tx.is_closed(),
@@ -534,7 +555,7 @@ impl Awaiting {
             Self::CallDevices(tx) => {
                 let _ = tx.send(Err(detail.to_string()));
             }
-            Self::Mutation(tx) => {
+            Self::Mutation(tx) | Self::StickerReaction { tell: tx, .. } => {
                 let _ = tx.send(Err(failure.clone()));
             }
             // The only caller that reads more than the sentence: whether
@@ -620,7 +641,7 @@ impl Awaiting {
     fn staged_key(&self) -> Option<&str> {
         match self {
             Self::Send { staged, .. } => staged.as_deref(),
-            Self::Installed { staged, .. } => Some(staged),
+            Self::Installed { staged, .. } | Self::StickerReaction { staged, .. } => Some(staged),
             _ => None,
         }
     }
@@ -1475,6 +1496,19 @@ impl SessionHandle {
             local_id,
             staged: Some(upload.clone()),
         });
+        self.stage_and_deliver(id, &upload, payload, progress, what, request);
+    }
+
+    /// Stage a payload and write the frame naming it once it has landed.
+    fn stage_and_deliver(
+        &self,
+        id: RequestId,
+        upload: &str,
+        payload: Vec<u8>,
+        progress: Option<ByteSender>,
+        what: &'static str,
+        request: ClientRequest,
+    ) {
         // Claimed before the upload begins, so anything sent while it runs
         // queues behind it rather than overtaking it on the wire, and so
         // that a second payload claims the place *after* this one whichever
@@ -1489,7 +1523,7 @@ impl SessionHandle {
         // with it. One clone rather than five, and no picture: see [`Conn`].
         let conn = self.conn.clone();
         self.conn.media.stage_observed(
-            &upload,
+            upload,
             payload,
             progress,
             Box::new(move |staged| match staged {
@@ -1579,16 +1613,70 @@ impl SessionHandle {
 
     /// React to a message, or remove our reaction with an empty emoji.
     ///
-    /// Fire-and-forget like typing, not tracked like a send: there is no
-    /// bubble drawn ahead of it to rename or fail, and the network echo
-    /// arriving as `ReactionReceived` is the confirmation. The optimistic
-    /// row the timeline paints is reverted only by the next history load.
-    pub fn send_reaction(&self, chat_jid: &str, message_id: &str, emoji: &str) {
-        self.tell(ClientRequest::SendReaction(Box::new(SendReaction {
-            chat_jid: chat_jid.to_string(),
-            message_id: message_id.to_string(),
-            emoji: emoji.to_string(),
-        })));
+    /// The window draws its own reaction ahead of this, so the answer is what
+    /// says whether that may stay: refusals and a lost connection come back
+    /// as a [`Failure`].
+    pub fn send_reaction(
+        &self,
+        chat_jid: &str,
+        message_id: &str,
+        emoji: &str,
+    ) -> oneshot::Receiver<Result<(), Failure>> {
+        let (tx, rx) = oneshot::channel();
+        self.ask(
+            ClientRequest::SendReaction(Box::new(SendReaction {
+                chat_jid: chat_jid.to_string(),
+                message_id: message_id.to_string(),
+                emoji: emoji.to_string(),
+                sticker: None,
+            })),
+            Awaiting::Mutation(tx),
+        );
+        rx
+    }
+
+    /// React with a sticker, answered as [`Self::send_reaction`] is. `name`
+    /// is unique to this request: a sticker given as bytes is staged under it.
+    pub fn send_sticker_reaction(
+        &self,
+        chat_jid: &str,
+        message_id: &str,
+        sticker: StickerSource,
+        name: &str,
+    ) -> oneshot::Receiver<Result<(), Failure>> {
+        let (tx, rx) = oneshot::channel();
+        let request = |sticker| {
+            ClientRequest::SendReaction(Box::new(SendReaction {
+                chat_jid: chat_jid.to_string(),
+                message_id: message_id.to_string(),
+                emoji: String::new(),
+                sticker: Some(sticker),
+            }))
+        };
+        let sticker = match sticker {
+            StickerSource::Message {
+                chat_jid,
+                message_id,
+            } => ReactionSticker::Message {
+                chat_jid,
+                message_id,
+            },
+            StickerSource::Given(key) => ReactionSticker::Reaction { key },
+            StickerSource::Bytes(bytes) => {
+                let upload = velo_ipc::account_staged_key(self.conn.account, &sanitize(name));
+                let request = request(ReactionSticker::Upload {
+                    upload: upload.clone(),
+                });
+                let id = self.reserve(Awaiting::StickerReaction {
+                    tell: tx,
+                    staged: upload.clone(),
+                });
+                self.stage_and_deliver(id, &upload, bytes, None, "that sticker", request);
+                return rx;
+            }
+        };
+        self.ask(request(sticker), Awaiting::Mutation(tx));
+        rx
     }
 
     /// Star or unstar a message. Fire-and-forget like a reaction: the
@@ -2954,6 +3042,14 @@ mod tests {
             }
             .staged_key(),
             Some("u-local.1")
+        );
+        assert_eq!(
+            Awaiting::StickerReaction {
+                tell: oneshot::channel().0,
+                staged: "u-local.2".into(),
+            }
+            .staged_key(),
+            Some("u-local.2")
         );
         assert_eq!(
             Awaiting::StatusView {
