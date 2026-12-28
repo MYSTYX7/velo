@@ -138,7 +138,7 @@ impl Recovering {
 }
 
 impl WhatsAppApp {
-    fn save_account_selection(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_account_selection(&mut self, cx: &mut Context<Self>) {
         if let Err(error) = self.account_selection.save() {
             self.notify_user(
                 crate::tr!(could_not_remember_account, error),
@@ -182,6 +182,7 @@ impl WhatsAppApp {
                                 return;
                             }
                             app.clear_account_view(window, cx);
+                            app.avatar_manager.clear();
                             app.retry_connection(cx);
                         });
                     });
@@ -199,6 +200,7 @@ impl WhatsAppApp {
         self.event_task.take();
         self.client.take();
         self.clear_account_view(window, cx);
+        self.avatar_manager.clear();
         self.account_selection.active = account;
         self.save_account_selection(cx);
         self.retry_connection(cx);
@@ -238,9 +240,12 @@ impl WhatsAppApp {
                             app.event_task.take();
                             app.client.take();
                             app.clear_account_view(window, cx);
+                            app.avatar_manager.clear();
                             app.account_selection = AccountSelection {
                                 active: account,
                                 retained: Some(old),
+                                pictures: std::mem::take(&mut app.account_selection.pictures),
+                                all: app.account_selection.all,
                             };
                             app.save_account_selection(cx);
                             app.retry_connection(cx);
@@ -335,6 +340,7 @@ impl WhatsAppApp {
             Recovery::AfterAWait => self.schedule_retry(cx),
             Recovery::Nothing => {}
         }
+        self.leave_missing_account(cx);
         cx.notify();
     }
 

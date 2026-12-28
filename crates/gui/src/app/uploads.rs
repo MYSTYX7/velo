@@ -100,6 +100,16 @@ impl Queue {
                 <= MAX_BYTES
     }
 
+    /// Whether a file here has yet to be handed to the daemon.
+    pub(super) fn unfinished(&self) -> bool {
+        self.0.iter().any(|a| {
+            matches!(
+                a.state,
+                State::Queued | State::Preparing | State::Staging | State::Uploading
+            )
+        })
+    }
+
     fn ready(&mut self) -> Option<(usize, Picked)> {
         let (index, a) = self
             .0

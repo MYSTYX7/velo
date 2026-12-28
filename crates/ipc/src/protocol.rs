@@ -151,6 +151,9 @@ pub struct ChatSummary {
     /// express "badge with no number", so a client reading only `unread` would
     /// render such a chat as read.
     pub manually_unread: bool,
+    /// Whether one of the unread messages tags this account or answers it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread_for_me: bool,
     pub last_message: Option<MessagePreview>,
     /// When this chat was pinned, as millis since the epoch. `None` reads as
     /// unpinned, which is also what a daemon built before this field says
@@ -159,6 +162,14 @@ pub struct ChatSummary {
     pub pinned_at_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pinned_messages: Vec<(String, String, i64)>,
+    /// The media-cache key of its picture, once that has been fetched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_key: Option<String>,
+    /// The newest message as a list draws it, down to its tick: see
+    /// [`velo_core::ChatMessage::for_preview`]. `last_message` stays the read
+    /// boundary; this is only how its line looks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newest: Option<Box<velo_core::ChatMessage>>,
     /// Server-reported community relationship, omitted until known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_hierarchy: Option<GroupHierarchy>,
@@ -281,10 +292,48 @@ pub enum AccountStatus {
 }
 
 /// The account-level summary sent by the control plane.
+///
+/// Enough to draw one row of an account switcher and nothing more: who it is,
+/// whether it is online, and how much is waiting there. Everything else about
+/// an account stays on that account's own connection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountOverview {
     pub id: velo_core::AccountId,
     pub status: AccountStatus,
+    /// The name the user gave this account on this computer, such as "Work".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Who the account is on WhatsApp. `None` until it has been paired.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<AccountIdentity>,
+    #[serde(default)]
+    pub connected: bool,
+    /// Unread messages, counted by the tray's rules.
+    #[serde(default)]
+    pub unread: u32,
+}
+
+impl AccountOverview {
+    /// What to call this account: the user's own name for it, then its
+    /// WhatsApp name, then its number. `None` when nobody has paired it.
+    #[must_use]
+    pub fn display_name(&self) -> Option<String> {
+        let identity = self.identity.as_ref();
+        self.label
+            .clone()
+            .or_else(|| identity.and_then(|who| who.name.clone()))
+            .filter(|name| !name.trim().is_empty())
+            .or_else(|| self.phone())
+    }
+
+    /// The account's number as people write it, `+` and digits.
+    #[must_use]
+    pub fn phone(&self) -> Option<String> {
+        let jid = self.identity.as_ref()?.jid.as_deref()?;
+        // A device suffix (`:12`) names this link rather than the person.
+        let digits = jid.split(['@', ':']).next().unwrap_or(jid);
+        (!digits.is_empty()).then(|| format!("+{digits}"))
+    }
 }
 
 /// Current set of local accounts. Intermediate lifecycle states may be
@@ -669,6 +718,10 @@ pub enum DaemonMessage {
     /// forward with it open. Versionless like [`DaemonMessage::ShowWindow`],
     /// and ignored the same way by a client with no window.
     OpenChat { jid: String },
+    /// Show another account in this window: a notification for it was
+    /// clicked. The window attaches to that account, and the chat that was
+    /// clicked is waiting there as an ordinary [`DaemonMessage::OpenChat`].
+    FocusAccount { account: velo_core::AccountId },
     /// A message the daemon accepted could not be delivered.
     ///
     /// Also versionless, and for the same reason: nothing about the daemon's
@@ -758,6 +811,7 @@ impl ClientRequest {
                 | Self::RelinkAccount { .. }
                 | Self::ResetAccount { .. }
                 | Self::RemoveAccount { .. }
+                | Self::RenameAccount { .. }
                 | Self::SetLogLevel { .. }
                 | Self::ShowWindow
                 | Self::ReloadPlugins
@@ -1299,6 +1353,12 @@ pub enum ClientRequest {
     /// Answered the same way as [`ClientRequest::ResetAccount`].
     RemoveAccount {
         account: velo_core::AccountId,
+    },
+    /// Name one account on this computer, or `None` to go back to the name it
+    /// has on WhatsApp. Nothing is sent to WhatsApp.
+    RenameAccount {
+        account: velo_core::AccountId,
+        label: Option<String>,
     },
     /// Ask for a fresh snapshot, after a [`DaemonMessage::Resync`] or on
     /// reconnect.
@@ -1918,6 +1978,10 @@ mod tests {
             ClientRequest::CreateAccount,
             ClientRequest::ResetAccount { account: id },
             ClientRequest::RemoveAccount { account: id },
+            ClientRequest::RenameAccount {
+                account: id,
+                label: Some("Work".into()),
+            },
         ];
         for request in requests {
             assert!(request.is_control_request());
@@ -1941,6 +2005,10 @@ mod tests {
                 accounts: vec![AccountOverview {
                     id,
                     status: AccountStatus::Starting,
+                    label: None,
+                    identity: None,
+                    connected: false,
+                    unread: 0,
                 }],
             },
         };
@@ -1959,6 +2027,14 @@ mod tests {
                 accounts: vec![AccountOverview {
                     id,
                     status: AccountStatus::Running,
+                    label: Some("Work".into()),
+                    identity: Some(AccountIdentity {
+                        name: Some("Example".into()),
+                        jid: Some("999000:4@s.whatsapp.net".into()),
+                        lid: None,
+                    }),
+                    connected: true,
+                    unread: 3,
                 }],
             },
         };
@@ -1971,6 +2047,29 @@ mod tests {
             serde_json::from_str::<DaemonMessage>(&line).unwrap(),
             changed
         );
+    }
+
+    #[test]
+    fn an_account_is_called_by_the_most_personal_name_it_has() {
+        let mut account = AccountOverview {
+            id: velo_core::AccountId::LEGACY,
+            status: AccountStatus::Running,
+            label: Some("Work".into()),
+            identity: Some(AccountIdentity {
+                name: Some("Example".into()),
+                jid: Some("999000:4@s.whatsapp.net".into()),
+                lid: None,
+            }),
+            connected: true,
+            unread: 0,
+        };
+        assert_eq!(account.display_name().as_deref(), Some("Work"));
+        account.label = None;
+        assert_eq!(account.display_name().as_deref(), Some("Example"));
+        account.identity.as_mut().unwrap().name = None;
+        assert_eq!(account.display_name().as_deref(), Some("+999000"));
+        account.identity = None;
+        assert_eq!(account.display_name(), None);
     }
 
     #[test]
@@ -2024,7 +2123,10 @@ mod tests {
             name: "quem quer que seja".to_string(),
             unread,
             manually_unread: false,
+            unread_for_me: false,
             last_message: None,
+            avatar_key: None,
+            newest: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,
@@ -2087,7 +2189,10 @@ mod tests {
                 name: "quem quer que seja".into(),
                 unread: 0,
                 manually_unread: false,
+                unread_for_me: false,
                 last_message: None,
+                avatar_key: None,
+                newest: None,
                 pinned_at_ms: None,
                 pinned_messages: Vec::new(),
                 muted_until_ms: None,
@@ -2240,7 +2345,10 @@ mod tests {
             name: "n".into(),
             unread,
             manually_unread: false,
+            unread_for_me: false,
             last_message: None,
+            avatar_key: None,
+            newest: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,
@@ -2267,7 +2375,10 @@ mod tests {
             name: "n".into(),
             unread: 0,
             manually_unread: true,
+            unread_for_me: false,
             last_message: None,
+            avatar_key: None,
+            newest: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,
@@ -2395,7 +2506,10 @@ mod tests {
             name: "Announcements".into(),
             unread: 0,
             manually_unread: false,
+            unread_for_me: false,
             last_message: None,
+            avatar_key: None,
+            newest: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,
@@ -2425,6 +2539,9 @@ mod tests {
                 name: "Alice".into(),
                 unread: 2,
                 manually_unread: false,
+                unread_for_me: false,
+                avatar_key: None,
+                newest: None,
                 pinned_at_ms: None,
                 pinned_messages: Vec::new(),
                 muted_until_ms: None,
@@ -3105,7 +3222,10 @@ mod audio_played_tests {
                 name: "Example".into(),
                 unread: 5,
                 manually_unread: true,
+                unread_for_me: false,
                 last_message: None,
+                avatar_key: None,
+                newest: None,
                 pinned_at_ms: None,
                 pinned_messages: Vec::new(),
                 group_hierarchy: None,

@@ -125,6 +125,9 @@ pub fn render_message_list(
     chat_jid: SharedString,
     is_group: bool,
     is_own_number: bool,
+    // There are messages, and they are on their way: said by drawing nothing,
+    // because "No messages yet" would be wrong for the moment it shows.
+    awaiting: bool,
     layout: ResponsiveLayout,
     underlap: gpui::Pixels,
     cx: &App,
@@ -136,6 +139,9 @@ pub fn render_message_list(
     // thing on screen with anything to say — drawn as an empty state instead,
     // the window said "No messages yet" over a live indicator, and the list
     // had already been synchronized to one row.
+    if cache.items.is_empty() && awaiting {
+        return div().flex_1().min_h_0().relative().into_any_element();
+    }
     if cache.items.is_empty() {
         return div()
             .flex_1()

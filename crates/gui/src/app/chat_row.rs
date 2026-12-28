@@ -132,12 +132,15 @@ pub struct ChatRow {
     pub for_me: bool,
     pub preview: Preview,
     pub pinned: bool,
+    pub pinned_at: Option<DateTime<Utc>>,
     pub muted_until: Option<DateTime<Utc>>,
     pub archived: bool,
     /// A community header drawn from its groups because the community
     /// itself is not a chat here: clicking it folds the community rather
     /// than opening a conversation that does not exist.
     pub synthetic_community: bool,
+    /// Whose chat this is, while the list shows several accounts together.
+    pub account: Option<Box<super::AccountRow>>,
 }
 
 /// Fast path for ordinary names. Keep the exact displayed text for
@@ -234,10 +237,18 @@ impl ChatRow {
             for_me: chat.unread_for_me && chat.unread_count > 0,
             preview: preview_for(chat, typing, draft, is_own_number),
             pinned: chat.pinned_at.is_some(),
+            pinned_at: chat.pinned_at,
             muted_until: chat.muted_until,
             archived: chat.archived,
             synthetic_community: false,
+            account: None,
         }
+    }
+
+    /// Whether the chat is another account's than the one shown: the shown
+    /// account's connection must never be asked about it.
+    pub fn is_elsewhere(&self) -> bool {
+        self.account.as_ref().is_some_and(|account| !account.shown)
     }
 
     /// Whether the row's time and badge should read as "there is something
@@ -303,7 +314,7 @@ fn preview_for(
         return Preview::Draft(single_line(draft));
     }
 
-    let Some(last) = chat.messages.last() else {
+    let Some(last) = chat.row_message() else {
         // A chat with a stored preview string but no loaded messages — the
         // list hydrates before the timeline does.
         return match chat.last_message.as_deref() {

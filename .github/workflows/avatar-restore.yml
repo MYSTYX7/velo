@@ -67,6 +67,12 @@ jobs:
           assert marker in text
           if 'fn on_connected' not in text:
               mod.write_text(text.replace(marker, marker + '\n    pub fn on_connected(&mut self) {}\n', 1))
+          text = mod.read_text()
+          if 'fn leave_account' not in text:
+              mod.write_text(text.replace(marker, marker + '\n    pub fn leave_account(&self) {}\n', 1))
+          text = mod.read_text()
+          if 'fn load_cached' not in text:
+              mod.write_text(text + '\npub async fn load_cached(_key: String) -> bool {\n    false\n}\n')
           native = root / 'native.rs'
           text = native.read_text()
           marker = 'pub async fn read_persistent(key: &str) -> Option<Vec<u8>> {'

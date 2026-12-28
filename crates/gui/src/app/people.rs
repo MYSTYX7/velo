@@ -135,6 +135,9 @@ impl WhatsAppApp {
         // Room for whoever was turned away while too many were waiting. The
         // manager answers everybody else without asking again.
         self.people_pictures.asked.1.clear();
+        if self.is_own_number(jid) {
+            self.keep_own_picture(&key, cx);
+        }
         if let Some(chat) = self.find_chat_mut(jid) {
             // An empty key means the placeholder is the right drawing, and
             // any cached bytes have to stop being pointed at.

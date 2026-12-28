@@ -117,6 +117,7 @@ pub fn render_connected_view(
     if let Some(input) = &input_area {
         input.update(cx, |view, cx| {
             view.set_layout(layout.input_area_height(), layout.min_touch_target(), cx);
+            view.set_waiting(app.arriving());
         });
     }
     // What this frame draws as the conversation, which is what decides
@@ -517,7 +518,8 @@ pub fn render_connected_view(
                             .map(|info| info.subscriber_count),
                         search_bar,
                         input_area,
-                        can_send,
+                        // Not greyed for the moment a switch takes.
+                        can_send: can_send || app.arriving(),
                         composer_access,
                         offline_recovery,
                         is_own_number,
@@ -666,6 +668,11 @@ pub fn render_rail(
             app.unread_destination_count(Destination::Communities),
         ],
         app.account_summary(),
+        app.switchable_accounts(),
+        app.can_show_all_accounts()
+            .then(|| app.showing_all_accounts()),
+        (!cfg!(target_family = "wasm") && !app.account_rows().is_empty())
+            .then(|| app.adding_account()),
         &app.update,
         entity,
         layout,
@@ -826,6 +833,9 @@ fn render_chat_area(
         scheduled,
     } = props;
     let metrics = *layout.metrics();
+    let awaiting = selected_chat
+        .as_ref()
+        .is_some_and(|chat| chat.messages.is_empty() && chat.newest.is_some());
     let base = if layout.is_mobile() {
         div().w_full()
     } else {
@@ -967,7 +977,7 @@ fn render_chat_area(
                         .flex()
                         .flex_col()
                         .when_some(message_cache.as_ref(), |el, cache| {
-                            el.child(render_chat_backdrop(cache.items.is_empty(), cx))
+                            el.child(render_chat_backdrop(cache.items.is_empty() && !awaiting, cx))
                         })
                         .children(message_cache.map(|cache| {
                             // Keep row state scoped to this chat, but paint the cached
@@ -988,6 +998,7 @@ fn render_chat_area(
                                     SharedString::from(chat.jid.clone()),
                                     is_group,
                                     is_own_number,
+                                    awaiting,
                                     layout,
                                     overlap,
                                     cx,

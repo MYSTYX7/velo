@@ -351,6 +351,19 @@ pub(crate) async fn serve_client_with_registry(
         write_line(&mut writer, &hello).await?;
         // A notification clicked while no window was up started this one;
         // it opens on that chat.
+        //
+        // Unless the chat is another account's: this window resumed the one
+        // it showed last, so it is told to move, and the chat waits there.
+        let focus = attached
+            .owns_window
+            .then(|| registry.take_pending_focus())
+            .flatten()
+            .filter(|account| *account != hub.account_id());
+        if let Some(account) = focus {
+            let focus = serde_json::to_string(&DaemonMessage::FocusAccount { account })
+                .context("serializing an account to show")?;
+            write_line(&mut writer, &focus).await?;
+        }
         if attached.owns_window
             && let Some(jid) = hub.take_pending_open()
         {
@@ -795,6 +808,17 @@ where
                             )
                             .await?,
                         ),
+                        ClientRequest::RenameAccount { account, label } => {
+                            Some(match registry.rename(account, label).await {
+                                Ok(()) => answer_acted(id),
+                                Err(error) => error_frame(
+                                    id,
+                                    ProtocolError::Refused {
+                                        detail: error.to_string(),
+                                    },
+                                )?,
+                            })
+                        }
                         ClientRequest::Shutdown => {
                             let frame = answer_shutdown(id)?;
                             write_line(&mut writer, &frame).await?;

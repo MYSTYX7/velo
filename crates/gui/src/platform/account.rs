@@ -1,5 +1,7 @@
 //! The account this frontend resumes after reopening.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use velo_core::AccountId;
 
@@ -7,6 +9,14 @@ use velo_core::AccountId;
 pub(crate) struct AccountSelection {
     pub active: AccountId,
     pub retained: Option<AccountId>,
+    /// The cached picture each account showed when this window last left it.
+    /// Only a name for bytes the daemon keeps: once those are gone the
+    /// account is drawn by its initial again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pictures: BTreeMap<i32, String>,
+    /// Whether the chat list shows every account's chats together.
+    #[serde(default)]
+    pub all: bool,
 }
 
 impl Default for AccountSelection {
@@ -14,6 +24,8 @@ impl Default for AccountSelection {
         Self {
             active: AccountId::LEGACY,
             retained: None,
+            pictures: BTreeMap::new(),
+            all: false,
         }
     }
 }
@@ -320,10 +332,12 @@ mod tests {
         let mut offline = AccountSelection {
             active: old,
             retained: None,
+            ..Default::default()
         };
         let mut paired = AccountSelection {
             active: next,
             retained: Some(old),
+            ..Default::default()
         };
         assert_eq!(offline.retire(old, next), Some(true));
         assert_eq!(paired.retire(old, next), Some(false));
@@ -354,6 +368,7 @@ mod tests {
         let selection = AccountSelection {
             active: AccountId::new(2).unwrap(),
             retained: Some(AccountId::LEGACY),
+            ..Default::default()
         };
         let raw = serde_json::to_string(&selection).unwrap();
         assert_eq!(

@@ -261,6 +261,29 @@ pub struct MediaContent {
 }
 
 impl MediaContent {
+    /// Media of this kind and nothing else known about it.
+    pub(super) fn bare(media_type: MediaType) -> Self {
+        Self {
+            media_type,
+            data: Arc::default(),
+            cache_key: None,
+            preview_cache_key: None,
+            preview_downloadable: None,
+            data_is_server_preview: false,
+            mime_type: String::new(),
+            width: None,
+            height: None,
+            caption: None,
+            file_name: None,
+            downloadable: None,
+            is_animated: false,
+            duration_secs: None,
+            data_is_preview: false,
+            waveform: None,
+            sound: None,
+        }
+    }
+
     pub fn is_audio_attachment(&self) -> bool {
         if self.media_type == MediaType::Audio {
             return true;

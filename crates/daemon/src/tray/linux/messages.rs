@@ -1,7 +1,7 @@
 //! Background banners for a Linux desktop. A window owns notifications
 //! while attached. Headless runs never start this worker.
 
-use std::sync::{OnceLock, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use chrono::Timelike as _;
@@ -10,6 +10,7 @@ use serde::Deserialize;
 use tokio::sync::{Semaphore, mpsc};
 
 use crate::state::StateHub;
+use crate::tray::TrayHub;
 
 const APP_ID: &str = "io.github.RuchinAudichya.Velo";
 static NOTICES: OnceLock<mpsc::Sender<Notice>> = OnceLock::new();
@@ -110,7 +111,7 @@ async fn settings<T: serde::de::DeserializeOwned + Default>(name: &str) -> Optio
     }
 }
 
-pub(super) fn start() {
+pub(super) fn start(accounts: Arc<TrayHub>) {
     let (tx, mut rx) = mpsc::channel(64);
     if NOTICES.set(tx).is_err() {
         return;
@@ -134,18 +135,23 @@ pub(super) fn start() {
             let sound = settings::<serde_json::Value>("notification-sound.json").await;
             let silent = sound.is_none_or(|s| s["enabled"] == false || s["volume"] == 0);
             if notice.current() {
-                show(notice, silent).await;
+                show(Arc::clone(&accounts), notice, silent).await;
             }
         }
     });
 }
 
-async fn show(notice: Notice, silent: bool) {
+async fn show(accounts: Arc<TrayHub>, notice: Notice, silent: bool) {
+    let Some(hub) = notice.hub.upgrade() else {
+        return;
+    };
+    let title = plain(&accounts.titled(&hub, &notice.title), 170);
+    drop(hub);
     let mut banner = Notification::new();
     banner
         .appname("Velo")
         .icon(APP_ID)
-        .summary(&notice.title)
+        .summary(&title)
         .body(&notice.body)
         .hint(Hint::DesktopEntry(APP_ID.into()))
         .hint(Hint::Category("im.received".into()))
@@ -167,8 +173,7 @@ async fn show(notice: Notice, silent: bool) {
                     && notice.current()
                     && let Some(hub) = notice.hub.upgrade()
                 {
-                    hub.open_chat(notice.jid.clone());
-                    crate::window::show(&hub);
+                    accounts.open_chat(&hub, notice.jid.clone());
                 }
             });
             if tokio::time::timeout(Duration::from_secs(120), activation)

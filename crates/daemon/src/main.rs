@@ -210,6 +210,9 @@ async fn run(hub: Arc<tray::TrayHub>) -> Result<()> {
             Err(e) => log::error!("could not allocate the first account: {e:#}"),
         },
         Ok(existing) => {
+            registry
+                .load_labels(existing.iter().map(|account| account.id).collect())
+                .await;
             for account in existing {
                 if !registry.has_retirement(account.id) {
                     supervisor.spawn(account.id).await;

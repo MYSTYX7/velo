@@ -175,6 +175,42 @@ fn bare_address(jid: &str) -> (&str, &str) {
 }
 
 impl ChatMessage {
+    /// This message with only what one line of a list says about it: who, what
+    /// kind, how long, the words and the tick.
+    #[must_use]
+    pub fn for_preview(&self) -> Self {
+        const WORDS: usize = 200;
+        Self {
+            id: self.id.clone(),
+            sender: self.sender.clone(),
+            sender_name: self.sender_name.clone(),
+            content: self.content.chars().take(WORDS).collect(),
+            mentions: None,
+            is_text: self.is_text,
+            timestamp: self.timestamp,
+            is_from_me: self.is_from_me,
+            is_read: self.is_read,
+            media: self.media.as_ref().map(|media| MediaContent {
+                duration_secs: media.duration_secs,
+                file_name: media.file_name.clone(),
+                ..MediaContent::bare(media.media_type.clone())
+            }),
+            reactions: HashMap::new(),
+            status: self.status,
+            quoted: None,
+            revoked: self.revoked,
+            edited: false,
+            starred: false,
+            system: self.system.clone(),
+            poll: None,
+            business: None,
+            location: None,
+            link_preview: None,
+            album: None,
+            for_me: None,
+        }
+    }
+
     /// Whether `other` is this same message, delivered or hydrated again.
     ///
     /// An id is only unique per sender: in a group two members' phones can

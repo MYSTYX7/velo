@@ -128,7 +128,7 @@ fn build(initial: &TrayState) -> Result<TrayIcon, String> {
 /// Drain state updates and tray events until the daemon drops the handle.
 fn pump(hub: Arc<TrayHub>, tray: TrayIcon, states: Receiver<TrayState>) {
     let mut click = crate::window::Toggle::default();
-    let mut notifications = messages::Receiver::new();
+    let mut notifications = messages::Receiver::new(Arc::clone(&hub));
     let tray_events = TrayIconEvent::receiver();
     let menu_events = tray_icon::menu::MenuEvent::receiver();
 

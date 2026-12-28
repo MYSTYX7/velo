@@ -1,5 +1,26 @@
 // Keep both translations together so additions are reviewed as a pair.
 catalog! {
+    Accounts => ("Accounts", "Contas");
+    AllAccounts => ("All accounts", "Todas as contas");
+    AddAccount => ("Add account", "Adicionar conta");
+    NewAccount => ("New account", "Nova conta");
+    SwitchAccount => ("Switch account", "Trocar de conta");
+    BackToAccount => ("Switch to", "Trocar para");
+    AccountShown => ("Open now", "Aberta agora");
+    AccountOnline => ("Connected", "Conectada");
+    AccountOffline => ("Offline", "Offline");
+    AccountNotLinked => ("Not linked yet", "Ainda não vinculada");
+    RenameAccount => ("Rename", "Renomear");
+    AccountNamePlaceholder => ("Name on this computer", "Nome neste computador");
+    RemoveAccountShort => ("Remove", "Remover");
+    RemoveAccount => ("Remove account", "Remover conta");
+    AccountsStayConnected => ("Every account stays connected and keeps notifying you, whichever one is open.", "Todas as contas continuam conectadas e enviando avisos, seja qual for a que está aberta.");
+    RemovingAnAccount => ("Its chats, media and encryption keys are deleted from this computer. Your phone and your other accounts are not affected. Afterwards, open Linked devices on that phone and remove Velo there too.", "As conversas, a mídia e as chaves de criptografia são apagadas deste computador. Seu celular e suas outras contas não são afetados. Depois, abra Dispositivos conectados nesse celular e remova o Velo também.");
+    SwitchingEndsTheCall => ("You are on a call. Leaving this account ends it.", "Você está em uma chamada. Sair desta conta encerra a chamada.");
+    EndCallAndSwitch => ("End call and switch", "Encerrar e trocar");
+    SwitchingStopsSending => ("Something here is still being sent or recorded. Leaving this account now stops it.", "Algo aqui ainda está sendo enviado ou gravado. Sair desta conta agora interrompe isso.");
+    SwitchAccountAnyway => ("Switch anyway", "Trocar mesmo assim");
+    AccountsUnavailable => ("Velo's background service isn't answering, so accounts can't be changed right now. Try again in a moment.", "O serviço em segundo plano do Velo não está respondendo e as contas não podem ser alteradas agora. Tente novamente em instantes.");
     VoiceChanger => ("Voice changer", "Modificador de voz");
     VoiceEffectHint => ("The selected effect is applied when you send.", "O efeito escolhido é aplicado ao enviar.");
     VoiceFxOriginal => ("Original", "Original");

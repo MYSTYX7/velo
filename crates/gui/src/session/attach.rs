@@ -97,6 +97,25 @@ pub(super) fn begin_for_account(
     )
 }
 
+/// Follow one account's chat summaries: no session events, no window, no
+/// video.
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn begin_summaries(
+    link: Link,
+    media: Arc<dyn MediaCache>,
+    account: AccountId,
+) -> std::io::Result<Attached> {
+    begin_scoped(
+        link,
+        media,
+        account,
+        ClientScope::Account { account },
+        false,
+        false,
+        false,
+    )
+}
+
 /// Attach a frontend to the daemon's control plane.
 ///
 /// A second, account-less connection beside the account one, carrying the

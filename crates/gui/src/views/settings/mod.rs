@@ -4,6 +4,7 @@
 //! you have to dismiss to see what it did to the window is the wrong shape for
 //! it. Edits apply live and Escape closes it.
 
+mod accounts;
 mod appearance;
 mod devices;
 mod labs;
@@ -448,7 +449,7 @@ fn description_for(section: SettingsSection) -> Option<&'static str> {
 /// so the right section is found by reading rather than by opening each.
 fn summary_for(section: SettingsSection) -> &'static str {
     match section {
-        SettingsSection::Account => "Linked device and chat history",
+        SettingsSection::Account => "Your accounts and chat history",
         SettingsSection::Appearance => "Theme, wallpaper, text size, language",
         SettingsSection::Notifications => "Alerts, sounds, start with Windows",
         SettingsSection::AudioVideo => "Microphone, speakers, camera, ringtone",

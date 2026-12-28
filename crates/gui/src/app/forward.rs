@@ -460,9 +460,13 @@ impl WhatsAppApp {
             // a number typed into New chat would open a second, empty
             // conversation beside it. The store knows; ask it first.
             let answer = client.find_chat(jid.clone());
+            let account = self.account_selection.active;
             cx.spawn_in(window, async move |entity: WeakEntity<Self>, cx| {
                 let found = answer.await.ok().and_then(Result::ok).flatten();
                 let _ = entity.update_in(cx, |app, window, cx| {
+                    if app.account_selection.active != account {
+                        return;
+                    }
                     let target = found
                         .filter(|stored| app.find_chat(stored).is_some())
                         .unwrap_or(jid);
@@ -573,6 +577,7 @@ impl WhatsAppApp {
             return;
         };
         let client = client.handle();
+        let forwarding = self.forwarding.clone();
         let source = source_jid.clone();
         let ids = message_ids.clone();
         let targets = recipients.clone();
@@ -609,6 +614,9 @@ impl WhatsAppApp {
                 }
             }
             let _ = entity.update(cx, |app, cx| {
+                if !Arc::ptr_eq(&forwarding, &app.forwarding) {
+                    return;
+                }
                 if let Some(error) = first_error {
                     let total = ids.len() * targets.len();
                     app.notify_user(

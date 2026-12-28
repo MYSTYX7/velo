@@ -370,6 +370,30 @@ fn account(
     metrics: Metrics,
     cx: &App,
 ) -> AnyElement {
+    let retained = app.has_retained_history();
+    let history = entity.clone();
+    let open_history = move || {
+        Button::new("account-retained-history")
+            .label(crate::tr!(OpenRetainedHistory))
+            .on_click(move |_, window, cx| {
+                history.update(cx, |app, cx| app.open_retained_history(window, cx));
+            })
+    };
+    if !app.account_rows().is_empty() {
+        return group(
+            label(crate::tr!(Accounts), metrics, cx),
+            div()
+                .flex()
+                .flex_col()
+                .gap(metrics.space_lg())
+                .child(super::accounts::render(app, entity, metrics, cx))
+                .when(retained, |this| this.child(open_history())),
+            metrics,
+        )
+        .into_any_element();
+    }
+
+    // A daemon that keeps no account list: a browser tab's own.
     let account = app.account_summary();
 
     let mut lines = vec![(
@@ -402,17 +426,7 @@ fn account(
             .flex_col()
             .gap(metrics.space_lg())
             .child(card(lines, metrics, cx))
-            .when(app.has_retained_history(), |this| {
-                this.child(
-                    div().flex().child(
-                        Button::new("account-retained-history")
-                            .label(crate::tr!(OpenRetainedHistory))
-                            .on_click(move |_, window, cx| {
-                                entity.update(cx, |app, cx| app.open_retained_history(window, cx));
-                            }),
-                    ),
-                )
-            }),
+            .when(retained, |this| this.child(open_history())),
         metrics,
     )
     .into_any_element()
@@ -1158,6 +1172,7 @@ fn shortcuts() -> Vec<(String, String)> {
         ("Shared files", format!("{ctrl} Shift D")),
         (crate::tr!(QuickDocument), format!("{ctrl} O")),
         (crate::tr!(QuickPalette), format!("{ctrl} Shift P")),
+        (crate::tr!(SwitchAccount), format!("{ctrl} 1 – 9")),
         ("Settings", format!("{ctrl} ,")),
         ("Mute microphone in a call", format!("{ctrl} Shift M")),
         ("Return to the call", format!("{ctrl} Shift C")),

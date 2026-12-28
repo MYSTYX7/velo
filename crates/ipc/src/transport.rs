@@ -329,7 +329,11 @@ use std::path::PathBuf;
 ///
 /// 59 also requires group mention and reply indicators. Both changes were
 /// developed against v57, so reject either partial v58 implementation.
-pub const PROTOCOL_VERSION: u32 = 59;
+///
+/// 60 puts each account's name, connection and unread count in the account
+/// list, and adds `RenameAccount` and `FocusAccount`. A v59 window would not
+/// follow a clicked notification into the account it belongs to.
+pub const PROTOCOL_VERSION: u32 = 60;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

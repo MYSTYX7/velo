@@ -239,6 +239,10 @@ pub struct Chat {
     pub participants: HashMap<String, String>,
     /// Messages in this chat
     pub messages: Vec<ChatMessage>,
+    /// The newest message as a row draws it, for a chat known only by its
+    /// summary. Never part of the timeline: it carries no media and no quote.
+    #[serde(skip)]
+    pub newest: Option<Box<ChatMessage>>,
     /// Whether the durable store has ever handed us this chat. Live-created
     /// chats (incoming message before its store row commits — e.g. the
     /// initial-pairing window) stay `false` until a history load adopts them,
@@ -320,6 +324,7 @@ impl Chat {
             avatar_live: false,
             participants: HashMap::new(),
             messages: Vec::new(),
+            newest: None,
             from_store: false,
             history_complete: false,
         }
@@ -407,6 +412,66 @@ impl Chat {
             .sender_name
             .as_deref()
             .or_else(|| self.participant_name(&message.sender))
+    }
+
+    /// The message a list row describes: the newest one held, or the summary's
+    /// when that is newer or all there is.
+    pub fn row_message(&self) -> Option<&ChatMessage> {
+        match (self.messages.last(), self.newest.as_deref()) {
+            (Some(held), Some(newest)) if newest.timestamp > held.timestamp => Some(newest),
+            (Some(held), _) => Some(held),
+            (None, newest) => newest,
+        }
+    }
+
+    /// [`Self::row_message`], small enough to travel with a summary.
+    pub fn preview_message(&self) -> Option<Box<ChatMessage>> {
+        self.row_message().map(|message| {
+            let mut preview = message.for_preview();
+            preview.sender_name = self.author_name(message).map(str::to_owned);
+            Box::new(preview)
+        })
+    }
+
+    /// Take a newer summary of this chat, keeping the timeline already held
+    /// for as long as it agrees.
+    ///
+    /// Nobody tells a list that only follows summaries which message was
+    /// edited or deleted, so a timeline that says otherwise is let go of
+    /// rather than shown: opening the chat reads it again.
+    pub fn follow_summary(&mut self, mut summary: Chat) {
+        match summary.newest.as_deref() {
+            Some(newest) => {
+                while self.messages.last().is_some_and(|held| {
+                    held.timestamp >= newest.timestamp && !held.same_message(newest)
+                }) {
+                    self.messages.pop();
+                }
+                if let Some(held) = self.messages.last_mut()
+                    && held.same_message(newest)
+                {
+                    let shown = held.for_preview();
+                    if shown.content == newest.content && shown.revoked == newest.revoked {
+                        held.status = newest.status;
+                    } else {
+                        self.messages.clear();
+                    }
+                }
+            }
+            None if summary.last_message.is_none() => self.messages.clear(),
+            None => {}
+        }
+        if self.messages.is_empty() {
+            self.history_complete = false;
+        }
+        summary.messages = std::mem::take(&mut self.messages);
+        summary.participants = std::mem::take(&mut self.participants);
+        summary.history_complete = self.history_complete;
+        summary.name_priority = self.name_priority;
+        if summary.avatar_cache_key == self.avatar_cache_key {
+            summary.avatar_picture_id = self.avatar_picture_id.take();
+        }
+        *self = summary;
     }
 
     /// What this chat calls whoever is at `jid`, if it knows.

@@ -74,7 +74,37 @@ impl TrayHub {
         crate::window::quit_every(self.hubs(), "tray menu");
     }
 
+    /// A notification's title, naming the account once there are several.
+    pub fn titled(&self, account: &StateHub, title: &str) -> String {
+        match self.registry.notification_source(account.account_id()) {
+            Some(name) => format!("{title} · {name}"),
+            None => title.to_owned(),
+        }
+    }
+
+    /// Open a chat of `account`'s in the one window, whichever account that
+    /// window is showing.
+    ///
+    /// A window is attached to one account at a time, so "does this account
+    /// have a window" is the wrong question here: asking it would start a
+    /// second window beside the one that is open. The window that is open is
+    /// told to change account instead, and the chat waits for it there.
+    pub fn open_chat(&self, account: &Arc<StateHub>, jid: String) {
+        account.open_chat(jid);
+        if !account.windows_attached() {
+            let id = account.account_id();
+            if let Some(open) = self.hubs().iter().find(|hub| hub.windows_attached()) {
+                open.signal(&velo_ipc::DaemonMessage::FocusAccount { account: id });
+                open.signal(&velo_ipc::DaemonMessage::ShowWindow);
+                return;
+            }
+            self.registry.focus_on_attach(id);
+        }
+        crate::window::show(account);
+    }
+
     fn publish(&self) {
+        self.registry.publish_snapshot();
         let values: Vec<_> = self
             .current_hubs(false)
             .iter()
@@ -103,10 +133,19 @@ impl TrayHub {
             retirements.borrow_and_update();
             for hub in self.current_hubs(false) {
                 let mut state = hub.watch_tray();
+                let mut identity = hub.watch_identity();
                 let changed = changed.clone();
                 watchers.spawn(async move {
-                    while state.changed().await.is_ok() {
+                    loop {
+                        let alive = tokio::select! {
+                            alive = state.changed() => alive,
+                            alive = identity.changed() => alive,
+                        };
+                        if alive.is_err() {
+                            return;
+                        }
                         state.borrow_and_update();
+                        identity.borrow_and_update();
                         let _ = changed.try_send(());
                     }
                 });
@@ -200,6 +239,101 @@ mod tests {
         ));
         assert!(stale_signals.try_recv().is_err());
         following.abort();
+    }
+
+    /// The switcher's row for an account nobody is looking at has to move by
+    /// itself: its name, its number and what is waiting there.
+    #[tokio::test]
+    async fn the_account_list_follows_an_account_with_no_window() {
+        let registry = AccountRegistry::new();
+        let quiet = runtime(2);
+        registry.insert(Arc::clone(&quiet));
+        registry.insert(runtime(3));
+        let tray = TrayHub::new(Arc::clone(&registry));
+        let following = tokio::spawn(Arc::clone(&tray).follow());
+        let mut list = registry.subscribe();
+
+        quiet
+            .hub()
+            .apply(crate::state::Change::live(DaemonEvent::ConnectionChanged(
+                ConnectionState::Connected,
+            )));
+        quiet.hub().set_account(velo_ipc::AccountIdentity {
+            name: Some("Example".into()),
+            jid: Some("999000@s.whatsapp.net".into()),
+            lid: None,
+        });
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            list.wait_for(|list| {
+                let account = &list.accounts[0];
+                account.connected && account.display_name().as_deref() == Some("Example")
+            }),
+        )
+        .await
+        .expect("the list followed")
+        .unwrap();
+        assert!(!list.borrow().accounts[1].connected);
+
+        registry
+            .rename(quiet.id(), Some("Work".into()))
+            .await
+            .unwrap();
+        assert_eq!(
+            registry.snapshot().accounts[0].display_name().as_deref(),
+            Some("Work")
+        );
+        assert_eq!(
+            registry.notification_source(quiet.id()),
+            None,
+            "one paired account needs no telling apart"
+        );
+        registry
+            .get(AccountId::new(3).unwrap())
+            .unwrap()
+            .hub()
+            .set_account(velo_ipc::AccountIdentity {
+                name: Some("Other".into()),
+                jid: None,
+                lid: None,
+            });
+        registry.publish_snapshot();
+        assert_eq!(
+            registry.notification_source(quiet.id()).as_deref(),
+            Some("Work")
+        );
+        following.abort();
+    }
+
+    #[test]
+    fn a_click_moves_the_open_window_to_the_accounts_chat() {
+        let registry = AccountRegistry::new();
+        let (shown, other) = (runtime(2), runtime(3));
+        registry.insert(Arc::clone(&shown));
+        registry.insert(Arc::clone(&other));
+        let tray = TrayHub::new(Arc::clone(&registry));
+        let _window = shown.hub().attach_window();
+        let mut signals = shown.hub().subscribe_signals();
+
+        tray.open_chat(&other.hub(), "999000@s.whatsapp.net".into());
+
+        let next = |signals: &mut tokio::sync::broadcast::Receiver<Arc<str>>| {
+            serde_json::from_str::<velo_ipc::DaemonMessage>(&signals.try_recv().unwrap()).unwrap()
+        };
+        assert!(matches!(
+            next(&mut signals),
+            velo_ipc::DaemonMessage::FocusAccount { account } if account == other.id()
+        ));
+        assert!(matches!(
+            next(&mut signals),
+            velo_ipc::DaemonMessage::ShowWindow
+        ));
+        assert_eq!(
+            other.hub().take_pending_open().as_deref(),
+            Some("999000@s.whatsapp.net"),
+            "the chat is there when the window arrives"
+        );
+        assert_eq!(registry.take_pending_focus(), None);
     }
 
     #[test]

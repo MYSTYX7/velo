@@ -214,7 +214,7 @@ impl super::Tray for LinuxTray {
 }
 
 pub async fn start(hub: Arc<TrayHub>) -> Result<Box<dyn super::Tray>> {
-    messages::start();
+    messages::start(Arc::clone(&hub));
     let item = Item {
         state: TrayState {
             connected: false,

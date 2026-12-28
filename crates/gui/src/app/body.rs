@@ -52,9 +52,29 @@ impl Render for Body {
                 app.visible_chat = None;
                 app.keyboard_surfaces = KeyboardSurfaces::default();
                 let entity = cx.entity();
-                match &app.app_state {
-                    AppState::Loading => render_loading_view(cx).into_any_element(),
-                    AppState::Connecting => render_connecting_view(cx).into_any_element(),
+                // The screens with no side rail. Not the plain loading one:
+                // it is what a switch itself shows for a moment.
+                let doorless = matches!(
+                    app.app_state,
+                    AppState::WaitingForPairing { .. }
+                        | AppState::Error(_)
+                        | AppState::Refused { .. }
+                        | AppState::LoggedOut { .. }
+                ) || (!app.arriving()
+                    && matches!(app.app_state, AppState::Connecting | AppState::Syncing));
+                let others = if doorless {
+                    app.switchable_accounts()
+                } else {
+                    Vec::new()
+                };
+                let switcher = entity.clone();
+                let screen = match &app.app_state {
+                    AppState::Loading if !app.arriving() => {
+                        render_loading_view(cx).into_any_element()
+                    }
+                    AppState::Connecting if !app.arriving() => {
+                        render_connecting_view(cx).into_any_element()
+                    }
                     AppState::WaitingForPairing { qr_code, pair_code } => render_pairing_view(
                         qr_code.as_ref(),
                         pair_code.clone(),
@@ -62,8 +82,15 @@ impl Render for Body {
                         cx,
                     )
                     .into_any_element(),
-                    AppState::Syncing => render_syncing_view(cx).into_any_element(),
-                    AppState::Connected | AppState::Offline | AppState::OfflineLoggedOut { .. }
+                    AppState::Syncing if !app.arriving() => {
+                        render_syncing_view(cx).into_any_element()
+                    }
+                    AppState::Loading
+                    | AppState::Connecting
+                    | AppState::Syncing
+                    | AppState::Connected
+                    | AppState::Offline
+                    | AppState::OfflineLoggedOut { .. }
                         if app.showing_settings(cx) =>
                     {
                         if gpui_base::TextSelection::has_selection(window, cx) {
@@ -77,7 +104,12 @@ impl Render for Body {
                         )
                         .into_any_element()
                     }
-                    AppState::Connected | AppState::Offline | AppState::OfflineLoggedOut { .. } => {
+                    AppState::Loading
+                    | AppState::Connecting
+                    | AppState::Syncing
+                    | AppState::Connected
+                    | AppState::Offline
+                    | AppState::OfflineLoggedOut { .. } => {
                         if let Some(view) = app.call_history_view.clone().filter(|_| app.calls_open)
                         {
                             app.note_visible_conversation(None, window, cx);
@@ -156,7 +188,19 @@ impl Render for Body {
                     AppState::LoggedOut { message } => {
                         render_logged_out_view(message, entity, cx).into_any_element()
                     }
+                };
+                if others.is_empty() {
+                    return screen;
                 }
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(div().flex_1().min_h_0().child(screen))
+                    .child(crate::components::render_other_accounts(
+                        others, switcher, cx,
+                    ))
+                    .into_any_element()
             })
             .unwrap_or_else(|_| div().into_any_element())
     }
@@ -166,7 +210,7 @@ impl Render for Body {
 pub(super) mod tests {
     use super::*;
 
-    fn setup() -> (
+    pub(in crate::app) fn setup() -> (
         gpui::HeadlessAppContext,
         gpui::WindowHandle<gpui_component::Root>,
         Entity<WhatsAppApp>,

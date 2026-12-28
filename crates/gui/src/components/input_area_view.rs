@@ -219,6 +219,8 @@ pub struct InputAreaView {
     is_recording: bool,
     editing: bool,
     edit_pending: bool,
+    /// The connection a message would go out on is still being made.
+    waiting: bool,
     /// When the current recording started, for the elapsed counter.
     recording_started_at: Option<Instant>,
     /// Last 3.2 seconds of measured microphone levels at 10 Hz.
@@ -304,6 +306,7 @@ impl InputAreaView {
             is_recording: false,
             editing: false,
             edit_pending: false,
+            waiting: false,
             recording_started_at: None,
             levels: [0.; 32],
             reply: None,
@@ -528,7 +531,8 @@ impl InputAreaView {
     /// Read, trim-check, clear and emit the composed message (Enter and the
     /// send button share this path).
     fn submit_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.edit_pending || self.dictating() {
+        // The text stays where it is, to be sent a moment later.
+        if self.waiting || self.edit_pending || self.dictating() {
             return;
         }
         let mut text = self.input.read(cx).text().to_string();
@@ -632,6 +636,11 @@ impl InputAreaView {
         self.editing = editing;
         self.edit_pending = pending;
         cx.notify();
+    }
+
+    /// Hold what is typed instead of sending it: see [`Self::submit_input`].
+    pub fn set_waiting(&mut self, waiting: bool) {
+        self.waiting = waiting;
     }
 
     pub fn set_reply(&mut self, reply: Option<ReplyDraft>, cx: &mut Context<Self>) {
@@ -835,6 +844,14 @@ impl Render for InputAreaView {
 
 impl InputAreaView {
     /// The stickers and GIFs the panel offers, newest first.
+    /// Close the emoji and sticker panel, and forget what it offers from the
+    /// chats of the account being left.
+    pub fn forget_recent_media(&mut self, cx: &mut Context<Self>) {
+        self.emoji_open = false;
+        self.recent_media.clear();
+        cx.notify();
+    }
+
     pub fn set_recent_media(&mut self, media: Vec<PickerMedia>, cx: &mut Context<Self>) {
         self.recent_media = media;
         cx.notify();
