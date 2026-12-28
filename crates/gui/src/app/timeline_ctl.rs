@@ -256,7 +256,6 @@ impl WhatsAppApp {
         }
     }
 
-
     /// Open the quick-react strip under one message, or close it when it is
     /// already that message's.
     pub fn toggle_reaction_picker(&mut self, message_id: &str, cx: &mut Context<Self>) {

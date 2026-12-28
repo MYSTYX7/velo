@@ -218,6 +218,7 @@ impl ChatMessage {
                 ..MediaContent::bare(media.media_type.clone())
             }),
             reactions: HashMap::new(),
+            reaction_stickers: HashMap::new(),
             status: self.status,
             quoted: None,
             revoked: self.revoked,
