@@ -54,6 +54,33 @@ pub use recovery::RecoverySink;
 pub use player::{VideoPlayer, VideoPlayerState};
 pub use texture::video_image;
 
+/// The first picture of a video and how long it lasts. Whole-file work, for
+/// the background executor.
+#[cfg(not(target_family = "wasm"))]
+pub fn poster(
+    data: &[u8],
+) -> anyhow::Result<(
+    Option<std::sync::Arc<gpui::RenderImage>>,
+    std::time::Duration,
+)> {
+    let mut decoder = StreamingVideoDecoder::new(data)?;
+    decoder.seek_to_frame(0);
+    let picture = decoder.current_frame().map(|frame| frame.image.clone());
+    Ok((picture, decoder.duration()))
+}
+
+/// The same on a page, where the decoder is bound to the window's thread and
+/// answers later: only the length.
+#[cfg(target_family = "wasm")]
+pub fn poster(
+    data: &[u8],
+) -> anyhow::Result<(
+    Option<std::sync::Arc<gpui::RenderImage>>,
+    std::time::Duration,
+)> {
+    Ok((None, demux::Track::read(data)?.duration))
+}
+
 /// Build a decoder wherever this platform can build one.
 ///
 /// The desktop's is plain Rust and belongs on the background executor:

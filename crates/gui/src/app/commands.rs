@@ -436,7 +436,7 @@ impl WhatsAppApp {
         {
             return;
         }
-        if self.cancel_paste_preview(cx) {
+        if !self.showing_settings(cx) && self.close_picture(cx) {
             return;
         }
         if self.close_media_viewer(cx) {
@@ -542,6 +542,8 @@ impl WhatsAppApp {
         // the edit replaced, and that text is this chat's draft.
         self.leave_message_edit(window, cx);
         self.cancel_message_delete(cx);
+        // Files waiting here stay, with the message they answer.
+        self.stash_waiting_reply();
         self.cancel_reply(cx);
         self.close_media_viewer(cx);
         self.close_conversation_search(cx);
@@ -580,6 +582,7 @@ impl WhatsAppApp {
         if self.unwritten_chat.as_deref() == Some(jid.as_str()) {
             self.unwritten_chat = None;
             if !self.drafts.contains_key(&jid)
+                && !self.waiting_files.contains_key(&jid)
                 && self
                     .find_chat(&jid)
                     .is_some_and(|chat| chat.messages.is_empty())
@@ -594,6 +597,7 @@ impl WhatsAppApp {
         // a download can arrive after the pane is gone.
         self.stop_user_media();
         self.selected_chat = None;
+        self.restore_waiting_files(cx);
         // A destination switch restores the remembered selection, so a chat
         // closed here must not come back by way of another tab and back.
         if self.destination.has_conversations() {

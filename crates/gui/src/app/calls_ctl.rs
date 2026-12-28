@@ -1487,20 +1487,7 @@ impl WhatsAppApp {
                     window.focus(&input.read(cx).focus_handle(cx), cx);
                 }
             }
-            KeyboardOwner::PastePreview => {
-                // Put typing immediately into the caption after Ctrl-V. The
-                // modal's outer focus trap still owns Escape and Tab; the
-                // inner input is the focus target, not the scrim behind it.
-                if let Some(caption) = self
-                    .paste_preview
-                    .as_ref()
-                    .and_then(|preview| preview.caption.as_ref())
-                {
-                    window.focus(&caption.read(cx).focus_handle(cx), cx);
-                } else {
-                    window.focus(&self.paste_preview_focus, cx);
-                }
-            }
+            KeyboardOwner::Crop => window.focus(&self.crop_focus, cx),
             KeyboardOwner::Viewer => {
                 let handle = self.viewer.read(cx).focus().clone();
                 window.focus(&handle, cx)
@@ -1619,7 +1606,7 @@ fn keyboard_owner_for(
         Some(call_id) => KeyboardOwner::RingingCall(call_id),
         None if surfaces.message_delete => KeyboardOwner::MessageDelete,
         None if surfaces.message_edit => KeyboardOwner::MessageEdit,
-        None if surfaces.paste_preview => KeyboardOwner::PastePreview,
+        None if surfaces.crop => KeyboardOwner::Crop,
         None if surfaces.viewer => KeyboardOwner::Viewer,
         None if showing_settings => KeyboardOwner::Screen,
         None if surfaces.status_reader => KeyboardOwner::StatusReader,
@@ -1695,7 +1682,7 @@ mod keyboard_owner_tests {
         status_reader: false,
         composer: false,
         viewer: false,
-        paste_preview: false,
+        crop: false,
         message_edit: false,
         message_delete: false,
         call_card: false,
@@ -1720,7 +1707,7 @@ mod keyboard_owner_tests {
             status_reader: false,
             composer: true,
             viewer: true,
-            paste_preview: true,
+            crop: true,
             message_edit: false,
             message_delete: false,
             call_card: true,
@@ -1731,21 +1718,18 @@ mod keyboard_owner_tests {
         );
         assert_eq!(
             keyboard_owner_for(None, all, ChatOpen::ToCompose, true),
-            KeyboardOwner::PastePreview,
+            KeyboardOwner::Crop,
             "a pending paste outranks the media viewer and settings"
         );
         assert_eq!(
-            owner(KeyboardSurfaces {
-                paste_preview: false,
-                ..all
-            }),
+            owner(KeyboardSurfaces { crop: false, ..all }),
             KeyboardOwner::Viewer,
             "the media viewer is next when no paste preview is open"
         );
         assert_eq!(
             owner(KeyboardSurfaces {
                 viewer: false,
-                paste_preview: false,
+                crop: false,
                 ..all
             }),
             KeyboardOwner::Composer

@@ -256,10 +256,7 @@ impl WhatsAppApp {
         cx: &mut Context<Self>,
     ) {
         let for_everyone = preset.unwrap_or(false);
-        if self.delete_confirmation.is_some()
-            || self.edit_draft.is_some()
-            || self.paste_preview.is_some()
-        {
+        if self.delete_confirmation.is_some() || self.edit_draft.is_some() {
             return;
         }
         let Some(chat) = self
@@ -549,7 +546,6 @@ impl WhatsAppApp {
     pub(super) fn begin_selected_delete(&mut self, cx: &mut Context<Self>) {
         if self.delete_confirmation.is_some()
             || self.edit_draft.is_some()
-            || self.paste_preview.is_some()
             || self.message_selection.is_empty()
         {
             return;

@@ -79,7 +79,7 @@ impl WhatsAppApp {
                     kind: velo_core::OutgoingMedia::Image,
                     bytes,
                 };
-                self.open_confirmation(
+                self.add_waiting_files(
                     capture.jid,
                     None,
                     crate::platform::picker::Chosen {

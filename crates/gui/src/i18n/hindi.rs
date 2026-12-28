@@ -65,8 +65,13 @@ hindi_catalog! {
     AttachRotate => "घुमाएँ";
     AttachOriginal => "मूल";
     AttachSquare => "वर्गाकार";
+    CropPhoto => "काटें";
+    CropFree => "मुक्त";
+    CropDone => "हो गया";
+    CropFrame => "काटने का फ़्रेम। तीर कुंजियाँ इसे खिसकाती हैं, Shift के साथ आकार बदलती हैं।";
+    AddMoreFiles => "और फ़ाइलें जोड़ें";
+    FilesAreStillBeingAdded => "पिछली फ़ाइलें अभी जोड़ी जा रही हैं। थोड़ी देर में फिर कोशिश करें।";
     AttachQuality => "पूरी क्वालिटी";
-    AttachStandard => "सामान्य";
     GalleryAll => "सभी थीम";
     GalleryDark => "डार्क";
     GalleryLight => "लाइट";
@@ -218,9 +223,6 @@ hindi_catalog! {
     PreviousMatch => "पिछला मिलान";
     NextMatch => "अगला मिलान";
     CloseSearch => "खोज बंद करें";
-    SendThisImage => "यह तस्वीर भेजें?";
-    SendThisVideo => "यह वीडियो भेजें?";
-    SendThisFile => "यह फ़ाइल भेजें?";
     Save => "सहेजें";
     Running => "चल रहा है";
     Stopped => "रुका हुआ";

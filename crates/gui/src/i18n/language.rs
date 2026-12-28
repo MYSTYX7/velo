@@ -201,7 +201,7 @@ mod tests {
         );
         assert_eq!(Language::English.match_count(2, 5), "2 of 5");
         assert_eq!(Language::Portuguese.match_count(2, 5), "2 de 5");
-        assert_eq!(Language::Portuguese.send_files(2), "Enviar 2 arquivos?");
+        assert_eq!(Language::Portuguese.to_chat("Ana"), "Para Ana");
         assert_eq!(Language::Portuguese.files(0), "0 arquivos");
     }
 }

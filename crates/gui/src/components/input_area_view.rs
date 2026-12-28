@@ -58,6 +58,9 @@ pub enum InputAreaEvent {
     ImportStickers,
     /// Choose a time to send this text instead of sending it now.
     ScheduleText(String),
+    /// Send the files waiting here, with the text as their caption. The text
+    /// stays until the parent has taken them.
+    SendFiles(String),
     /// Ask the parent to paste clipboard media after it reserves the
     /// incoming-file slot.
     PasteMedia(gpui::ClipboardItem),
@@ -219,6 +222,11 @@ pub struct InputAreaView {
     is_recording: bool,
     editing: bool,
     edit_pending: bool,
+    /// Files wait above the box, so the text is their caption.
+    files_waiting: bool,
+    /// Drawn as the caption field of an open picture: text and Send only.
+    caption_only: bool,
+    placeholder: &'static str,
     /// When the current recording started, for the elapsed counter.
     recording_started_at: Option<Instant>,
     /// Last 3.2 seconds of measured microphone levels at 10 Hz.
@@ -304,6 +312,9 @@ impl InputAreaView {
             is_recording: false,
             editing: false,
             edit_pending: false,
+            files_waiting: false,
+            caption_only: false,
+            placeholder: crate::tr!(TypeAMessage),
             recording_started_at: None,
             levels: [0.; 32],
             reply: None,
@@ -532,7 +543,8 @@ impl InputAreaView {
             return;
         }
         let mut text = self.input.read(cx).text().to_string();
-        if text.trim().is_empty() {
+        let files = self.files_waiting && !self.editing;
+        if text.trim().is_empty() && !files {
             return;
         }
         // A shortcut sent as it is goes out as its text.
@@ -542,6 +554,10 @@ impl InputAreaView {
             text = expansion.to_string();
         }
         let display = self.shown_mentions(&text, cx);
+        if files {
+            cx.emit(InputAreaEvent::SendFiles(display.text));
+            return;
+        }
         let mentions = if self.editing {
             Default::default()
         } else {
@@ -634,6 +650,20 @@ impl InputAreaView {
         cx.notify();
     }
 
+    /// Whether files wait to be sent with this text, and whether one of them
+    /// is open with this as its caption field.
+    pub fn set_files_waiting(&mut self, waiting: bool, page: bool, cx: &mut Context<Self>) {
+        if (self.files_waiting, self.caption_only) != (waiting, page) {
+            self.files_waiting = waiting;
+            self.caption_only = page;
+            if page {
+                self.emoji_open = false;
+                self.attach_open = false;
+            }
+            cx.notify();
+        }
+    }
+
     pub fn set_reply(&mut self, reply: Option<ReplyDraft>, cx: &mut Context<Self>) {
         self.reply = reply;
         cx.notify();
@@ -658,13 +688,16 @@ impl InputAreaView {
 impl Render for InputAreaView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = crate::i18n::Language::current();
-        if self.language != language {
+        let placeholder = if self.dictating() {
+            crate::tr!(VoiceTypingListening)
+        } else if self.files_waiting && !self.editing {
+            crate::tr!(AddACaption)
+        } else {
+            crate::tr!(TypeAMessage)
+        };
+        if self.language != language || self.placeholder != placeholder {
             self.language = language;
-            let placeholder = if self.dictating() {
-                crate::tr!(VoiceTypingListening)
-            } else {
-                crate::tr!(TypeAMessage)
-            };
+            self.placeholder = placeholder;
             self.input.update(cx, |input, cx| {
                 input.set_placeholder(placeholder, window, cx)
             });
@@ -760,11 +793,11 @@ impl Render for InputAreaView {
             .children(
                 self.reply
                     .clone()
-                    .filter(|_| !self.editing)
+                    .filter(|_| !self.editing && !self.caption_only)
                     .map(|reply| render_reply_bar(reply, entity.clone(), control, metrics, cx)),
             )
             .children(
-                (!self.editing)
+                (!self.editing && !self.files_waiting)
                     .then(|| self.render_link_preview(entity.clone(), metrics, cx))
                     .flatten(),
             )
@@ -1216,7 +1249,10 @@ impl InputAreaView {
             .flex()
             .items_center()
             .gap(metrics.space_md())
-            .child(self.render_attach_menu(attach_entity, control, metrics, cx))
+            .children(
+                (!self.caption_only)
+                    .then(|| self.render_attach_menu(attach_entity, control, metrics, cx)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -1276,7 +1312,7 @@ impl InputAreaView {
         if dictating {
             return row.child(self.render_dictation_controls(control, metrics, cx));
         }
-        row.child(
+        row.children((!self.caption_only).then(|| {
             parts::icon_button(
                 "emoji",
                 Icon::new(ProductIcon::Smile),
@@ -1294,13 +1330,17 @@ impl InputAreaView {
                     cx.emit(InputAreaEvent::PickerOpened);
                 }
                 cx.notify();
-            })),
+            }))
+        }))
+        .children(
+            (!self.caption_only)
+                .then(|| self.render_dictation_button(control, cx))
+                .flatten(),
         )
-        .children(self.render_dictation_button(control, cx))
         // Record or send, never both: which one is available follows
         // whether there is anything to send, the way every messaging
         // client behaves.
-        .children((has_text && !self.editing).then(|| {
+        .children((has_text && !self.editing && !self.files_waiting).then(|| {
             let schedule = entity.clone();
             Button::new("schedule")
                 .rounded_full()
@@ -1321,8 +1361,9 @@ impl InputAreaView {
                 })
                 .map(|button| crate::motion::swap_in(button, "composer-schedule-in"))
         }))
-        .child(if has_text || self.editing {
+        .child(if has_text || self.editing || self.files_waiting {
             Button::new("send")
+                .debug_selector(|| "composer-send".into())
                 .accessibility_label(if self.editing {
                     crate::tr!(SaveEdit)
                 } else {

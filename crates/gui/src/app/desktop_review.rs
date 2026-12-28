@@ -12,6 +12,9 @@
 //! side by side: 1 has the ordinary messages, 2 loading, failure and controls.
 //! VELO_REVIEW_MENTIONS=1 puts the "@" mark on the two chats with unread
 //! messages, and in the open chat shows the "@" button once scrolled up.
+//! VELO_REVIEW_WAITING puts invented files at the message box: `one`,
+//! `rotated`, `cropped`, `several`, `many`, `file`, `reply`, `offline`,
+//! `large`, `large-several` or `crop`. VELO_REVIEW_CLIP adds an MP4 file.
 use super::*;
 use crate::components::{BubbleText, message_bubble::BubbleProps};
 use crate::theme::{self, Preset, ThemeSettings};
@@ -1480,6 +1483,9 @@ fn synthetic_desktop() {
                 if let Ok(mode) = std::env::var("VELO_REVIEW_CHAT") {
                     review_chat_polish(app, window, cx, &mode);
                 }
+                if let Ok(mode) = std::env::var("VELO_REVIEW_WAITING") {
+                    review_waiting_files(app, &mode, window, cx);
+                }
                 if let Ok(mode) = std::env::var("VELO_REVIEW_MESSAGE_INFO") {
                     review_message_info(app, &mode, cx);
                 }
@@ -1654,6 +1660,97 @@ fn synthetic_desktop() {
             cx.activate(true);
         }
     });
+}
+
+/// Files waiting at the message box, in each of their states.
+fn review_waiting_files(
+    app: &mut WhatsAppApp,
+    mode: &str,
+    window: &mut Window,
+    cx: &mut Context<WhatsAppApp>,
+) {
+    use crate::components::photo_edit::CropShape;
+    use crate::platform::picker::{Chosen, Picked};
+    let jid = app.selected_chat.clone().expect("an open chat");
+    let photo =
+        |name: &str, bytes: Vec<u8>, mime: &str| Picked::automatic(name.into(), mime.into(), bytes);
+    let coast = || photo("coast.jpg", review_photo().to_vec(), "image/jpeg");
+    let colours = |seed: usize| {
+        photo(
+            "colours.jpg",
+            review_images()[seed].as_ref().clone(),
+            "image/jpeg",
+        )
+    };
+    let document = || photo("Guest list.pdf", vec![0; 184_000], "application/pdf");
+    let files = match mode {
+        "several" | "large-several" => {
+            let clip = std::env::var("VELO_REVIEW_CLIP")
+                .map(|path| photo("clip.mp4", std::fs::read(path).unwrap(), "video/mp4"));
+            [coast(), colours(4)].into_iter().chain(clip).collect()
+        }
+        "many" => (0..9)
+            .map(|i| if i % 4 == 1 { document() } else { colours(i) })
+            .collect(),
+        "file" => vec![document()],
+        _ => vec![coast()],
+    };
+    app.add_waiting_files(
+        jid.clone(),
+        None,
+        Chosen {
+            files,
+            refused: Vec::new(),
+        },
+        cx,
+    );
+    app.toggle_waiting_quality(cx);
+    let id = app.waiting_files[&jid].files[0].id;
+    if mode != "several" && mode != "many" {
+        app.input_area.as_ref().unwrap().update(cx, |input, cx| {
+            input.swap_text("This is the view from here", window, cx);
+        });
+    }
+    match mode {
+        "reply" => {
+            let message = app.chats[0].messages.last().unwrap().id.clone();
+            app.begin_reply(&message, window, cx);
+        }
+        "offline" => app.app_state = AppState::Offline,
+        "large" | "large-several" => app.open_picture(id, cx),
+        _ => {}
+    }
+    if !matches!(mode, "rotated" | "cropped" | "crop") {
+        return;
+    }
+    // Edited once it is drawn, the way a person does it.
+    let mode = mode.to_owned();
+    cx.spawn(async move |entity: WeakEntity<WhatsAppApp>, cx| {
+        loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(50))
+                .await;
+            let done = entity.update(cx, |app, cx| {
+                if app.waiting_files[&jid].files[0].image.is_none() {
+                    return false;
+                }
+                if mode == "rotated" {
+                    app.rotate_waiting_photo(id, cx);
+                } else {
+                    app.open_crop(id, cx);
+                    app.shape_crop(CropShape::Square, cx);
+                    if mode == "cropped" {
+                        app.finish_crop(cx);
+                    }
+                }
+                true
+            });
+            if done.unwrap_or(true) {
+                return;
+            }
+        }
+    })
+    .detach();
 }
 
 // Synthetic byte updates without contacting any server or saving a file.

@@ -10,8 +10,8 @@ use gpui_component::{
 use velo_core::UploadPhase;
 
 const PARALLEL: usize = 3;
-const MAX_ROWS: usize = 128;
-const MAX_BYTES: u64 = 2 * velo_ipc::MAX_STAGED_BYTES;
+pub(super) const MAX_ROWS: usize = 128;
+pub(super) const MAX_BYTES: u64 = 2 * velo_ipc::MAX_STAGED_BYTES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -89,7 +89,7 @@ impl Attempt {
 pub(super) struct Queue(Vec<Attempt>);
 
 impl Queue {
-    pub(super) fn room(&self, files: &[crate::components::PreviewFile]) -> bool {
+    pub(super) fn room(&self, files: &[crate::components::WaitingFile]) -> bool {
         self.0.len() + files.len() <= MAX_ROWS
             && self
                 .0
@@ -160,15 +160,16 @@ impl Queue {
 impl WhatsAppApp {
     pub(super) fn queue_files(
         &mut self,
-        preview: PendingPastePreview,
+        jid: String,
+        reply: Option<ReplyDraft>,
+        waiting: crate::components::WaitingFiles,
         caption: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let mut quote = self.take_reply_draft(preview.reply, cx);
+        let mut quote = self.take_reply_draft(reply, cx);
         let mut caption = caption;
-        let jid = preview.jid;
         let mut drawn = false;
-        for file in preview.files {
+        for file in waiting.files {
             let local = Self::next_local_id("local_media");
             let attempt = Attempt {
                 jid: jid.clone(),
@@ -177,8 +178,8 @@ impl WhatsAppApp {
                 file: file.file,
                 caption: caption.take(),
                 quote: quote.take(),
-                edit: preview.photo_edit,
-                quality: preview.photo_quality,
+                edit: file.edit,
+                quality: waiting.quality,
                 prepared: None,
                 state: State::Queued,
                 failure: None,
@@ -186,12 +187,15 @@ impl WhatsAppApp {
                 staging: None,
             };
             #[cfg(test)]
-            self.attachment_attempts
-                .push(((*attempt.file).clone(), attempt.caption.clone()));
+            {
+                self.attachment_attempts
+                    .push(((*attempt.file).clone(), attempt.caption.clone()));
+                self.attachment_edits.push((jid.clone(), attempt.edit));
+            }
             drawn |= self.add_message_to_chat(&jid, attempt.echo(), cx);
             self.uploads.0.push(attempt);
         }
-        if drawn && preview.chat_was_visible && self.selected_chat.as_deref() == Some(&jid) {
+        if drawn && self.selected_chat.as_deref() == Some(&jid) {
             self.scroll_to_last_message();
         }
         self.pump_uploads(cx);
