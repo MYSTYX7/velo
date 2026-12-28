@@ -342,7 +342,7 @@ impl WhatsAppApp {
         }
     }
 
-    fn change_upload(&mut self, id: &str, retry: bool, cx: &mut Context<Self>) {
+    pub(super) fn change_upload(&mut self, id: &str, retry: bool, cx: &mut Context<Self>) {
         let Some(index) = self.uploads.index(id) else {
             return;
         };
@@ -378,6 +378,40 @@ impl WhatsAppApp {
             }
         }
         self.pump_uploads(cx);
+    }
+
+    /// The same for a file's tile. One that failed keeps its line under the
+    /// row: it has two ways out and says which step went wrong.
+    pub(super) fn upload_on_tile(
+        &self,
+        jid: &str,
+        message: &str,
+        cx: &App,
+    ) -> Option<super::file_tiles::FileTransfer> {
+        use super::file_tiles::{FileTransfer, TransferHandle, TransferStage};
+        let attempt = self
+            .uploads
+            .0
+            .iter()
+            .find(|a| a.jid == jid && a.message == message)?;
+        let state = attempt.state;
+        if matches!(state, State::Failed | State::Uncertain) {
+            return None;
+        }
+        let ring = attempt
+            .staging
+            .as_ref()
+            .filter(|_| matches!(state, State::Staging | State::Uploading))
+            .and_then(|meter| meter.read(cx).parts())
+            .map(|parts| parts.ring);
+        Some(FileTransfer {
+            stage: TransferStage::Running,
+            label: state.label(),
+            ring,
+            amount: None,
+            handle: (!matches!(state, State::Sending | State::Cancelling))
+                .then(|| TransferHandle::Upload(attempt.local.clone())),
+        })
     }
 
     pub(crate) fn upload_controls(

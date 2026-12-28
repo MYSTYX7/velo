@@ -40,7 +40,6 @@ pub(super) struct MediaProps {
     pub listened: Option<&'static str>,
     pub is_downloading: bool,
     pub is_preparing: bool,
-    pub saved_document_path: Option<std::path::PathBuf>,
     pub sticker_size: f32,
     /// The box of a photo or video, from [`picture_size`]. Unused by the rest.
     pub picture_size: (f32, f32),
@@ -179,7 +178,6 @@ pub(super) fn render_media_content(
         listened,
         is_downloading,
         is_preparing,
-        saved_document_path,
         sticker_size,
         picture_size: (picture_w, picture_h),
         picture_corners,
@@ -479,34 +477,26 @@ pub(super) fn render_media_content(
             cx,
         )),
         MediaType::Document => {
-            let audio_controls = media_content.is_audio_attachment().then(|| {
-                super::audio::render_audio_player(
-                    media_content.clone(),
-                    message_id.clone(),
-                    None,
-                    is_playing,
-                    audio,
-                    playback_speed,
-                    is_downloading,
-                    is_preparing,
-                    entity.clone(),
-                    cx,
-                )
-            });
+            // Drawn by [`super::files`] unless it is a sound.
+            let name = render_sound_name(&media_content, cx);
             el.child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(cx.product().metrics.space_sm())
-                    .child(render_document_placeholder(
+                    .child(name)
+                    .child(super::audio::render_audio_player(
                         media_content,
                         message_id,
-                        entity,
+                        None,
+                        is_playing,
+                        audio,
+                        playback_speed,
                         is_downloading,
-                        saved_document_path,
+                        is_preparing,
+                        entity,
                         cx,
-                    ))
-                    .children(audio_controls),
+                    )),
             )
         }
     }
@@ -800,224 +790,41 @@ fn render_image_from_bytes(
         .h(px(height))
         .object_fit(gpui::ObjectFit::Contain)
 }
-/// A document: what it is, what it weighs, and how to keep it.
-///
-/// The old row was a 200x50 grey box carrying a file name. A document is
-/// chosen from a list by its extension and its size as much as its name, so
-/// all three are on the card.
-fn render_document_placeholder(
-    media_content: velo_core::MediaContent,
-    message_id: String,
-    entity: Entity<WhatsAppApp>,
-    is_downloading: bool,
-    saved_document_path: Option<std::path::PathBuf>,
-    cx: &App,
-) -> impl IntoElement + use<> {
+/// What a sound sent as a file is called and how large it is, over its player.
+/// What else can be done with the file is in the right-click menu.
+fn render_sound_name(media: &velo_core::MediaContent, cx: &App) -> impl IntoElement + use<> {
     let metrics = cx.product().metrics;
-    let name = media_content
+    let name = media
         .file_name
         .clone()
         .unwrap_or_else(|| crate::tr!(Document).to_string());
-    let extension = extension_of(&name);
-    let pdf = pdf_document(&name, &media_content.mime_type)
-        || media_content
-            .downloadable
-            .as_ref()
-            .is_some_and(|dl| pdf_document("", &dl.mime_type));
-    let size = media_content
+    let size = media
         .downloadable
         .as_ref()
-        .and_then(|dl| format_bytes(dl.file_length));
-    let detail = match (&extension, &size) {
-        (Some(ext), Some(size)) => format!("{ext} · {size}"),
-        (Some(ext), None) => ext.clone(),
-        (None, Some(size)) => size.clone(),
-        (None, None) => crate::tr!(Document).to_string(),
-    };
-
-    let row = div()
-        .flex()
-        .items_center()
-        .gap(metrics.space_lg())
-        .p(metrics.space_md())
-        .rounded(metrics.radius_md())
-        .glass_card(cx.theme().secondary, cx)
-        .border_1()
-        .border_color(cx.theme().border)
-        .child({
-            // The extension on a tile in its family's colour, the way a
-            // file manager — and every desktop messenger — shows a document.
-            let label =
-                crate::components::file_badge::extension_label(&name, &media_content.mime_type);
-            crate::components::file_badge::file_badge(
-                crate::components::file_badge::FileKind::Document,
-                label.as_deref(),
-                metrics.avatar_header(),
-                cx,
-            )
-        })
+        .and_then(|file| format_bytes(file.file_length));
+    parts::detail_stack()
         .child(
-            parts::detail_stack()
-                .child(
-                    parts::one_line()
-                        .text_size(metrics.text_secondary())
-                        .text_color(cx.theme().foreground)
-                        .child(name.clone()),
-                )
-                .child(
-                    div()
-                        .font_features(crate::components::parts::tabular())
-                        .text_size(metrics.text_micro())
-                        .text_color(parts::subtle(cx))
-                        .child(detail),
-                ),
-        );
-
-    // Doc bytes are never cached for rendering; with download metadata the
-    // card downloads the file into Velo's download cache, opens it from
-    // there, and copies it out with "Save as…".
-    match media_content.downloadable {
-        Some(dl) => {
-            let file_name = media_content
-                .file_name
-                .unwrap_or_else(|| "document".to_string());
-            let save_entity = entity.clone();
-            let save_id = message_id.clone();
-            let desktop = crate::platform::download::SUPPORTS_SAVED_FILE_ACTIONS;
-            let cached = desktop && saved_document_path.is_some();
-            let details = row;
-            let mut row = div().w_full().flex().justify_end().gap(metrics.space_xs());
-            if !cached && !(desktop && pdf) {
-                row = row.child(
-                    parts::icon_button(
-                        SharedString::from(format!("save-{message_id}")),
-                        Icon::new(if desktop {
-                            IconName::HardDrive
-                        } else {
-                            IconName::ArrowDown
-                        })
-                        .size(metrics.icon_small()),
-                        if desktop {
-                            crate::tr!(KeepInVelo)
-                        } else {
-                            crate::tr!(SaveToDownloads)
-                        },
-                        metrics.icon_button(),
-                    )
-                    .disabled(is_downloading)
-                    .when(!is_downloading, |button| button.cursor_pointer())
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        save_entity.update(cx, |app, cx| {
-                            app.download_document(
-                                save_id.clone(),
-                                file_name.clone(),
-                                dl.clone(),
-                                cx,
-                            )
-                        });
-                    }),
-                );
-            }
-            if desktop {
-                type FileAction = fn(&mut WhatsAppApp, &str, &mut gpui::Context<WhatsAppApp>);
-                let action = |prefix: &str, icon: Icon, label: &'static str, run: FileAction| {
-                    let target = entity.clone();
-                    let id = message_id.clone();
-                    parts::icon_button(
-                        SharedString::from(format!("{prefix}-{id}")),
-                        icon.size(metrics.icon_small()),
-                        label,
-                        metrics.icon_button(),
-                    )
-                    .disabled(is_downloading)
-                    .when(!is_downloading, |button| button.cursor_pointer())
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        target.update(cx, |app, cx| run(app, &id, cx));
-                    })
-                };
-                row = row.child(action(
-                    "copy-file",
-                    Icon::new(IconName::Copy),
-                    crate::tr!(Copy),
-                    WhatsAppApp::copy_current_message,
-                ));
-                if pdf {
-                    row = row.child(action(
-                        "open-pdf",
-                        Icon::new(IconName::ArrowRight),
-                        crate::tr!(Open),
-                        WhatsAppApp::preview_pdf,
-                    ));
-                } else if cached {
-                    row = row.child(action(
-                        "open",
-                        Icon::new(IconName::ArrowRight),
-                        crate::tr!(Open),
-                        WhatsAppApp::open_saved_document,
-                    ));
-                }
-                row = row
-                    .child(action(
-                        "download",
-                        Icon::new(crate::components::ProductIcon::Download),
-                        crate::tr!(DownloadToFolder),
-                        WhatsAppApp::download_media,
-                    ))
-                    .child(action(
-                        "save-as",
-                        Icon::new(IconName::Folder),
-                        crate::tr!(SaveAs),
-                        WhatsAppApp::save_media_as,
-                    ));
-            }
+            parts::one_line()
+                .text_size(metrics.text_secondary())
+                .text_color(cx.theme().foreground)
+                .child(name),
+        )
+        .children(size.map(|size| {
             div()
-                .flex()
-                .flex_col()
-                .gap(metrics.space_xs())
-                .child(details)
-                .child(row)
-                .into_any_element()
-        }
-        None if crate::platform::download::SUPPORTS_SAVED_FILE_ACTIONS
-            && (saved_document_path.is_some()
-                || (!media_content.data_is_preview && !media_content.data.is_empty())) =>
-        {
-            row.when(pdf, |row| {
-                let app = entity.clone();
-                let id = message_id.clone();
-                row.child(
-                    parts::icon_button(
-                        SharedString::from(format!("open-pdf-{id}")),
-                        Icon::new(IconName::ArrowRight).size(metrics.icon_small()),
-                        crate::tr!(Open),
-                        metrics.icon_button(),
-                    )
-                    .disabled(is_downloading)
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        app.update(cx, |app, cx| app.preview_pdf(&id, cx));
-                    }),
-                )
-            })
-            .child(
-                parts::icon_button(
-                    SharedString::from(format!("copy-file-{message_id}")),
-                    Icon::new(IconName::Copy).size(metrics.icon_small()),
-                    crate::tr!(Copy),
-                    metrics.icon_button(),
-                )
-                .disabled(is_downloading)
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    entity.update(cx, |app, cx| app.copy_current_message(&message_id, cx));
-                }),
-            )
-            .into_any_element()
-        }
-        None => row.into_any_element(),
-    }
+                .font_features(parts::tabular())
+                .text_size(metrics.text_micro())
+                .text_color(parts::subtle(cx))
+                .child(size)
+        }))
+}
+
+/// Whether a document is a PDF, by its name or by what the sender called it.
+pub(crate) fn is_pdf(media: &velo_core::MediaContent) -> bool {
+    pdf_document(media.file_name.as_deref().unwrap_or(""), &media.mime_type)
+        || media
+            .downloadable
+            .as_ref()
+            .is_some_and(|file| pdf_document("", &file.mime_type))
 }
 
 fn pdf_document(name: &str, mime: &str) -> bool {
@@ -1037,22 +844,11 @@ fn pdf_preview_detects_mime_or_final_extension() {
     assert!(!pdf_document("invoice", "application/pdfx"));
 }
 
-/// The uppercase extension, when the name has a short, plausible one.
-///
-/// Guards against a name whose "extension" is really part of the title
-/// (`Report v1.2 final`), which would otherwise fill the tile with noise.
-fn extension_of(name: &str) -> Option<String> {
-    let ext = name.rsplit_once('.')?.1;
-    let plausible =
-        !ext.is_empty() && ext.len() <= 4 && ext.chars().all(|c| c.is_ascii_alphanumeric());
-    plausible.then(|| ext.to_ascii_uppercase())
-}
-
 /// A file size a person can act on.
 ///
 /// `None` when the sender did not say, which is different from zero: a
 /// document of unknown size still downloads, it just cannot promise a cost.
-fn format_bytes(bytes: u64) -> Option<String> {
+pub(crate) fn format_bytes(bytes: u64) -> Option<String> {
     if bytes == 0 {
         return None;
     }
@@ -1341,7 +1137,7 @@ mod tests {
     use gpui::{InteractiveElement as _, Styled as _};
     use velo_core::MediaContent;
 
-    use super::{StickerRenderKind, extension_of, format_bytes, sticker_render_kind};
+    use super::{StickerRenderKind, format_bytes, sticker_render_kind};
 
     fn webp_sticker(is_animated: bool) -> MediaContent {
         let mut bytes = Vec::new();
@@ -1436,7 +1232,6 @@ mod tests {
                             listened: None,
                             is_downloading: self.downloading,
                             is_preparing: false,
-                            saved_document_path: None,
                             sticker_size: self.canvas,
                             picture_size: (0.0, 0.0),
                             picture_corners: Default::default(),
@@ -1754,21 +1549,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_real_extension_becomes_the_tile_label() {
-        assert_eq!(extension_of("contrato.pdf").as_deref(), Some("PDF"));
-        assert_eq!(extension_of("planilha.XLSX").as_deref(), Some("XLSX"));
-    }
-
-    #[test]
-    fn a_dot_in_the_title_is_not_an_extension() {
-        // Otherwise the tile fills with "2 FINAL" instead of a document icon.
-        assert_eq!(extension_of("Report v1.2 final"), None);
-        assert_eq!(extension_of("backup.tar.gzipped"), None);
-        assert_eq!(extension_of("no-dot-at-all"), None);
-        assert_eq!(extension_of("trailing."), None);
     }
 
     #[test]

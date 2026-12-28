@@ -10,6 +10,7 @@ mod album;
 pub mod audio;
 pub(crate) mod business;
 pub(crate) mod cards;
+pub(crate) mod files;
 mod media;
 mod poll;
 mod quote;
@@ -37,8 +38,10 @@ pub use system::render_encryption_notice;
 
 use album::render_album;
 pub use album::{Album, AlbumTile};
+pub use files::FileTile;
 use media::{MediaProps, render_media_content};
 pub(crate) use media::{decode_sticker, sticker_payload_is_valid};
+pub(crate) use media::{format_bytes, is_pdf};
 use poll::render_poll;
 pub use poll::{POLL_FACES, PollFace, PollMarks};
 use quote::render_quote;
@@ -113,6 +116,9 @@ pub struct BubbleProps {
     /// The photos this row draws together, when it draws more than one. This
     /// message is the first of them, and the row's own commands are its.
     pub album: Option<Album>,
+    /// The files this row draws as pages, itself the first of them. Empty on
+    /// every other row.
+    pub files: Vec<FileTile>,
     /// Where this clip's playback is, when this clip is the one playing.
     ///
     /// Read out by the list rather than looked up here: the virtual list has
@@ -198,8 +204,6 @@ pub fn render_message_bubble(
     let status = message.delivery_in(props.is_own_number);
     let edited = message.edited && !message.revoked;
     let is_playing = props.playing_message_id.as_deref() == Some(message_id.as_str());
-    // In an album each photo wears its own.
-    let has_reactions = !message.reactions.is_empty() && props.album.is_none();
 
     // A name if anyone has one, and the number if nobody does. The number is
     // drawn rather than stored: `sender_name` only ever gains a value, so a
@@ -231,6 +235,17 @@ pub fn render_message_bubble(
             .as_ref()
             .is_some_and(|business| !business.header.is_empty());
     let words_under_picture = !content.is_empty() || message.business.is_some();
+    let is_file = visible_media.is_some_and(files::is_page);
+    // In an album each photo wears its own, and a file has them on its page.
+    let has_reactions = !message.reactions.is_empty() && props.album.is_none() && !is_file;
+    // Files in a block have a surface each, and nothing around them.
+    let is_block = is_file && props.files.len() > 1;
+    // A page reaches the edges of its bubble.
+    let inset = if is_file {
+        gpui::Pixels::ZERO
+    } else {
+        metrics.media_inset()
+    };
     let picture_size = visible_media
         .filter(|media| {
             matches!(
@@ -241,12 +256,14 @@ pub fn render_message_bubble(
         .map(|media| match &props.album {
             Some(album) => album::album_size(album, &layout),
             None => media::picture_size(media, &layout, words_over_picture || words_under_picture),
-        });
+        })
+        .or_else(|| is_file.then(|| (f32::from(files::single_width(&layout)), 0.)));
     let has_picture = picture_size.is_some();
-    let time_on_picture = has_picture && !words_under_picture;
-    let words_x = metrics.bubble_padding_x() - metrics.media_inset();
-    let words_y = metrics.bubble_padding_y() - metrics.media_inset();
+    let time_on_picture = has_picture && !is_file && !words_under_picture;
+    let words_x = metrics.bubble_padding_x() - inset;
+    let words_y = metrics.bubble_padding_y() - inset;
     let can_double_click_reply = !props.selecting
+        && !is_block
         && !crate::labs::hidden_by_delete(&message)
         && !props.chat_jid.ends_with("@newsletter");
     let double_click_reply_entity = entity.clone();
@@ -339,10 +356,14 @@ pub fn render_message_bubble(
         .when(props.selecting, |el| {
             let toggle = menu_entity.clone();
             // The circle speaks for the row, so for every photo in an album.
-            let toggle_ids = props
-                .album
-                .as_ref()
-                .map_or_else(|| vec![message_id.clone()], Album::ids);
+            let toggle_ids = if is_block {
+                props.files.iter().map(|f| f.message.id.clone()).collect()
+            } else {
+                props
+                    .album
+                    .as_ref()
+                    .map_or_else(|| vec![message_id.clone()], Album::ids)
+            };
             let toggle_jid = props.chat_jid.clone();
             el.child(
                 div()
@@ -395,8 +416,9 @@ pub fn render_message_bubble(
         // The action bar sits outside the bubble on the side the reader's eye
         // is not already on, so it never covers the message it acts upon.
         // While messages are being chosen a click anywhere on the row chooses
-        // it, so the bar gives its room to the circles.
-        .when(is_from_me && !selecting, |el| {
+        // it, so the bar gives its room to the circles. A block of files has
+        // none: it could only act upon one of them, and not say which.
+        .when(is_from_me && !selecting && !is_block, |el| {
             el.child(
                 div()
                     .flex_shrink_0()
@@ -417,7 +439,7 @@ pub fn render_message_bubble(
                 .min_w_0()
                 .when(is_from_me, |el| el.items_end())
                 .when(!is_from_me, |el| el.items_start())
-                .child({
+                .child('drawn: {
                     let sender_el = sender_name.map(|name| {
                         // Click a name to message that person,
                         // as in WhatsApp: the way from "who
@@ -451,6 +473,53 @@ pub fn render_message_bubble(
                             })
                             .child(name)
                     });
+                    if is_block {
+                        let last = props.files.last().map_or(&message, |file| &file.message);
+                        let meta = render_meta(
+                            props.sender_device.map(|device| (device, last.id.as_str())),
+                            format_time_local(&last.timestamp).into(),
+                            last.delivery_in(props.is_own_number),
+                            is_from_me,
+                            None,
+                            false,
+                            metrics,
+                            cx,
+                        )
+                        .into_any_element();
+                        break 'drawn v_flex()
+                            .id(bubble_id)
+                            .debug_selector(move || bubble_selector.to_string())
+                            .gap(metrics.space_xs())
+                            .children(sender_el.map(|sender| {
+                                style_bubble_surface(
+                                    div()
+                                        .self_start()
+                                        .rounded_full()
+                                        .px(metrics.space_md())
+                                        .py(metrics.space_xxs()),
+                                    bubble_bg,
+                                    is_from_me,
+                                    false,
+                                    cx,
+                                )
+                                .child(sender)
+                            }))
+                            .child(files::render_block(
+                                props.files,
+                                corners,
+                                meta,
+                                &files::Sheet {
+                                    chat_jid: &props.chat_jid,
+                                    entity: entity.clone(),
+                                    layout,
+                                    is_from_me,
+                                    bubble_bg,
+                                    selecting,
+                                },
+                                cx,
+                            ))
+                            .into_any_element();
+                    }
                     let quote_el = message.quoted.as_ref().map(|quoted| {
                         render_quote(
                             quoted,
@@ -531,7 +600,7 @@ pub fn render_message_bubble(
                         // With no text beside it the time still ends the row.
                         .justify_end()
                         .gap(metrics.space_md())
-                        .when(has_picture && !time_on_picture, |el| {
+                        .when(has_picture && words_under_picture, |el| {
                             el.px(words_x).pb(words_y)
                         })
                         .when(time_on_picture, |el| {
@@ -616,7 +685,9 @@ pub fn render_message_bubble(
                             })
                         });
 
-                    let (picture_time, meta_row) = if time_on_picture {
+                    // On a file without a caption it stands beside the size.
+                    let time_on_file = is_file && !words_under_picture;
+                    let (picture_time, meta_row) = if time_on_picture || time_on_file {
                         (Some(meta_row), None)
                     } else {
                         (None, Some(meta_row))
@@ -647,7 +718,7 @@ pub fn render_message_bubble(
                             el.overflow_hidden()
                                 .map(|el| {
                                     if has_picture {
-                                        el.p(metrics.media_inset())
+                                        el.p(inset)
                                     } else {
                                         el.px(metrics.bubble_padding_x())
                                             .py(metrics.bubble_padding_y())
@@ -764,6 +835,33 @@ pub fn render_message_bubble(
                                     )
                                 }))
                                 .when_some(visible_media.cloned(), |el, media_content| {
+                                    if is_file {
+                                        let file = props
+                                            .files
+                                            .into_iter()
+                                            .next()
+                                            .unwrap_or_else(|| FileTile::of(message.clone()));
+                                        let page = if words_over_picture {
+                                            Corners::all(gpui::Pixels::ZERO)
+                                        } else {
+                                            corners
+                                        };
+                                        return el.child(files::render_single(
+                                            file,
+                                            page,
+                                            words_under_picture,
+                                            picture_time.map(IntoElement::into_any_element),
+                                            &files::Sheet {
+                                                chat_jid: &props.chat_jid,
+                                                entity: entity.clone(),
+                                                layout,
+                                                is_from_me,
+                                                bubble_bg,
+                                                selecting,
+                                            },
+                                            cx,
+                                        ));
+                                    }
                                     // A picture gets a box of its own, which
                                     // the time can be placed against.
                                     let (bubble, el) = if has_picture {
@@ -810,9 +908,6 @@ pub fn render_message_bubble(
                                                 ),
                                                 is_downloading: props.is_downloading,
                                                 is_preparing: props.is_preparing,
-                                                saved_document_path: props
-                                                    .saved_document_path
-                                                    .clone(),
                                                 sticker_size: layout.sticker_size(),
                                                 picture_size: picture_size.unwrap_or_default(),
                                                 picture_corners: corners,
@@ -853,6 +948,7 @@ pub fn render_message_bubble(
                                 // box, so a short message is a short bubble.
                                 .children(meta_row),
                         )
+                        .into_any_element()
                 })
                 .when(can_retry, |el| {
                     // Sending again is a command, not a surface: a styled div
@@ -928,7 +1024,7 @@ pub fn render_message_bubble(
                     }
                 }),
         )
-        .when(!is_from_me && !selecting, |el| {
+        .when(!is_from_me && !selecting && !is_block, |el| {
             el.child(
                 div()
                     .flex_shrink_0()
@@ -944,30 +1040,34 @@ pub fn render_message_bubble(
                     )),
             )
         })
-        // An album's photos are chosen one by one, so its tiles take the click.
-        .when(props.selecting && props.album.is_none(), |el| {
-            // A sheet over the row rather than a click on it: every control
-            // inside the bubble (a photo's viewer, a voice note, a link)
-            // would otherwise fire under the click that was meant to choose
-            // the message. The sheet takes the pointer, and the check circle
-            // above it toggles the same way.
-            let toggle = menu_entity.clone();
-            let toggle_id = message_id.clone();
-            let toggle_jid = props.chat_jid.clone();
-            el.child(
-                div()
-                    .id(SharedString::from(format!("select-sheet-{message_id}")))
-                    .absolute()
-                    .inset_0()
-                    .cursor_pointer()
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        toggle.update(cx, |app, cx| {
-                            app.toggle_selection(&toggle_jid, &toggle_id, cx)
-                        });
-                    }),
-            )
-        })
+        // The tiles of an album or a block are chosen one by one, so they take
+        // the click.
+        .when(
+            props.selecting && props.album.is_none() && !is_block,
+            |el| {
+                // A sheet over the row rather than a click on it: every control
+                // inside the bubble (a photo's viewer, a voice note, a link)
+                // would otherwise fire under the click that was meant to choose
+                // the message. The sheet takes the pointer, and the check circle
+                // above it toggles the same way.
+                let toggle = menu_entity.clone();
+                let toggle_id = message_id.clone();
+                let toggle_jid = props.chat_jid.clone();
+                el.child(
+                    div()
+                        .id(SharedString::from(format!("select-sheet-{message_id}")))
+                        .absolute()
+                        .inset_0()
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            toggle.update(cx, |app, cx| {
+                                app.toggle_selection(&toggle_jid, &toggle_id, cx)
+                            });
+                        }),
+                )
+            },
+        )
         // Right-click, at the pointer: the app draws the menu and the pill
         // over the window, so the row keeps no surface of its own.
         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
@@ -1036,7 +1136,13 @@ fn message_menu(
     let menu_can_copy = can_copy(message, saved);
     // Download is offered only while there is a file to fetch: a text
     // message has none, and one already saved has nothing left to fetch.
-    let menu_download = menu_has_media && !saved;
+    // A document keeps it, because saving that one again is a wish of its own.
+    let menu_file = menu_has_media
+        && message
+            .media
+            .as_ref()
+            .is_some_and(|media| media.media_type == velo_core::MediaType::Document);
+    let menu_download = menu_has_media && (!saved || menu_file);
     // A channel says how many reacted and not who.
     let menu_reactions = !message.reactions.is_empty() && !chat_jid.ends_with("@newsletter");
     // The list is built when the row is right-clicked rather than here: the
@@ -1205,12 +1311,19 @@ fn message_menu(
         }
         if menu_download {
             menu = menu.menu_with_icon(
-                crate::tr!(Download),
+                if menu_file && crate::platform::download::SUPPORTS_SAVED_FILE_ACTIONS {
+                    crate::tr!(DownloadToFolder)
+                } else {
+                    crate::tr!(Download)
+                },
                 Icon::from(ProductIcon::Download),
                 Box::new(DownloadMessage {
                     id: id.clone().into(),
                 }),
             );
+        }
+        if menu_file {
+            menu = files::add_commands(menu, &id, saved);
         }
         menu = menu.submenu_with_icon(
             Some(Icon::new(IconName::Bell)),

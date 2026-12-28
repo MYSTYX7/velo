@@ -37,6 +37,7 @@ formatted_catalog! {
     others(line, count) => ("{line} and {count}", "{line} e {count}");
     message_person(name) => ("Message {name}", "Enviar mensagem para {name}");
     own_name(name) => ("{name} (You)", "{name} (Você)");
+    transferred_of(moved, total) => ("{moved} of {total}", "{moved} de {total}", "{total} में से {moved}");
     match_count(current, total) => ("{current} of {total}", "{current} de {total}");
     could_not_remember_account(error) => ("Could not remember the selected account: {error}", "Não foi possível lembrar a conta selecionada: {error}");
     call_failed(reason) => ("The call could not be connected: {reason}", "Não foi possível conectar a chamada: {reason}");

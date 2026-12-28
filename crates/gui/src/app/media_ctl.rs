@@ -7,15 +7,17 @@ use super::*;
 use gpui::AppContext as _;
 use velo_core::MediaType;
 
-type DocumentScope = (String, String, String);
+pub(crate) type DocumentScope = (String, String, String);
 
 /// How many downloads may run before an automatic one has to wait.
 const MAX_AUTO_DOWNLOADS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DestinationForFile {
+pub(super) enum DestinationForFile {
     Cache,
     PreviewPdf,
+    /// The system's own program for it, as soon as it is here.
+    Open,
     Downloads,
     QuietDownloads,
     /// [`Self::Cache`] for a file nobody asked for by hand: a failure is
@@ -1802,7 +1804,7 @@ impl WhatsAppApp {
                                     );
                                 }
                             }
-                            DestinationForFile::PreviewPdf => {
+                            DestinationForFile::PreviewPdf | DestinationForFile::Open => {
                                 // A late response may populate the cache, but must not
                                 // open a private document over a different conversation.
                                 if app.selected_chat.as_ref() == Some(&scope.1)
@@ -1815,7 +1817,11 @@ impl WhatsAppApp {
                                         })
                                     })
                                 {
-                                    crate::platform::pdf::preview(&path, cx);
+                                    if destination == DestinationForFile::Open {
+                                        file_tiles::show_file(&path, cx);
+                                    } else {
+                                        crate::platform::pdf::preview(&path, cx);
+                                    }
                                 }
                             }
                             DestinationForFile::Cache | DestinationForFile::QuietCache => {}
@@ -1840,26 +1846,6 @@ impl WhatsAppApp {
             });
         })
         .detach();
-    }
-
-    /// Download into the cache for opening without exporting another copy.
-    pub fn download_document(
-        &mut self,
-        message_id: String,
-        file_name: String,
-        downloadable: DownloadableMedia,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(scope) = self.document_scope(&message_id) else {
-            return;
-        };
-        self.fetch_document(
-            scope,
-            file_name,
-            downloadable,
-            DestinationForFile::Cache,
-            cx,
-        );
     }
 
     fn fetch_document(
@@ -1946,6 +1932,31 @@ impl WhatsAppApp {
             .collect()
     }
 
+    /// One download as a tile shows it: running with `bytes` of it here, or
+    /// with none failed.
+    #[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
+    pub(super) fn review_file_transfer(
+        &mut self,
+        jid: &str,
+        id: &str,
+        total: u64,
+        bytes: Option<u64>,
+        cx: &mut App,
+    ) {
+        let key = document_scope_key(&self.account_scope(), jid, id);
+        let (attempt, _) = self
+            .document_transfers
+            .begin(&key, DestinationForFile::Downloads)
+            .unwrap();
+        let Some(bytes) = bytes else {
+            self.document_transfers.finish(&key, attempt, true);
+            return;
+        };
+        let (meter, progress) = super::transfer_meter::Meter::subscribe(total, cx);
+        self.document_transfers.rows.get_mut(&key).unwrap().progress = Some(meter);
+        let _ = progress.send((1, bytes));
+    }
+
     #[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
     pub(super) fn review_transfers(&mut self, cx: &mut App) {
         for i in 0..3 {
@@ -1984,7 +1995,9 @@ impl WhatsAppApp {
                 if labs.is_hidden(&key.1)
                     || (matches!(
                         row.destination,
-                        DestinationForFile::Clipboard | DestinationForFile::PreviewPdf
+                        DestinationForFile::Clipboard
+                            | DestinationForFile::PreviewPdf
+                            | DestinationForFile::Open
                     ) && self.selected_chat.as_ref() != Some(&key.1))
                 {
                     return None;
@@ -2029,6 +2042,62 @@ impl WhatsAppApp {
                 )
             })
             .collect()
+    }
+
+    /// Drop one attempt, and with `again` begin a new one to the same end.
+    pub(super) fn change_download(
+        &mut self,
+        key: &DocumentScope,
+        attempt: u64,
+        again: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let current = document_scope_key(&self.account_scope(), &key.1, &key.2);
+        if self.document_transfers.key(&current) != *key {
+            return;
+        }
+        let destination = self.document_transfers.dismiss(key, attempt);
+        self.pump_auto_downloads(cx);
+        if again && let Some(destination) = destination {
+            self.save_media_for_chat(&key.1, &key.2, destination, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn download_on_tile(
+        &self,
+        jid: &str,
+        message_id: &str,
+        cx: &App,
+    ) -> Option<file_tiles::FileTransfer> {
+        use file_tiles::{FileTransfer, TransferHandle, TransferStage};
+        if self.document_transfers.rows.is_empty() {
+            return None;
+        }
+        let key = self.document_transfers.key(&document_scope_key(
+            &self.account_scope(),
+            jid,
+            message_id,
+        ));
+        let row = self.document_transfers.rows.get(&key)?;
+        let (stage, label) = match row.phase {
+            FilePhase::Fetching => (TransferStage::Running, crate::tr!(Downloading)),
+            FilePhase::Saving => (TransferStage::Running, crate::tr!(Saving)),
+            FilePhase::Paused => (TransferStage::Paused, "Save paused"),
+            FilePhase::Failed => (TransferStage::Failed, crate::tr!(DownloadFailed)),
+        };
+        let parts = row
+            .progress
+            .as_ref()
+            .and_then(|meter| meter.read(cx).parts());
+        Some(FileTransfer {
+            stage,
+            label,
+            ring: parts.as_ref().map(|parts| parts.ring.clone()),
+            amount: parts.map(|parts| parts.amount),
+            handle: (row.phase != FilePhase::Saving)
+                .then_some(TransferHandle::Download(key, row.id)),
+        })
     }
 
     /// Each surface renders the same commands, scoped to the original
@@ -2080,22 +2149,7 @@ impl WhatsAppApp {
             .tab_stop(true)
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                entity.update(cx, |app, cx| {
-                    if app.document_transfers.key(&document_scope_key(
-                        &app.account_scope(),
-                        &key.1,
-                        &key.2,
-                    )) != key
-                    {
-                        return;
-                    }
-                    let destination = app.document_transfers.dismiss(&key, id);
-                    app.pump_auto_downloads(cx);
-                    if retry && let Some(destination) = destination {
-                        app.save_media_for_chat(&key.1, &key.2, destination, cx);
-                    }
-                    cx.notify();
-                })
+                entity.update(cx, |app, cx| app.change_download(&key, id, retry, cx))
             })
         };
         let metrics = cx.product().metrics;
@@ -2177,24 +2231,6 @@ impl WhatsAppApp {
             crate::platform::pdf::preview(&path, cx);
         } else {
             self.save_media_for(message_id, DestinationForFile::PreviewPdf, cx);
-        }
-    }
-
-    /// Open the exact file produced by the save operation, if it still exists.
-    pub fn open_saved_document(&mut self, message_id: &str, cx: &mut Context<Self>) {
-        let Some(path) = self.saved_document_path(message_id) else {
-            return;
-        };
-        if path.is_file() {
-            crate::platform::pdf::open(&path, cx);
-        } else if let Some(scope) = self.document_scope(message_id) {
-            self.saved_documents.remove(&scope);
-            cx.notify();
-            self.notify_user(
-                crate::tr!(ThatFileIsNoLongerInDownloadsSaveItAgainToOpenIt),
-                crate::app::notices::Tone::Problem,
-                cx,
-            );
         }
     }
 
@@ -2374,14 +2410,14 @@ impl WhatsAppApp {
 
     /// Put a picture already in hand into the download cache.
     ///
-    /// Distinct from `download_document`, which fetches first: by the time
+    /// Distinct from a download, which fetches first: by the time
     /// the viewer can show a picture its bytes are local, and re-fetching
     /// them to save them would cost a round trip for nothing.
     pub(super) fn copy_media_file(&mut self, id: &str, cx: &mut Context<Self>) {
         self.save_media_for(id, DestinationForFile::Clipboard, cx);
     }
 
-    fn save_media_for(
+    pub(super) fn save_media_for(
         &mut self,
         message_id: &str,
         destination: DestinationForFile,
@@ -2609,29 +2645,42 @@ impl WhatsAppApp {
     /// The picture a location or a link preview carried, kept between frames
     /// for the reason [`Self::get_decoded_image`] gives.
     pub fn card_image(&self, message: &ChatMessage) -> Option<RetainedImage> {
-        /// Each is a few kilobytes, so the count is the whole bound.
-        const MAX_CARD_IMAGES: usize = 64;
         let bytes = message
             .location
             .as_ref()
             .map(|place| &place.thumbnail)
             .or_else(|| message.link_preview.as_ref().map(|link| &link.thumbnail))
             .filter(|bytes| !bytes.is_empty())?;
+        self.held_card_image(&message.id, bytes, |_| true)
+    }
+
+    /// The picture made from `bytes` once, where `usable` says they are one.
+    pub(super) fn held_card_image(
+        &self,
+        id: &str,
+        bytes: &Arc<Vec<u8>>,
+        usable: impl FnOnce(&[u8]) -> bool,
+    ) -> Option<RetainedImage> {
+        /// Each is a few kilobytes, so the count is the whole bound.
+        const MAX_CARD_IMAGES: usize = 64;
         let mut cache = self.card_images.borrow_mut();
-        if let Some((seen, image)) = cache.get(&message.id)
+        if let Some((seen, image)) = cache.get(id)
             && (Arc::ptr_eq(seen, bytes) || seen == bytes)
         {
             return Some(image.clone());
+        }
+        if !usable(bytes) {
+            return None;
         }
         let image = RetainedImage::new(Image::from_bytes(
             gpui::ImageFormat::Jpeg,
             bytes.as_ref().clone(),
         ));
-        cache.shift_remove(&message.id);
+        cache.shift_remove(id);
         if cache.len() >= MAX_CARD_IMAGES {
             cache.shift_remove_index(0);
         }
-        cache.insert(message.id.clone(), (Arc::clone(bytes), image.clone()));
+        cache.insert(id.to_owned(), (Arc::clone(bytes), image.clone()));
         Some(image)
     }
 
