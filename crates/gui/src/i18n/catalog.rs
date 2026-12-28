@@ -364,7 +364,7 @@ catalog! {
     Open => ("Open", "Abrir");
     ShowInFolder => ("Show in folder", "Mostrar na pasta");
     VideoText => ("[Video]", "[Vídeo]");
-    VoteRequestedNotConfirmedTapToRetry => ("Vote requested · not confirmed · tap to retry", "Voto solicitado · não confirmado · toque para tentar novamente");
+    VoteNotSent => ("Your vote was not sent. Try again.", "Seu voto não foi enviado. Tente novamente.");
     SelectOne => ("Select one", "Selecione uma opção");
     LiveLocation => ("Live location", "Localização em tempo real");
     OpenInMaps => ("Open in maps", "Abrir no mapa");
@@ -378,7 +378,7 @@ catalog! {
     PollVotesTitle => ("Votes", "Votos");
     NoVotesYet => ("No votes yet", "Nenhum voto ainda");
     OnePersonVoted => ("1 person voted", "1 pessoa votou");
-    Requested => ("Requested", "Solicitado");
+    EarlierVotesMayBeMissing => ("Earlier votes may be missing", "Votos anteriores podem estar faltando");
     Download => ("Download", "Baixar");
     Preparing => ("Preparing…", "Preparando…");
     Unavailable => ("Unavailable", "Indisponível");

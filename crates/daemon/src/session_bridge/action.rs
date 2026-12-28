@@ -147,10 +147,20 @@ pub enum Action {
         request: velo_ipc::CallDeviceAction,
         answer_to: Outbox,
     },
-    /// A vote on a poll, by option index. Answered like typing: accepted
-    /// means the session took it, and a vote it cannot cast (unknown poll,
-    /// bad index, missing secret) is a log line rather than a state change.
-    VotePoll(velo_ipc::VotePoll),
+    /// A vote on a poll, by option index. The command's own reply only says
+    /// that the session took it. `answer_to` hears what became of it: sent,
+    /// or the reason it was not (unknown poll, bad index, missing secret).
+    VotePoll {
+        id: RequestId,
+        request: velo_ipc::VotePoll,
+        answer_to: Outbox,
+    },
+    /// Fetch a poll's earlier votes, answered on `answer_to`.
+    CompletePollVotes {
+        id: RequestId,
+        request: velo_ipc::PollRef,
+        answer_to: Outbox,
+    },
     /// A new poll. Accepted when the session takes it; a failure is logged.
     SendPoll(velo_ipc::SendPoll),
     /// A contact card. Accepted when the session takes it.
@@ -369,6 +379,9 @@ impl Action {
                     | Self::SearchEverywhere { .. }
                     | Self::ListContacts { .. }
                     | Self::MessageInfo { .. }
+                    // Most polls need nobody asked, and offline is one of
+                    // the ways the phone does not answer.
+                    | Self::CompletePollVotes { .. }
                     | Self::FindChat { .. }
                     | Self::PreviewGroupInvite { .. }
                     | Self::PreviewChannelInvite { .. }

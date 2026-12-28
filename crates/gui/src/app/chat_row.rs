@@ -52,6 +52,7 @@ pub enum PreviewGlyph {
     Sticker,
     VoiceCall,
     VideoCall,
+    Poll,
 }
 
 impl PreviewGlyph {
@@ -72,6 +73,7 @@ impl PreviewGlyph {
             QuotedKind::Audio => Self::Audio,
             QuotedKind::Document => Self::Document,
             QuotedKind::Sticker => Self::Sticker,
+            QuotedKind::Poll => Self::Poll,
         }
     }
 
@@ -84,6 +86,7 @@ impl PreviewGlyph {
             Self::Sticker => crate::tr!(StickerText),
             Self::VoiceCall => crate::tr!(VoiceCall),
             Self::VideoCall => crate::tr!(VideoCall),
+            Self::Poll => crate::tr!(AttachPoll),
         }
     }
 }

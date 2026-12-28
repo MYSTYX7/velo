@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use wacore_binary::jid::{Jid, JidExt};
 
-use crate::quoted::QuotedMessage;
+use crate::quoted::{QuotedKind, QuotedMessage};
 
 pub fn fallback_chat_name(jid: &Jid) -> String {
     if jid.is_status_broadcast() {
@@ -479,7 +479,8 @@ impl Chat {
         self.participants.get(jid).map(String::as_str)
     }
 
-    /// Give a reply's quote bar the name of whoever it is answering.
+    /// Give a reply's quote bar the name of whoever it is answering, and the
+    /// original's own words where the envelope left them out.
     ///
     /// The envelope carries the quoted author's JID and never their push
     /// name, so this is the only place the two meet: the chat holds the
@@ -489,12 +490,29 @@ impl Chat {
         let Some(quoted) = message.quoted.as_mut() else {
             return;
         };
-        if !quoted.sender_name.is_empty() {
-            return;
-        }
-        if let Some(name) = self.quoted_author(quoted) {
+        if quoted.sender_name.is_empty()
+            && let Some(name) = self.quoted_author(quoted)
+        {
             quoted.sender_name = name;
         }
+        if let Some((preview, kind)) = self.quoted_original(quoted) {
+            quoted.preview = preview;
+            quoted.kind = kind;
+        }
+    }
+
+    /// What the loaded original says, for a quote that says nothing itself.
+    fn quoted_original(&self, quoted: &QuotedMessage) -> Option<(String, Option<QuotedKind>)> {
+        if !quoted.lacks_original() {
+            return None;
+        }
+        self.messages
+            .iter()
+            .find(|message| message.id == quoted.message_id)
+            .map(|message| {
+                let (preview, kind) = message.quoted_body();
+                (preview, kind.or(quoted.kind))
+            })
     }
 
     /// Give every loaded reply the name of whoever it is answering.
@@ -506,23 +524,30 @@ impl Chat {
     pub fn name_quoted_authors(&mut self) {
         // Resolved against the whole page first: the answer for one row can
         // come from another row, and both borrows cannot be held at once.
-        let resolved: Vec<Option<String>> = self
+        let resolved: Vec<_> = self
             .messages
             .iter()
             .map(|message| {
                 let quoted = message.quoted.as_ref()?;
-                quoted
+                let name = quoted
                     .sender_name
                     .is_empty()
                     .then(|| self.quoted_author(quoted))
-                    .flatten()
+                    .flatten();
+                Some((name, self.quoted_original(quoted)))
             })
             .collect();
-        for (message, name) in self.messages.iter_mut().zip(resolved) {
+        for (message, resolved) in self.messages.iter_mut().zip(resolved) {
             if let Some(quoted) = message.quoted.as_mut()
-                && let Some(name) = name
+                && let Some((name, original)) = resolved
             {
-                quoted.sender_name = name;
+                if let Some(name) = name {
+                    quoted.sender_name = name;
+                }
+                if let Some((preview, kind)) = original {
+                    quoted.preview = preview;
+                    quoted.kind = kind;
+                }
             }
         }
     }
@@ -651,6 +676,46 @@ mod tests {
 
         chat.name_quoted_authors();
         assert_eq!(chat.messages[1].quoted.as_ref().unwrap().sender_name, "Ana");
+    }
+
+    /// A reply can name a poll and leave its question out, or name nothing
+    /// but the original's id. The loaded original answers for both, also when
+    /// the author's name is already known.
+    #[test]
+    fn a_quote_that_says_nothing_takes_the_words_of_its_original() {
+        let mut poll = ChatMessage::new_incoming("m1".into(), "a@lid".into(), String::new());
+        poll.poll = Some(PollContent {
+            question: "Which day?".into(),
+            options: vec!["Saturday".into(), "Sunday".into()],
+            selectable_count: 1,
+            votes: Vec::new(),
+        });
+        for kind in [None, Some(QuotedKind::Poll)] {
+            let mut reply = ChatMessage::new_incoming("m2".into(), "b@lid".into(), "Sunday".into());
+            reply.quoted = Some(QuotedMessage {
+                message_id: "m1".into(),
+                sender: "a@lid".into(),
+                sender_name: "Ana".into(),
+                preview: String::new(),
+                kind,
+            });
+
+            let mut reloaded = Chat::new("120363000000000001@g.us".to_string());
+            reloaded.is_group = true;
+            let mut live = reloaded.clone();
+            reloaded.messages = vec![poll.clone(), reply.clone()];
+            reloaded.name_quoted_authors();
+            live.add_message(poll.clone());
+            live.add_message(reply);
+
+            for chat in [reloaded, live] {
+                let reply = chat.messages.iter().find(|m| m.id == "m2").unwrap();
+                let quoted = reply.quoted.as_ref().unwrap();
+                assert_eq!(quoted.preview, "Which day?");
+                assert_eq!(quoted.kind, Some(QuotedKind::Poll));
+                assert_eq!(quoted.sender_name, "Ana");
+            }
+        }
     }
 
     /// The quote bar and the bubble are the same question about the same

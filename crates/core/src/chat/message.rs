@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use super::media::{MediaContent, MediaType};
 use super::{fallback_sender_name, is_false};
 use crate::message_status::MessageStatus;
-use crate::quoted::QuotedMessage;
+use crate::quoted::{QuotedKind, QuotedMessage};
 use crate::system_notice::SystemNotice;
 
 /// A chat message
@@ -165,6 +165,24 @@ impl PollContent {
             .find(|vote| vote.from_me)
             .map(|vote| vote.options.as_slice())
             .unwrap_or_default()
+    }
+
+    /// Put this account's own vote in place of the one before it. A ballot
+    /// with nothing on it takes the vote back.
+    pub fn set_own_vote(&mut self, options: Vec<u32>, at: DateTime<Utc>) {
+        self.votes.retain(|vote| !vote.from_me);
+        if !options.is_empty() {
+            self.votes.insert(
+                0,
+                PollVote {
+                    voter: String::new(),
+                    name: None,
+                    from_me: true,
+                    options,
+                    at: Some(at),
+                },
+            );
+        }
     }
 }
 
@@ -382,6 +400,32 @@ impl ChatMessage {
         }
         self.content = text;
         self.edited = true;
+    }
+
+    /// What a reply to this message quotes: one text and its kind.
+    ///
+    /// The text is empty only where the kind says it all, as for a photo
+    /// without a caption.
+    pub fn quoted_body(&self) -> (String, Option<QuotedKind>) {
+        let kind = if self.poll.is_some() {
+            Some(QuotedKind::Poll)
+        } else {
+            self.media
+                .as_ref()
+                .and_then(|media| QuotedKind::of(&media.media_type))
+        };
+        // A poll of our own and a business card keep their words beside the
+        // content rather than in it.
+        let text = if !self.content.trim().is_empty() {
+            self.content.clone()
+        } else if let Some(poll) = &self.poll {
+            poll.question.clone()
+        } else if let Some(business) = &self.business {
+            business.summary()
+        } else {
+            String::new()
+        };
+        (text, kind)
     }
 
     /// Apply an accepted deletion without retaining displayable original content.

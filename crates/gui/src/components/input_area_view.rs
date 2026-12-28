@@ -1776,18 +1776,10 @@ fn render_reply_bar(
         replying_to,
         reply.sender_label(crate::i18n::Language::current())
     );
-    let summary = if reply.preview.is_empty() {
-        reply
-            .kind
-            .map(|kind| crate::i18n::Language::current().quoted_kind(kind))
-            .unwrap_or_default()
-            .to_owned()
-    } else {
-        reply.preview
-    };
+    let summary = crate::i18n::Language::current().quoted_summary(&reply.preview, reply.kind);
 
     above_field(control, metrics)
-        .child(quoted_line(replying_to.into(), hue, reply.kind, &summary, metrics, cx).flex_1())
+        .child(quoted_line(replying_to.into(), hue, reply.kind, summary, metrics, cx).flex_1())
         .child(
             parts::icon_button(
                 "cancel-reply",

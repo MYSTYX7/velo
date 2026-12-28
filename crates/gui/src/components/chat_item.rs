@@ -583,6 +583,7 @@ pub(super) fn icon_for(glyph: PreviewGlyph) -> ProductIcon {
         PreviewGlyph::Sticker => ProductIcon::Sticker,
         PreviewGlyph::VoiceCall => ProductIcon::Phone,
         PreviewGlyph::VideoCall => ProductIcon::Video,
+        PreviewGlyph::Poll => ProductIcon::AttachPoll,
     }
 }
 

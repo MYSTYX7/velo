@@ -40,6 +40,7 @@ impl WhatsAppApp {
             .filter(|vote| !vote.from_me)
             .take(PICTURES)
             .map(|vote| vote.voter.clone())
+            .chain(self.own_addresses())
             .collect();
         self.message_info = None;
         self.poll_votes = Some(PollVotesPanel {
@@ -47,6 +48,7 @@ impl WhatsAppApp {
             message_id: message_id.to_owned(),
         });
         self.demand_people(voters);
+        self.ask_earlier_votes_again(jid, message_id, cx);
         cx.notify();
     }
 
@@ -60,7 +62,7 @@ impl WhatsAppApp {
         }
     }
 
-    fn poll_of(&self, jid: &str, message_id: &str) -> Option<&PollContent> {
+    pub(super) fn poll_of(&self, jid: &str, message_id: &str) -> Option<&PollContent> {
         self.find_chat(jid)?
             .messages
             .iter()
@@ -200,6 +202,7 @@ pub(super) fn render_poll_votes(
         1 => crate::tr!(OnePersonVoted).into(),
         count => crate::tr!(people_voted, count).into(),
     };
+    let earlier_missing = state.earlier_votes_missing(&panel.jid, &panel.message_id);
     let rows = poll.map(lines).unwrap_or_default();
     let list_app = app.clone();
     let (jid, message_id) = (panel.jid.clone(), panel.message_id.clone());
@@ -303,7 +306,16 @@ pub(super) fn render_poll_votes(
                                 .text_size(metrics.text_small())
                                 .text_color(cx.theme().muted_foreground)
                                 .child(voted),
-                        ),
+                        )
+                        .when(earlier_missing, |el| {
+                            el.child(
+                                div()
+                                    .debug_selector(|| "poll-votes-earlier-missing".into())
+                                    .text_size(metrics.text_small())
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(crate::tr!(EarlierVotesMayBeMissing)),
+                            )
+                        }),
                 )
                 .child(list),
         );
@@ -422,8 +434,6 @@ mod tests {
 
         cx.update(|_, cx| {
             app.update(cx, |app, cx| {
-                app.pending_ballots
-                    .insert(("1@g.us".into(), "m".into()), vec![2]);
                 app.handle_event(
                     velo_core::UiEvent::PollVotesChanged {
                         chat_jid: "1@g.us".into(),
@@ -433,11 +443,19 @@ mod tests {
                     cx,
                 );
                 assert_eq!(app.poll_of("1@g.us", "m").unwrap().own_choices(), [2]);
-                assert!(app.pending_ballots.is_empty(), "the request was answered");
                 assert!(app.poll_votes.is_some());
             });
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("poll-votes-earlier-missing").is_none());
+        cx.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                app.earlier_votes_unanswered("1@g.us", "m");
+                cx.notify();
+            });
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("poll-votes-earlier-missing").is_some());
         cx.update(|window, cx| app.update(cx, |app, cx| app.close_overlay(window, cx)));
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));

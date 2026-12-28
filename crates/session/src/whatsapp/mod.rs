@@ -837,6 +837,8 @@ pub struct WhatsAppClient {
     /// different account after a front-end switch.
     account_id: AccountId,
     played_gate: Arc<std::sync::Mutex<HashSet<i64>>>,
+    /// See [`WhatsAppClient::complete_poll_votes`].
+    complete_polls: polls::CompletePolls,
     /// Shared registry for the physical database and one chat migration run.
     stores: Arc<StoreRegistry>,
     /// Where the session's work runs: a runtime on a thread of its own on a
@@ -945,6 +947,7 @@ impl WhatsAppClient {
         Ok(Self {
             account_id,
             played_gate: Arc::new(std::sync::Mutex::new(HashSet::new())),
+            complete_polls: Default::default(),
             stores,
             exec: Executor::new()?,
             ui_sender,
@@ -2742,6 +2745,28 @@ impl WhatsAppClient {
         {
             quoted.preview =
                 crate::mentions::apply_to(&quoted_names, std::mem::take(&mut quoted.preview));
+        }
+
+        // A reply may name its original and not say what it was, or call it a
+        // poll and leave the question out. The stored original knows.
+        if let Some(quoted) = chat_message.quoted.as_mut()
+            && quoted.lacks_original()
+            && let Some(store) = names.chat_store()
+            && let Ok(Some(original)) = store.message(&info.source.chat, &quoted.message_id).await
+        {
+            let mentioned = crate::mentions::resolve_for(
+                client,
+                names,
+                original
+                    .message
+                    .as_deref()
+                    .map(velo_chat_store::normalized_message),
+                None,
+            )
+            .await;
+            let original = sends::quote_of(original);
+            quoted.preview = crate::mentions::apply_to(&mentioned, original.preview);
+            quoted.kind = original.kind.or(quoted.kind);
         }
 
         Self::hydrate_quoted_authors(client, names, std::slice::from_mut(&mut chat_message)).await;

@@ -44,7 +44,7 @@ pub fn render_quote(
                 name,
                 hue,
                 quoted.kind,
-                crate::i18n::Language::current().quoted_summary(quoted),
+                crate::i18n::Language::current().quoted_summary(&quoted.preview, quoted.kind),
                 metrics,
                 cx,
             )

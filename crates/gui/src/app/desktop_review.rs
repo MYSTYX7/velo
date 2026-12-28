@@ -744,10 +744,13 @@ fn review_chat_polish(
                 cx,
             );
         }
-        "poll" | "poll-votes" => {
+        "poll" | "poll-votes" | "poll-votes-missing" => {
             seed_poll_review_chat(app);
             app.select_chat("review-poll@g.us".into(), ChatOpen::ToCompose, window, cx);
-            if mode == "poll-votes" {
+            if mode == "poll-votes-missing" {
+                app.earlier_votes_unanswered("review-poll@g.us", "review-poll-several");
+            }
+            if mode != "poll" {
                 app.open_poll_votes("review-poll@g.us", "review-poll-several", cx);
             }
         }
@@ -818,7 +821,8 @@ fn seed_mentions_review_chat(app: &mut WhatsAppApp) {
 }
 
 /// Three polls: one choice with our vote in it, several choices with enough
-/// voters to need "+N", and one nobody is known to have voted in.
+/// voters to need "+N", and one nobody is known to have voted in. Under them
+/// a reply to a poll, and one to a message that was deleted.
 fn seed_poll_review_chat(app: &mut WhatsAppApp) {
     let jid = "review-poll@g.us";
     let mut group = Chat::new(jid.into());
@@ -909,6 +913,45 @@ fn seed_poll_review_chat(app: &mut WhatsAppApp) {
             options: options.iter().map(|option| option.to_string()).collect(),
             selectable_count,
             votes,
+        });
+        group.messages.push(message);
+    }
+    for (place, (id, from_me, text, quoted_id, preview, kind)) in [
+        (
+            "review-poll-reply",
+            false,
+            "I can on Sunday",
+            "review-poll-one",
+            "Which day suits you?",
+            Some(velo_core::QuotedKind::Poll),
+        ),
+        (
+            "review-poll-deleted-reply",
+            true,
+            "No problem",
+            "review-poll-gone",
+            velo_core::DELETED_PLACEHOLDER,
+            None,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut message = if from_me {
+            ChatMessage::new_outgoing(id.into(), text.into())
+        } else {
+            let mut message =
+                ChatMessage::new_incoming(id.into(), "sample2@example.invalid".into(), text.into());
+            message.sender_name = Some("Kai".into());
+            message
+        };
+        message.timestamp = ago(3 - place as i64);
+        message.quoted = Some(velo_core::QuotedMessage {
+            message_id: quoted_id.into(),
+            sender: "sample1@example.invalid".into(),
+            sender_name: "Mira".into(),
+            preview: preview.into(),
+            kind,
         });
         group.messages.push(message);
     }

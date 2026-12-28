@@ -579,6 +579,7 @@ fn render_row(
             let photos = || album.iter().filter_map(|ix| messages.get(*ix));
             let reaction_faces = app.reaction_faces(chat_jid, msg);
             let unasked = app.unasked_reactors(&reaction_faces);
+            let poll_unasked = app.poll_unasked(chat_jid, msg);
             let props = BubbleProps {
                 // How a channel's posts come by their ids is not known.
                 sender_device: (!chat_jid.ends_with("@newsletter"))
@@ -678,6 +679,13 @@ fn render_row(
                 // Deferred until the list releases its read of the app.
                 cx.defer(move |cx| {
                     entity.update(cx, |app, _| app.demand_people(unasked));
+                });
+            }
+            if poll_unasked {
+                let entity = entity.clone();
+                let (chat, id) = (chat_jid.clone(), msg.id.clone());
+                cx.defer(move |cx| {
+                    entity.update(cx, |app, cx| app.ask_earlier_votes(&chat, &id, cx));
                 });
             }
             let app = entity.read(cx);

@@ -195,6 +195,16 @@ pub(crate) fn inject_quoted(msg: &mut wa::Message, stanza_id: &str, quoted: &wa:
     .is_some()
 }
 
+/// What a quote holds once its original was deleted: the deletion, and
+/// nothing of what the original said.
+pub(crate) fn deleted_original() -> wa::Message {
+    let mut revoke = wa::message::ProtocolMessage::default();
+    revoke.r#type = Some(wa::message::protocol_message::Type::REVOKE);
+    let mut message = wa::Message::default();
+    message.protocol_message = buffa::MessageField::some(revoke);
+    message
+}
+
 /// Whether the top-level `MessageContextInfo` carries nothing but the
 /// message secret: every other known field unset, and an encoded length that
 /// proves nothing else rides along either.

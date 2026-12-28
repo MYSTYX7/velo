@@ -483,13 +483,32 @@ pub(super) async fn quoted_for_reply(
         .await
         .map_err(|e| format!("database query failed: {e}"))?
         .ok_or_else(|| format!("no message {message_id} to reply to"))?;
-    Ok(velo_core::QuotedMessage {
+    Ok(quote_of(stored))
+}
+
+/// A quote of a stored message, in the words a received quote of it has.
+pub(super) fn quote_of(stored: velo_chat_store::StoredMessage) -> velo_core::QuotedMessage {
+    let (body, kind) = match stored.message.as_deref() {
+        Some(message) => crate::quoting::quoted_body(message),
+        None if stored.revoked => (velo_core::DELETED_PLACEHOLDER.to_owned(), None),
+        None => match quoted_kind_of(&stored.kind) {
+            Some(kind) => (String::new(), Some(kind)),
+            None => (
+                velo_chat_store::message_fallback(&stored.kind).to_owned(),
+                None,
+            ),
+        },
+    };
+    velo_core::QuotedMessage {
         message_id: stored.id,
         sender: stored.sender_jid.to_string(),
         sender_name: String::new(),
-        preview: stored.text.unwrap_or_default(),
-        kind: quoted_kind_of(&stored.kind),
-    })
+        preview: stored
+            .text
+            .filter(|text| !text.trim().is_empty())
+            .unwrap_or(body),
+        kind,
+    }
 }
 
 /// What the quote bar says about a non-text original.
@@ -501,6 +520,7 @@ fn quoted_kind_of(kind: &velo_chat_store::MessageKind) -> Option<velo_core::Quot
         Stored::Audio | Stored::VoiceNote => Some(velo_core::QuotedKind::Audio),
         Stored::Document => Some(velo_core::QuotedKind::Document),
         Stored::Sticker => Some(velo_core::QuotedKind::Sticker),
+        Stored::Poll => Some(velo_core::QuotedKind::Poll),
         _ => None,
     }
 }
@@ -578,7 +598,10 @@ mod tests {
             Some(velo_core::QuotedKind::Audio)
         );
         assert_eq!(quoted_kind_of(&Stored::Text), None);
-        assert_eq!(quoted_kind_of(&Stored::Poll), None);
+        assert_eq!(
+            quoted_kind_of(&Stored::Poll),
+            Some(velo_core::QuotedKind::Poll)
+        );
     }
 }
 

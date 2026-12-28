@@ -1550,11 +1550,14 @@ fn hydrate_quotes(
             ) else {
                 continue;
             };
-            let Some(bytes) = parent.proto.as_deref() else {
-                continue;
-            };
-            let Ok(parent_msg) = decode_storage_proto(bytes, parent.codec) else {
-                continue;
+            let parent_msg = match parent.proto.as_deref() {
+                Some(bytes) => match decode_storage_proto(bytes, parent.codec) {
+                    Ok(message) => message,
+                    Err(_) => continue,
+                },
+                // Its words are gone for good, and the quote says so.
+                None if parent.revoked => crate::storage_proto::deleted_original(),
+                None => continue,
             };
             if let Some(message) = messages
                 .get_mut(need.idx)
@@ -1856,6 +1859,73 @@ impl ChatStore {
             })
             .await?;
         Ok(messages.into_iter().next())
+    }
+
+    /// The first message sent after `sent` that the phone knows too.
+    ///
+    /// The phone answers an on-demand request with what came before a
+    /// message, so this is what to name to be sent the one before it. Notices
+    /// and removals written here, and sends the server never took, are
+    /// messages the phone has never heard of.
+    pub async fn first_message_after(
+        &self,
+        chat: &Jid,
+        sent: DateTime<Utc>,
+    ) -> Result<Option<StoredMessage>> {
+        use schema::messages::dsl;
+        let device_id = self.device_id();
+        let chat = chat.to_string();
+        let sent_ms = sent.timestamp_millis();
+        let messages: Vec<StoredMessage> = self
+            .db()
+            .read(move |conn| {
+                let keys =
+                    crate::lid::chat_key_candidates(conn, device_id, &chat).map_err(db_err)?;
+                let rows: Vec<MessageRow> = dsl::messages
+                    .filter(dsl::device_id.eq(device_id).and(dsl::chat_jid.eq_any(keys)))
+                    .filter(dsl::timestamp_ms.gt(sent_ms))
+                    .filter(dsl::kind.ne("group_membership"))
+                    .filter(dsl::local_revoke_placeholder.eq(false))
+                    .filter(
+                        dsl::from_me
+                            .eq(false)
+                            .or(dsl::status.ge(MessageStatus::ServerAck as i32)),
+                    )
+                    .order((dsl::timestamp_ms.asc(), dsl::id.asc()))
+                    .limit(1)
+                    .load(conn)
+                    .map_err(db_err)?;
+                finalize_messages(conn, device_id, rows)
+            })
+            .await?;
+        Ok(messages.into_iter().next())
+    }
+
+    /// When this database began to keep the votes of polls.
+    ///
+    /// The migration that made room for them says so itself: the ledger
+    /// stamps every version it runs. A poll sent before that may have votes
+    /// nobody here has seen.
+    pub async fn poll_votes_kept_since(&self) -> Result<Option<DateTime<Utc>>> {
+        #[derive(diesel::QueryableByName)]
+        struct RunOn {
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            secs: i64,
+        }
+        let ran: Option<RunOn> = self
+            .db()
+            .read(move |conn| {
+                diesel::sql_query(
+                    "SELECT CAST(strftime('%s', run_on) AS INTEGER) AS secs \
+                     FROM __diesel_schema_migrations \
+                     WHERE version = '20261226000000' AND strftime('%s', run_on) IS NOT NULL",
+                )
+                .get_result(conn)
+                .optional()
+                .map_err(db_err)
+            })
+            .await?;
+        Ok(ran.and_then(|ran| DateTime::from_timestamp(ran.secs, 0)))
     }
 
     /// Whether this account already submitted the played receipt or learned it
