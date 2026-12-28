@@ -1,6 +1,8 @@
 //! A device-local year in review. No message bodies cross the socket.
 
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+use chrono::NaiveDate;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Wrapped {
     pub year: i32,
     pub sent: u64,
@@ -14,7 +16,14 @@ pub struct Wrapped {
 }
 
 impl Wrapped {
-    pub fn season(date: chrono::NaiveDate) -> Option<i32> {
+    /// Local calendar dates, with an exclusive end so the last second is complete.
+    pub fn period(year: i32) -> std::ops::Range<NaiveDate> {
+        let start = NaiveDate::from_ymd_opt(year, 1, 1).unwrap();
+        let cutoff = NaiveDate::from_ymd_opt(year, 12, 24).unwrap();
+        start..cutoff
+    }
+
+    pub fn season(date: NaiveDate) -> Option<i32> {
         use chrono::Datelike;
 
         match (date.month(), date.day()) {

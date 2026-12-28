@@ -73,13 +73,12 @@ impl ChatStore {
         Ok(self
             .db()
             .read(move |conn| {
-                let now = Local::now();
+                let now = wacore::time::now_utc().with_timezone(&Local);
                 if Wrapped::season(now.date_naive()) != Some(year) {
                     return Ok(Wrapped::default());
                 }
-                let start = NaiveDate::from_ymd_opt(year, 1, 1).unwrap();
-                let end = NaiveDate::from_ymd_opt(year + 1, 1, 1).unwrap();
-                let days = (end - start).num_days() as usize;
+                let period = Wrapped::period(year);
+                let days = (period.end - period.start).num_days() as usize;
                 let mut stats = Wrapped {
                     year,
                     days: vec![0; days],
@@ -104,8 +103,8 @@ impl ChatStore {
                             OR chat_jid LIKE '%@lid')",
                 )
                 .bind::<Integer, _>(device)
-                .bind::<BigInt, _>(millis(start) - 86_400_000)
-                .bind::<BigInt, _>((millis(end) + 86_400_000).min(now.timestamp_millis()))
+                .bind::<BigInt, _>(millis(period.start) - 86_400_000)
+                .bind::<BigInt, _>(millis(period.end) + 86_400_000)
                 .load_iter::<Row, diesel::connection::DefaultLoadingMode>(conn)
                 .map_err(db_err)?;
                 for row in rows {
@@ -117,7 +116,7 @@ impl ChatStore {
                         continue;
                     };
                     let local = time.with_timezone(&Local);
-                    if local.year() != year {
+                    if !period.contains(&local.date_naive()) {
                         continue;
                     }
                     let day = local.ordinal0() as usize;

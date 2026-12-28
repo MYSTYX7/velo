@@ -44,7 +44,7 @@ fn exclusions() -> Vec<String> {
 
 impl WhatsAppApp {
     pub(crate) fn refresh_wrapped(&mut self, cx: &mut Context<Self>) {
-        let now = Local::now();
+        let now = wacore::time::now_utc().with_timezone(&Local);
         let year = Wrapped::season(now.date_naive());
         let changed = self
             .wrapped
@@ -362,7 +362,7 @@ impl State {
                 div()
                     .text_center()
                     .text_sm()
-                    .child("Based on chats on this device"),
+                    .child("Local chats · Jan 1 to Dec 23"),
             )
     }
 }

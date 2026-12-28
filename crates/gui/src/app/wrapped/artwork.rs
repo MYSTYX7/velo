@@ -129,7 +129,9 @@ fn calendar(stats: &Wrapped) -> Card {
             let Some(date) = first.with_day(day + 1) else {
                 continue;
             };
-            let n = stats.days[date.ordinal0() as usize];
+            let Some(&n) = stats.days.get(date.ordinal0() as usize) else {
+                continue;
+            };
             let offset = first.weekday().num_days_from_monday() as usize + day as usize;
             let left = x + (offset % 7) * 12;
             let top = y + 7 + (offset / 7) * 11;
@@ -315,6 +317,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cutoff_includes_the_entire_last_minute_in_local_time() {
+        let period = Wrapped::period(2026);
+        let last = NaiveDate::from_ymd_opt(2026, 12, 23)
+            .unwrap()
+            .and_hms_milli_opt(23, 59, 59, 999)
+            .unwrap();
+        assert!(period.contains(&last.date()));
+        let midnight = last + chrono::Duration::milliseconds(1);
+        assert!(!period.contains(&midnight.date()));
+        assert!(period.contains(&period.start));
+        assert!(!period.contains(&period.start.pred_opt().unwrap()));
+    }
+
+    #[test]
     fn season_spans_the_new_year() {
         let season = |y, m, d| Wrapped::season(NaiveDate::from_ymd_opt(y, m, d).unwrap());
         assert_eq!(season(2026, 12, 23), None);
@@ -327,13 +343,13 @@ mod tests {
     fn eight_cards_and_no_contact_names_in_export() {
         let stats = Wrapped {
             year: 2024,
-            days: vec![1; 366],
+            days: vec![1; 358],
             sent: 421,
             received: 1500,
             emoji: Some(("😂".into(), 15)),
             top: vec![("Mira & <friends>".into(), 42)],
             streak: Some(("Mira".into(), 12)),
-            busiest: Some((365, 30)),
+            busiest: Some((357, 30)),
             ..Default::default()
         };
         assert!(!recap(&stats).0.contains("Mira"));
