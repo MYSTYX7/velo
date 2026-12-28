@@ -176,8 +176,17 @@ impl KsniTray for Item {
                 ..Default::default()
             }
         };
-        vec![
-            window.into(),
+        let mut items = vec![window.into()];
+        items.extend(super::DESTINATIONS.map(|(label, destination)| {
+            MenuItem::from(StandardItem {
+                label: label.into(),
+                activate: Box::new(move |item: &mut Self| {
+                    crate::window::navigate(item.hub.hubs(), destination)
+                }),
+                ..Default::default()
+            })
+        }));
+        items.extend([
             MenuItem::Separator,
             StandardItem {
                 label: "Quit".into(),
@@ -191,7 +200,8 @@ impl KsniTray for Item {
                 ..Default::default()
             }
             .into(),
-        ]
+        ]);
+        items
     }
 }
 

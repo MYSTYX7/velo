@@ -376,6 +376,15 @@ pub enum ClientScope {
     Account { account: AccountId },
 }
 
+/// Main views available from the native tray.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrayDestination {
+    Chats,
+    Calls,
+    Status,
+}
+
 /// A daemon-to-client frame.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -669,6 +678,8 @@ pub enum DaemonMessage {
     /// forward with it open. Versionless like [`DaemonMessage::ShowWindow`],
     /// and ignored the same way by a client with no window.
     OpenChat { jid: String },
+    /// The native tray asked for a particular view.
+    Navigate { destination: TrayDestination },
     /// A message the daemon accepted could not be delivered.
     ///
     /// Also versionless, and for the same reason: nothing about the daemon's

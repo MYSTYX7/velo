@@ -329,7 +329,9 @@ use std::path::PathBuf;
 ///
 /// 59 also requires group mention and reply indicators. Both changes were
 /// developed against v57, so reject either partial v58 implementation.
-pub const PROTOCOL_VERSION: u32 = 59;
+///
+/// 63 adds native tray navigation. Versions 60–62 are reserved for parallel reviews.
+pub const PROTOCOL_VERSION: u32 = 63;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

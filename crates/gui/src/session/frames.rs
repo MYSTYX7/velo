@@ -448,6 +448,9 @@ impl<'a> Frames<'a> {
                 return ControlFlow::Break(());
             }
             DaemonMessage::ShowWindow => self.publish(FromDaemon::ShowWindow)?,
+            DaemonMessage::Navigate { destination } => {
+                self.publish(FromDaemon::Navigate(destination))?
+            }
             DaemonMessage::OpenChat { jid } => self.publish(FromDaemon::OpenChat(jid))?,
             DaemonMessage::HideWindow => self.publish(FromDaemon::HideWindow)?,
             DaemonMessage::Quit => self.publish(FromDaemon::Quit)?,
