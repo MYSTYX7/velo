@@ -623,9 +623,11 @@ impl WhatsAppApp {
     }
 
     /// Whether something here would never arrive: files not handed over yet,
-    /// or a voice note still being spoken.
+    /// messages still being forwarded, or a voice note still being spoken.
     fn leaving_drops_a_send(&self, cx: &App) -> bool {
-        self.uploads.unfinished() || self.recorder.read(cx).state() != RecordingState::Idle
+        self.uploads.unfinished()
+            || Arc::strong_count(&self.forwarding) > 1
+            || self.recorder.read(cx).state() != RecordingState::Idle
     }
 
     fn leaving_costs_something(&self, cx: &App) -> bool {
@@ -1211,6 +1213,62 @@ mod tests {
                         app.accept_account_confirmation(window, cx);
                         assert_eq!(app.account_selection.active, id(2));
                         assert!(app.call_state(cx).stage().is_none());
+                    });
+                })
+                .unwrap();
+        });
+    }
+
+    #[test]
+    fn a_forward_still_going_out_is_not_dropped_without_asking() {
+        with_window(|cx, window, app| {
+            window
+                .update(cx, |_, window, cx| {
+                    app.update(cx, |app, cx| {
+                        let going_out = app.forwarding.clone();
+                        app.request_account(id(2), window, cx);
+                        assert_eq!(app.account_selection.active, id(1));
+                        assert!(app.accounts.confirming.is_some());
+
+                        app.accept_account_confirmation(window, cx);
+                        assert_eq!(app.account_selection.active, id(2));
+                        assert!(!Arc::ptr_eq(&going_out, &app.forwarding));
+                        // What is left of it is no reason to stay here.
+                        app.request_account(id(1), window, cx);
+                        assert_eq!(app.account_selection.active, id(1));
+                    });
+                })
+                .unwrap();
+        });
+    }
+
+    #[test]
+    fn messages_for_one_account_are_not_waiting_in_the_next() {
+        with_window(|cx, window, app| {
+            window
+                .update(cx, |_, window, cx| {
+                    app.update(cx, |app, cx| {
+                        let jid = "999000@g.us";
+                        let mut chat = Chat::new(jid.into());
+                        chat.is_group = true;
+                        chat.unread_count = 1;
+                        chat.unread_for_me = true;
+                        let marked = |app: &WhatsAppApp, cx: &App| {
+                            let list = app.get_chat_list_cache(cx);
+                            list.rows.iter().any(|row| row.jid == jid && row.for_me)
+                        };
+                        app.set_destination(Destination::Chats, window, cx);
+                        app.show_all_accounts(window, cx);
+                        app.follow_event(id(2), FromDaemon::Summaries(vec![chat]), cx);
+                        assert!(marked(app, cx));
+
+                        app.for_me_waiting.insert("TAG".into());
+                        app.pointed_out =
+                            Some((jid.into(), "TAG".into(), wacore::time::Instant::now()));
+                        app.switch_account(id(2), window, cx);
+                        assert!(app.for_me_waiting.is_empty());
+                        assert!(app.pointed_out.is_none());
+                        assert!(marked(app, cx));
                     });
                 })
                 .unwrap();

@@ -2793,6 +2793,7 @@ impl Bridge {
         if let Some(mut summary) = self.hub.chat(jid).filter(ChatSummary::has_unread) {
             summary.unread = 0;
             summary.manually_unread = false;
+            summary.unread_for_me = false;
             self.hub
                 .apply(Change::live(DaemonEvent::ChatUpdated(summary)));
         }

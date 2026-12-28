@@ -395,6 +395,7 @@ impl Bridge {
                     jid: chat_jid.clone(),
                     unread: 0,
                     manually_unread: false,
+                    unread_for_me: false,
                     last_message: None,
                     avatar_key: None,
                     newest: None,
@@ -415,6 +416,7 @@ impl Bridge {
                 // recognised the duplicate and owed one receipt.
                 if first_sighting {
                     summary.unread = summary.unread.saturating_add(1);
+                    summary.unread_for_me |= message.for_me.is_some();
                 }
                 // Only when it really is the newest. Live messages are not
                 // ordered: history decryption and offline catch-up deliver
@@ -606,6 +608,7 @@ pub(super) fn chat_updated(chat: &Chat, reads: &mut ReadTracker) -> Change {
         name: chat.name.clone(),
         unread: chat.unread_count,
         manually_unread: chat.manually_unread,
+        unread_for_me: chat.unread_for_me,
         avatar_key: chat.avatar_cache_key.clone(),
         newest: chat.preview_message(),
         pinned_at_ms: chat.pinned_at.map(|t| t.timestamp_millis()),
@@ -631,6 +634,7 @@ pub(super) fn chat_updated(chat: &Chat, reads: &mut ReadTracker) -> Change {
     if reads.overrides_unread(chat, !summary.has_unread()) {
         summary.unread = 0;
         summary.manually_unread = false;
+        summary.unread_for_me = false;
     }
 
     Change::from_store(DaemonEvent::ChatUpdated(summary))

@@ -844,6 +844,14 @@ impl Render for InputAreaView {
 
 impl InputAreaView {
     /// The stickers and GIFs the panel offers, newest first.
+    /// Close the emoji and sticker panel, and forget what it offers from the
+    /// chats of the account being left.
+    pub fn forget_recent_media(&mut self, cx: &mut Context<Self>) {
+        self.emoji_open = false;
+        self.recent_media.clear();
+        cx.notify();
+    }
+
     pub fn set_recent_media(&mut self, media: Vec<PickerMedia>, cx: &mut Context<Self>) {
         self.recent_media = media;
         cx.notify();

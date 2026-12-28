@@ -417,6 +417,7 @@ mod tests {
             name: jid.into(),
             unread,
             manually_unread: false,
+            unread_for_me: false,
             avatar_key: None,
             newest: None,
             pinned_at_ms: None,

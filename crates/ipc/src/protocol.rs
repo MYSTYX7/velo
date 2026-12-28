@@ -151,6 +151,9 @@ pub struct ChatSummary {
     /// express "badge with no number", so a client reading only `unread` would
     /// render such a chat as read.
     pub manually_unread: bool,
+    /// Whether one of the unread messages tags this account or answers it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread_for_me: bool,
     pub last_message: Option<MessagePreview>,
     /// When this chat was pinned, as millis since the epoch. `None` reads as
     /// unpinned, which is also what a daemon built before this field says
@@ -2120,6 +2123,7 @@ mod tests {
             name: "quem quer que seja".to_string(),
             unread,
             manually_unread: false,
+            unread_for_me: false,
             last_message: None,
             avatar_key: None,
             newest: None,
@@ -2185,6 +2189,7 @@ mod tests {
                 name: "quem quer que seja".into(),
                 unread: 0,
                 manually_unread: false,
+                unread_for_me: false,
                 last_message: None,
                 avatar_key: None,
                 newest: None,
@@ -2340,6 +2345,7 @@ mod tests {
             name: "n".into(),
             unread,
             manually_unread: false,
+            unread_for_me: false,
             last_message: None,
             avatar_key: None,
             newest: None,
@@ -2369,6 +2375,7 @@ mod tests {
             name: "n".into(),
             unread: 0,
             manually_unread: true,
+            unread_for_me: false,
             last_message: None,
             avatar_key: None,
             newest: None,
@@ -2499,6 +2506,7 @@ mod tests {
             name: "Announcements".into(),
             unread: 0,
             manually_unread: false,
+            unread_for_me: false,
             last_message: None,
             avatar_key: None,
             newest: None,
@@ -2531,6 +2539,7 @@ mod tests {
                 name: "Alice".into(),
                 unread: 2,
                 manually_unread: false,
+                unread_for_me: false,
                 avatar_key: None,
                 newest: None,
                 pinned_at_ms: None,
@@ -3213,6 +3222,7 @@ mod audio_played_tests {
                 name: "Example".into(),
                 unread: 5,
                 manually_unread: true,
+                unread_for_me: false,
                 last_message: None,
                 avatar_key: None,
                 newest: None,

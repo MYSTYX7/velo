@@ -1344,6 +1344,9 @@ pub struct WhatsAppApp {
     /// A chat an accepted invite asked to open once its row is hydrated.
     pending_invite_chat: Option<String>,
     invite_generation: u64,
+    /// Held by every forward still going out, and replaced with the account:
+    /// one that outlives it has nobody left to report to.
+    forwarding: Arc<()>,
     /// Shared picker for forwarding, new chats and contact sharing.
     forward_picker: Option<forward::ForwardPicker>,
     pending_message_actions: HashSet<(String, String)>,
@@ -2097,6 +2100,7 @@ impl WhatsAppApp {
             pending_invite_link: None,
             pending_invite_chat: None,
             invite_generation: 0,
+            forwarding: Default::default(),
             forward_picker: None,
             pending_message_actions: HashSet::new(),
             #[cfg(test)]
@@ -3409,6 +3413,13 @@ impl WhatsAppApp {
         self.owed_reads.clear();
         self.pending_ballots.clear();
         self.link_pictures = Default::default();
+        self.run_pictures = Default::default();
+        self.open_unread = None;
+        self.for_me_waiting.clear();
+        self.away_from_latest = false;
+        self.jump_new_count = 0;
+        self.forward_picker = None;
+        self.forwarding = Default::default();
         // The reader is a selection too, and a JID-keyed one. Left alone, it
         // pointed the new account at the old account's contact: at their
         // updates if that contact exists there — watched by nobody in this
@@ -3440,6 +3451,7 @@ impl WhatsAppApp {
             input.update(cx, |view, cx| {
                 view.set_reply(None, cx);
                 view.set_edit_state(false, false, cx);
+                view.forget_recent_media(cx);
                 view.swap_text("", window, cx);
             });
         }

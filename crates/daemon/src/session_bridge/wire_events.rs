@@ -350,6 +350,7 @@ mod tests {
                 name: "Maria".into(),
                 unread: 2,
                 manually_unread: false,
+                unread_for_me: false,
                 last_message: None,
                 avatar_key: None,
                 newest: None,

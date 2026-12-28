@@ -943,6 +943,7 @@ fn placeholder_chat(summary: &ChatSummary) -> Chat {
     );
     chat.unread_count = summary.unread;
     chat.manually_unread = summary.manually_unread;
+    chat.unread_for_me = summary.unread_for_me;
     chat.pinned_messages.clone_from(&summary.pinned_messages);
     chat.pinned_at = summary
         .pinned_at_ms
@@ -2017,6 +2018,7 @@ mod tests {
             name: name.to_string(),
             unread,
             manually_unread: false,
+            unread_for_me: false,
             avatar_key: None,
             newest: None,
             pinned_at_ms: None,
