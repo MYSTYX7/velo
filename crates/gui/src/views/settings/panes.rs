@@ -562,12 +562,10 @@ fn notifications(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> Any
     let test = entity.clone();
 
     let general = options.startup.map(|startup_on| {
-        setting_card(
-        vec![setting_row(
-            "Start Velo when you sign in",
-            Some(
-                "Runs quietly in the background so messages and calls arrive even with the window closed.",
-            ),
+        let window = startup.clone();
+        let mut rows = vec![setting_row(
+            crate::tr!(StartAtSignIn),
+            Some(crate::tr!(StartAtSignInDetail)),
             Switch::new("start-at-sign-in")
                 .checked(startup_on)
                 .cursor_pointer()
@@ -582,10 +580,28 @@ fn notifications(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> Any
                 }),
             metrics,
             cx,
-        )],
-        metrics,
-        cx,
-    )
+        )];
+        rows.extend(options.startup_window.map(|window_on| {
+            setting_row(
+                crate::tr!(OpenWindowAtSignIn),
+                Some(crate::tr!(OpenWindowAtSignInDetail)),
+                Switch::new("open-window-at-sign-in")
+                    .checked(window_on)
+                    .cursor_pointer()
+                    .on_click(move |checked, _, cx| {
+                        let checked = *checked;
+                        window.update(cx, |app, cx| {
+                            if let Err(error) = notifications::set_window_at_sign_in(checked) {
+                                app.report_desktop_setting_error(error, cx);
+                            }
+                            cx.notify();
+                        });
+                    }),
+                metrics,
+                cx,
+            )
+        }));
+        setting_card(rows, metrics, cx)
     });
 
     let sounds = setting_card(
