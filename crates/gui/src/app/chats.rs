@@ -477,6 +477,7 @@ impl WhatsAppApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::AppContext as _;
 
     fn chat(jid: &str, is_group: bool, unread: u32, marked: bool) -> Chat {
         let mut chat = Chat::new(jid.to_string());
@@ -500,6 +501,22 @@ mod tests {
             "marked unread by hand is still unread"
         );
         assert!(!ChatFilter::Unread.matches(&chat("a@s.whatsapp.net", false, 0, false)));
+    }
+
+    #[gpui::test]
+    fn the_taskbar_leaves_muted_chats_out(cx: &mut gpui::TestAppContext) {
+        let app = cx.update(|cx| cx.new(WhatsAppApp::new));
+        app.update(cx, |app, _| {
+            let ago = chrono::TimeDelta::hours(1);
+            let open = chat("open@s.whatsapp.net", false, 2, false);
+            let mut muted = chat("muted@g.us", true, 5, false);
+            muted.muted_until = Some(chrono::DateTime::<chrono::Utc>::MAX_UTC);
+            let mut over = chat("over@g.us", true, 1, false);
+            over.muted_until = Some(wacore::time::now_utc() - ago);
+            app.chats = [open, muted, over].map(Arc::new).into();
+            assert_eq!(app.unread_chat_count(), 3);
+            assert_eq!(app.unread_on_taskbar(), 2, "the muted group is quiet");
+        });
     }
 
     fn hierarchy_row(jid: &str, name: &str, hierarchy: velo_core::GroupHierarchy) -> ChatRow {
