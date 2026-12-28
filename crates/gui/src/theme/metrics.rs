@@ -257,7 +257,7 @@ impl Metrics {
 
     /// As [`Self::scaled`], and additionally responsive to density. Vertical
     /// rhythm, control frames and padding use this.
-    fn dense(&self, design_px: f32) -> Pixels {
+    pub(crate) fn dense(&self, design_px: f32) -> Pixels {
         px(design_px * self.rem_size / REFERENCE_REM * self.density.scale())
     }
 }

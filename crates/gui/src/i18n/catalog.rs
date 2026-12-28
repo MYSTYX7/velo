@@ -419,7 +419,7 @@ catalog! {
     PickerGifs => ("GIFs", "GIFs");
     GifPickerEmpty => ("GIFs you send or receive show up here. To send one, use Attach → GIF or looping video.", "Os GIFs que você envia ou recebe aparecem aqui. Para enviar um, use Anexar → GIF ou vídeo em loop.");
     AttachGif => ("GIF or looping video", "GIF ou vídeo em loop");
-    MentionSomeone => ("Mention someone", "Mencionar alguém");
+    MentionEveryone => ("Everyone", "Todos");
     EmojiGifsStickers => ("Emoji, GIFs and stickers", "Emoji, GIFs e figurinhas");
     NoGroups => ("No groups", "Nenhum grupo");
     NoArchivedChats => ("No archived chats", "Nenhuma conversa arquivada");
