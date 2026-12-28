@@ -8,6 +8,9 @@
 //! VELO_REVIEW_DEVICES marks what messages were sent from: `group`, `direct`,
 //! `info` for Message info, or with VELO_REVIEW_LABS the switch itself.
 //! VELO_REVIEW_CHAT=mentions shows tags of long names, sent and received.
+//! VELO_REVIEW_HOVER keeps the icons beside the messages with these ids, with
+//! spaces between: "review-runs-0 review-runs-7" with VELO_REVIEW_CHAT=runs,
+//! for one received and one sent.
 //! VELO_REVIEW_PHOTOS=1 and =2 show photos and videos in every kind of bubble
 //! side by side: 1 has the ordinary messages, 2 loading, failure and controls.
 //! VELO_REVIEW_MENTIONS=1 puts the "@" mark on the two chats with unread
@@ -1992,6 +1995,7 @@ impl Render for PhotoSheet {
                             quoted_sender_is_self: false,
                             starts_run: ix == 0 || from(ix - 1) != from(ix),
                             picture_place: None,
+                            in_sight: Default::default(),
                             meets_above: ix > 0 && from(ix - 1) == from(ix),
                             meets_below: from(ix + 1) == from(ix),
                             video_player_state: None,
@@ -2009,6 +2013,7 @@ impl Render for PhotoSheet {
                             reaction_picker_full: false,
                             reaction_picker_query: String::new(),
                             reaction_picker_search: None,
+                            posting_blocked: None,
                             pinned: false,
                             selecting: false,
                             selected: false,

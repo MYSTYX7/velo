@@ -202,6 +202,14 @@ pub fn render_message_list(
         .relative()
         .overflow_hidden()
         .on_children_prepainted(move |_, _, cx| {
+            let pane = media_state.viewport_bounds();
+            media_entity
+                .read(cx)
+                .timeline_in_sight
+                .set(Some(gpui::Bounds::from_corners(
+                    pane.origin,
+                    pane.bottom_right() - gpui::point(gpui::Pixels::ZERO, underlap),
+                )));
             // After every layout rather than on scrolling alone: opening a
             // chat, a new message and a resized window move the foot too.
             let away = newest_row
@@ -619,6 +627,7 @@ fn render_row(
                     .is_some_and(|quote| quote.sender == "Me" || app.is_own_number(&quote.sender)),
                 starts_run: *starts_run,
                 picture_place,
+                in_sight: std::rc::Rc::clone(&app.timeline_in_sight),
                 meets_above: *meets_above,
                 meets_below: *meets_below,
                 video_player_state: app.video_player_state(message_id),
@@ -636,6 +645,9 @@ fn render_row(
                 reaction_picker_full: app.reaction_picker_full(),
                 reaction_picker_query: app.reaction_picker_query().to_string(),
                 reaction_picker_search: app.reaction_picker_search(),
+                posting_blocked: app
+                    .group_members(chat_jid)
+                    .and_then(|roster| roster.posting_blocked),
                 selecting: app
                     .message_selection()
                     .first()

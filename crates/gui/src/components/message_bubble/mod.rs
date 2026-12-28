@@ -10,6 +10,7 @@ mod album;
 pub mod audio;
 pub(crate) mod business;
 pub(crate) mod cards;
+mod hover_icons;
 mod media;
 mod poll;
 mod quote;
@@ -19,6 +20,7 @@ mod system;
 
 use crate::retained_image::RetainedImage;
 use crate::theme::liquid_glass::{self, Surface};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -37,6 +39,8 @@ pub use system::render_encryption_notice;
 
 use album::render_album;
 pub use album::{Album, AlbumTile};
+pub(crate) use hover_icons::gutter_width;
+use hover_icons::{HoverIcons, Measured, answers};
 use media::{MediaProps, render_media_content};
 pub(crate) use media::{decode_sticker, sticker_payload_is_valid};
 use poll::render_poll;
@@ -99,6 +103,8 @@ pub struct BubbleProps {
     /// Told where the row keeps room for the sender's picture, which
     /// `run_pictures` draws.
     pub picture_place: Option<PicturePlace>,
+    /// Where the conversation is seen, once it was drawn.
+    pub in_sight: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
     /// Whether the bubble meets another of its run above or below. There the
     /// gap is narrow and the corners are tight.
     pub meets_above: bool,
@@ -125,7 +131,7 @@ pub struct BubbleProps {
     pub is_downloading: bool,
     /// Exact native file produced by this message's download, if still known.
     pub saved_document_path: Option<std::path::PathBuf>,
-    /// The message the quick-react strip is open for under this bubble: this
+    /// The message the quick reactions or the full grid are open for: this
     /// one, or a photo in its album. Travels with the row for the reason the
     /// ids do: reading the app here would re-enter the entity the virtual
     /// list already leased to build it.
@@ -135,6 +141,8 @@ pub struct BubbleProps {
     pub reaction_picker_full: bool,
     pub reaction_picker_query: String,
     pub reaction_picker_search: Option<Entity<gpui_component::input::InputState>>,
+    /// Why this account may not write in this group or channel, if it may not.
+    pub posting_blocked: Option<velo_core::PostingBlock>,
     /// Whether this window has pinned this message. Session memory, for
     /// the reason its home gives: the store has no pin column yet.
     pub pinned: bool,
@@ -301,6 +309,34 @@ pub fn render_message_bubble(
             .with_borrow_mut(|slot| *slot = Some(menu_builder.clone()));
     }
 
+    // A finger has no hover: a phone keeps the bar with its three buttons.
+    let on_phone = layout.is_mobile();
+    let gutter = || div().flex_shrink_0().w(gutter_width(metrics));
+    let bubble_bounds = Rc::new(Cell::new(None));
+    let measured = Rc::clone(&bubble_bounds);
+    let hover_icons = (!on_phone && !selecting).then(|| HoverIcons {
+        ids: ids.clone(),
+        bubble: bubble_bounds,
+        in_sight: props.in_sight,
+        from_me: is_from_me,
+        answers: answers(&message, &props.chat_jid, props.posting_blocked),
+        held: props.reaction_picker_for.is_some()
+            // Several at once, for a picture of them.
+            || (cfg!(test)
+                && std::env::var("VELO_REVIEW_HOVER")
+                    .is_ok_and(|ids| ids.split(' ').any(|id| id == message_id))),
+        picker_open: props.reaction_picker_for.as_deref() == Some(message_id.as_str()),
+        picker_full: props.reaction_picker_full,
+        entity: entity.clone(),
+        metrics,
+    });
+    // The quick reactions float over the icons that open them. Under the
+    // bubble is the place of the full grid, and of both without the icons.
+    let picker_below = props
+        .reaction_picker_for
+        .as_ref()
+        .filter(|_| props.reaction_picker_full || hover_icons.is_none());
+
     let row_selector = ids.row.clone();
     let bubble_selector = bubble_id.clone();
     let text_wrap_selector: SharedString = format!("message-text-wrap-{message_id}").into();
@@ -314,7 +350,7 @@ pub fn render_message_bubble(
         })
         .w_full()
         // The row gives before the gutter does: a bubble at its maximum width
-        // plus the action bar beside it is wider than a narrow pane, and
+        // plus the actions beside it is wider than a narrow pane, and
         // without this the overflow went out through the window's edge.
         .min_w_0()
         .flex()
@@ -392,11 +428,15 @@ pub fn render_message_bubble(
         })
         .items_end()
         .gap(metrics.space_md())
-        // The action bar sits outside the bubble on the side the reader's eye
-        // is not already on, so it never covers the message it acts upon.
+        // The actions sit outside the bubble on the side the reader's eye is
+        // not already on, so they never cover the message they act upon. The
+        // gutter is there for every row, or a wide bubble would leave no room.
         // While messages are being chosen a click anywhere on the row chooses
-        // it, so the bar gives its room to the circles.
-        .when(is_from_me && !selecting, |el| {
+        // it, so the actions give their room to the circles.
+        .when(is_from_me && !selecting && !on_phone, |el| {
+            el.child(gutter())
+        })
+        .when(is_from_me && !selecting && on_phone, |el| {
             el.child(
                 div()
                     .flex_shrink_0()
@@ -417,7 +457,8 @@ pub fn render_message_bubble(
                 .min_w_0()
                 .when(is_from_me, |el| el.items_end())
                 .when(!is_from_me, |el| el.items_start())
-                .child({
+                // Only the bubble. What hangs under it can be wider.
+                .child(Measured::new(measured, {
                     let sender_el = sender_name.map(|name| {
                         // Click a name to message that person,
                         // as in WhatsApp: the way from "who
@@ -853,7 +894,7 @@ pub fn render_message_bubble(
                                 // box, so a short message is a short bubble.
                                 .children(meta_row),
                         )
-                })
+                }))
                 .when(can_retry, |el| {
                     // Sending again is a command, not a surface: a styled div
                     // has no keyboard activation, so a failed message would
@@ -876,7 +917,7 @@ pub fn render_message_bubble(
                         ),
                     )
                 })
-                .when_some(props.reaction_picker_for.as_ref(), |el, picked| {
+                .when_some(picker_below, |el, picked| {
                     el.child(crate::motion::pop_in(
                         div().child(if props.reaction_picker_full {
                             render_full_reaction_picker(
@@ -928,7 +969,10 @@ pub fn render_message_bubble(
                     }
                 }),
         )
-        .when(!is_from_me && !selecting, |el| {
+        .when(!is_from_me && !selecting && !on_phone, |el| {
+            el.child(gutter())
+        })
+        .when(!is_from_me && !selecting && on_phone, |el| {
             el.child(
                 div()
                     .flex_shrink_0()
@@ -944,6 +988,8 @@ pub fn render_message_bubble(
                     )),
             )
         })
+        // After the bubble, whose bounds they stand beside.
+        .children(hover_icons)
         // An album's photos are chosen one by one, so its tiles take the click.
         .when(props.selecting && props.album.is_none(), |el| {
             // A sheet over the row rather than a click on it: every control

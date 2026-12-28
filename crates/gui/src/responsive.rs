@@ -334,9 +334,14 @@ impl ResponsiveLayout {
         f32::from(upper.min(self.picture_room()))
     }
 
-    /// The hover actions beside a bubble, counting the largest strip of them.
+    /// The hover actions beside a bubble: the icons, or on a phone the largest
+    /// strip of buttons.
     fn hover_actions_width(&self) -> Pixels {
-        self.metrics.icon_button() * 3.0 + self.metrics.space_xxs() * 2.0
+        if self.is_mobile() {
+            self.metrics.icon_button() * 3.0 + self.metrics.space_xxs() * 2.0
+        } else {
+            crate::components::message_bubble::gutter_width(self.metrics)
+        }
     }
 
     /// The widest picture whose bubble fits its row. Words wrap when a narrow
@@ -618,8 +623,7 @@ mod sticker_tests {
                                 + f32::from(
                                     metrics.bubble_padding_x() * 2.0
                                         + layout.conversation_padding() * 2.0
-                                        + metrics.icon_button() * 3.0
-                                        + metrics.space_xxs() * 2.0
+                                        + layout.hover_actions_width()
                                         + metrics.space_md(),
                                 )
                                 <= layout.chat_area_width() + 0.001
