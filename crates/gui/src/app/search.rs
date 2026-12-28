@@ -16,7 +16,7 @@ use gpui::{Context, Entity, Task, WeakEntity, Window};
 use gpui_component::input::InputState;
 use velo_core::ChatMessage;
 
-use super::WhatsAppApp;
+use super::{Destination, WhatsAppApp};
 
 /// Only the daemon history query waits for typing to settle.
 const HISTORY_DEBOUNCE_MS: u64 = 150;
@@ -48,6 +48,8 @@ pub(super) struct Search {
     /// The sidebar's field. Created the first time a window has one to build
     /// it in.
     list_input: Option<Entity<InputState>>,
+    /// What that field says it searches, which follows the list under it.
+    list_hint: &'static str,
     language: crate::i18n::Language,
     /// The current normalized query, applied locally on every edit.
     list_query: String,
@@ -65,6 +67,7 @@ impl Search {
     pub(super) fn new() -> Self {
         Self {
             list_input: None,
+            list_hint: "",
             language: crate::i18n::Language::current(),
             list_query: String::new(),
             debounce: None,
@@ -73,17 +76,26 @@ impl Search {
         }
     }
 
-    pub(super) fn refresh_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Keep what the fields say in step with the language and the list shown.
+    pub(super) fn refresh_hints(
+        &mut self,
+        destination: Destination,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let hint = match destination {
+            Destination::Channels => crate::tr!(SearchChannels),
+            _ => crate::tr!(SearchChats),
+        };
+        if let Some(input) = self.list_input.as_ref().filter(|_| self.list_hint != hint) {
+            self.list_hint = hint;
+            input.update(cx, |input, cx| input.set_placeholder(hint, window, cx));
+        }
         let language = crate::i18n::Language::current();
         if self.language == language {
             return;
         }
         self.language = language;
-        if let Some(input) = &self.list_input {
-            input.update(cx, |input, cx| {
-                input.set_placeholder(crate::tr!(SearchChats), window, cx)
-            });
-        }
         if let Some(input) = &self.conversation_input {
             input.update(cx, |input, cx| {
                 input.set_placeholder(crate::tr!(SearchInThisConversation), window, cx)

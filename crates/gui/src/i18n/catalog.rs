@@ -90,6 +90,8 @@ catalog! {
     GalleryAll => ("All themes", "Todos os temas");
     GalleryDark => ("Dark", "Escuro");
     GalleryLight => ("Light", "Claro");
+    FavouriteStickersHint => ("Star a sticker in a chat to find it here.", "Marque uma figurinha como favorita na conversa para encontrá-la aqui.");
+    RecentStickersHint => ("Stickers from your chats appear in Recent.", "As figurinhas das conversas aparecem em Recentes.");
     GalleryFavourites => ("Favourites", "Favoritos");
     GalleryRecent => ("Recent", "Recentes");
     GalleryStar => ("☆ Add favourite", "☆ Adicionar aos favoritos");
@@ -213,11 +215,11 @@ catalog! {
     QuickDocument => ("Attach a document", "Anexar documento");
     QuickPalette => ("Command palette", "Paleta de comandos");
     NewsTitle => ("What’s new in Velo", "Novidades do Velo");
-    NewsDocument => ("Type @ in a group to mention someone, or @all for everyone.", "Digite @ em um grupo para mencionar alguém, ou @all para todos.");
-    NewsSave => ("Arabic, Hebrew and other right-to-left messages read in the right order.", "Mensagens em árabe, hebraico e outros idiomas da direita para a esquerda aparecem na ordem certa.");
-    NewsGroup => ("Your microphone stays on through audio glitches, and Velo tells you if it isn’t picking anything up.", "O microfone continua ligado após falhas de áudio, e o Velo avisa se ele não estiver captando nada.");
-    NewsTheme => ("Choose your microphone and speaker during a call, from one row of buttons.", "Escolha o microfone e o alto-falante durante a chamada, em uma única fileira de botões.");
-    NewsChat => ("Open group and channel invite links in Velo.", "Abra links de convite de grupos e canais no Velo.");
+    NewsDocument => ("Speak instead of typing. Your words turn into text on your own computer.", "Fale em vez de digitar. Suas palavras viram texto no seu próprio computador.");
+    NewsSave => ("Photos sent together show as one album. Links and locations show a preview.", "Fotos enviadas juntas aparecem em um álbum. Links e locais mostram uma prévia.");
+    NewsGroup => ("See who reacted, who voted in a poll and who has seen your message.", "Veja quem reagiu, quem votou em uma enquete e quem viu sua mensagem.");
+    NewsTheme => ("Pick a doodle wallpaper, a see-through window or your computer’s accent colour.", "Escolha um papel de parede de rabiscos, uma janela translúcida ou a cor de destaque do computador.");
+    NewsChat => ("Double-click beside a message to reply to it.", "Clique duas vezes ao lado de uma mensagem para responder.");
     NewsContinue => ("Continue", "Continuar");
     KeepInVelo => ("Download to Velo", "Baixar no Velo");
     SaveToDownloads => ("Download", "Baixar");
@@ -428,6 +430,7 @@ catalog! {
     ClearSearch => ("Clear search", "Limpar busca");
     NothingUnread => ("Nothing unread", "Nenhuma conversa não lida");
     OneUnreadMessage => ("1 unread message", "1 mensagem não lida");
+    JumpToNextForMe => ("Go to the next message for you", "Ir para a próxima mensagem para você");
     JumpToLatest => ("Jump to the latest message", "Ir para a mensagem mais recente");
     Personal => ("Personal", "Pessoais");
     NoPersonalChats => ("No personal chats", "Nenhuma conversa pessoal");
@@ -445,6 +448,7 @@ catalog! {
     NothingHereUnderTheCurrentFilter => ("Nothing here under the current filter.", "Nenhum item para o filtro atual.");
     ShowAllChats => ("Show all chats", "Mostrar todas as conversas");
     NoChannelsYet => ("No channels yet", "Ainda não há canais");
+    ChannelsYouFollowAppearHere => ("Channels you follow appear here.", "Os canais que você segue aparecem aqui.");
     NoCommunitiesYet => ("No communities yet", "Ainda não há comunidades");
     NoChatsYet => ("No chats yet", "Ainda não há conversas");
     ConversationsAppearHereOnceYourPhoneFinishesSyncing => ("Conversations appear here once your phone finishes syncing.", "As conversas aparecerão aqui quando o celular terminar de sincronizar.");
@@ -650,6 +654,7 @@ catalog! {
     Sat => ("Sat", "sáb");
     Sun => ("Sun", "dom");
     SearchChats => ("Search chats", "Buscar conversas");
+    SearchChannels => ("Search channels", "Buscar canais");
     NotificationsGuidance => ("When system permissions allow, eligible incoming messages may raise desktop notifications while this window is running. Muted, archived, policy-blocked, self-sent, and currently visible messages are suppressed; an explicit group mention may still alert. Clicking a notification opens that conversation.", "Se o sistema permitir, mensagens recebidas podem gerar notificações enquanto esta janela estiver aberta. Mensagens silenciadas, arquivadas, bloqueadas por políticas, enviadas por você ou visíveis na conversa não geram notificações. Uma menção explícita em grupo ainda pode notificar. Clicar na notificação abre a conversa.");
     PrivacyGuidance => ("Messages are end-to-end encrypted. Keys live in this device's store and never leave it.", "As mensagens são protegidas com criptografia de ponta a ponta. As chaves ficam armazenadas neste dispositivo e nunca saem dele.");
     UnlinkGuidance => ("Unlinking clears this device's local data — messages, contacts, keys and downloaded media — and starts a new link from the QR code.", "Desvincular apaga os dados locais deste dispositivo, incluindo mensagens, contatos, chaves e mídias baixadas, e inicia uma nova vinculação por código QR.");

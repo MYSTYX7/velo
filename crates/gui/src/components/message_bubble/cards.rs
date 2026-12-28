@@ -12,6 +12,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Icon, IconName, Sizable as _};
 
 use crate::app::WhatsAppApp;
+use crate::app::link_pictures::LinkPicture;
 use crate::components::parts;
 use crate::responsive::ResponsiveLayout;
 use crate::retained_image::RetainedImage;
@@ -128,7 +129,8 @@ pub(super) fn render_location(
 pub(super) fn render_link(
     preview: &LinkPreview,
     message: &ChatMessage,
-    picture: Option<RetainedImage>,
+    thumbnail: Option<RetainedImage>,
+    picture: Option<LinkPicture>,
     entity: Entity<WhatsAppApp>,
     layout: ResponsiveLayout,
     cx: &App,
@@ -140,6 +142,15 @@ pub(super) fn render_link(
     let selector = format!("link-preview-{}", message.id);
     let tip: SharedString = target.clone().into();
     let picture_side = metrics.media_control() + metrics.space_xl();
+    // Its place is kept while the larger picture is on its way, so that the
+    // words beside it stay where they are.
+    let picture_place = match (picture, thumbnail) {
+        (Some(LinkPicture::Here(picture)), _) | (_, Some(picture)) => {
+            Some(cover(picture.card_source(), picture_side, picture_side))
+        }
+        (Some(_), None) => Some(div().w(picture_side).h(picture_side).flex_shrink_0()),
+        (None, None) => None,
+    };
 
     Some(
         div()
@@ -163,9 +174,7 @@ pub(super) fn render_link(
                     }
                 });
             })
-            .children(
-                picture.map(|picture| cover(picture.card_source(), picture_side, picture_side)),
-            )
+            .children(picture_place)
             .child(link_words(preview, host, 2, metrics, cx).p(metrics.space_md())),
     )
 }

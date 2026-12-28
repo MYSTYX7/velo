@@ -15,7 +15,10 @@
 //! element it drew before.
 
 use crate::theme::liquid_glass::LiquidSurface as _;
-use gpui::{App, Div, ElementId, Hsla, ParentElement as _, Pixels, SharedString, Styled as _, div};
+use gpui::{
+    App, Div, ElementId, FocusHandle, FontWeight, Hsla, InteractiveElement as _, MouseButton,
+    ParentElement as _, Pixels, SharedString, Stateful, Styled as _, div,
+};
 use gpui_component::ActiveTheme as _;
 use gpui_component::Icon;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -69,6 +72,12 @@ pub fn scrim(cx: &App) -> Hsla {
 /// near-black on near-black and the light one white on white.
 pub fn on_scrim(cx: &App) -> Hsla {
     cx.product().hsla(cx.product().palette.on_scrim)
+}
+
+/// What a label or control sits on over a picture, dark enough for
+/// [`on_scrim`] on any photograph.
+pub fn picture_backing(cx: &App) -> Hsla {
+    scrim(cx).opacity(crate::theme::PICTURE_BACKING)
 }
 
 // ---- element openers ----------------------------------------------------
@@ -147,6 +156,59 @@ pub fn screen_message(
                 .text_color(cx.theme().muted_foreground)
                 .child(body.into()),
         )
+}
+
+/// The cover a dialog is centred on: it dims the window and keeps the pointer
+/// from reaching what is under it.
+pub fn dialog_cover(id: &'static str, focus: &FocusHandle, cx: &App) -> Stateful<Div> {
+    div()
+        .id(id)
+        .track_focus(focus)
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(cx.product().metrics.space_xxl())
+        .bg(scrim(cx).opacity(0.6))
+        .on_scroll(|_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+/// The card every dialog is drawn on: a column of its parts.
+pub fn dialog_card(cx: &App) -> Div {
+    let metrics = cx.product().metrics;
+
+    div()
+        .w_full()
+        .max_w(metrics.bubble_max_width())
+        .p(metrics.space_xxl())
+        .rounded(metrics.radius_xl())
+        .bg(cx.theme().popover)
+        .shadow_lg()
+        .flex()
+        .flex_col()
+        .gap(metrics.space_lg())
+}
+
+/// What a dialog is about, in its first line.
+pub fn dialog_title(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_size(cx.product().metrics.text_heading())
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(cx.theme().foreground)
+        .child(text.into())
+}
+
+/// The row of buttons that ends a dialog.
+pub fn dialog_actions(cx: &App) -> Div {
+    let metrics = cx.product().metrics;
+
+    div()
+        .pt(metrics.space_md())
+        .flex()
+        .justify_end()
+        .gap(metrics.space_md())
 }
 
 /// A quiet icon button in a square frame.

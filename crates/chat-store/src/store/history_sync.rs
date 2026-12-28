@@ -190,6 +190,8 @@ fn apply_history_conversation(
         apply_history_message(conn, device_id, chat, wmi, cs, &mut pending_quotes, false)?;
     }
     strip_pending_quotes(conn, device_id, chat, &pending_quotes)?;
+    // A message that came while this device was away can be in here.
+    super::archive::bring_back_answered(conn, device_id, Some(chat), cs)?;
     // Backfill the denormalized preview from the newest materialized row, so a
     // freshly-paired client's chat list isn't blank until live traffic.
     recompute_chat_preview(conn, device_id, chat)?;

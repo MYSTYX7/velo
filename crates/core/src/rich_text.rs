@@ -97,6 +97,44 @@ impl RichText {
         self.spans.is_empty()
     }
 
+    /// Where tags at `ranges` of `source` ended up in [`text`](Self::text),
+    /// which [`parse`] made from it by leaving characters out.
+    ///
+    /// Walking the two together finds every kept character again. It can only
+    /// slip between equal markers side by side, and a tag starts with an `@`,
+    /// so its place is exact. `ranges` came over a socket: one that is out of
+    /// order or does not hold a tag is dropped.
+    pub fn locate_mentions(&self, source: &str, ranges: &[Range<usize>]) -> Vec<Range<usize>> {
+        let mut wanted = ranges
+            .iter()
+            .filter(|range| {
+                source
+                    .get(range.start..range.end)
+                    .is_some_and(|tag| tag.starts_with('@'))
+            })
+            .peekable();
+        let mut out = Vec::new();
+        if wanted.peek().is_none() {
+            return out;
+        }
+        let mut drawn = self.text.char_indices().peekable();
+        let mut current: Option<Range<usize>> = None;
+        for (at, ch) in source.char_indices() {
+            while wanted.next_if(|range| range.end <= at).is_some() {
+                out.extend(current.take());
+            }
+            let Some((from, _)) = drawn.next_if(|(_, kept)| *kept == ch) else {
+                continue;
+            };
+            if wanted.peek().is_some_and(|range| range.start <= at) {
+                let end = from + ch.len_utf8();
+                current = Some(current.map_or(from, |range| range.start)..end);
+            }
+        }
+        out.extend(current);
+        out
+    }
+
     /// The spans flattened into what a text renderer can consume: in order,
     /// non-overlapping, and each carrying every emphasis that covers it.
     ///
@@ -440,6 +478,37 @@ fn closes(bytes: &[u8], at: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tag_is_found_again_once_the_markers_are_gone() {
+        for source in [
+            "@Ana Maria hi",
+            "*oi* _@Ana Maria_ ~já~",
+            "**a* @Ana Maria* 2 * 3",
+            "```\ncode\n```\n*@Ana Maria*",
+            "https://example.com/a_b_ *@Ana Maria*",
+        ] {
+            let at = source.find('@').unwrap();
+            let rich = parse(source);
+            let tag = at..at + "@Ana Maria".len();
+            let found = rich.locate_mentions(source, std::slice::from_ref(&tag));
+            assert_eq!(found.len(), 1, "{source}");
+            assert_eq!(&rich.text[found[0].clone()], "@Ana Maria", "{source}");
+        }
+    }
+
+    #[test]
+    fn a_range_that_holds_no_tag_is_dropped() {
+        let source = "é @Ana";
+        let rich = parse(source);
+        let end = source.len();
+        for bad in [1..end, 0..end, 3..end + 1, 3..3] {
+            assert!(
+                rich.locate_mentions(source, std::slice::from_ref(&bad))
+                    .is_empty()
+            );
+        }
+    }
 
     fn only(source: &str) -> (String, Vec<(Range<usize>, Emphasis)>) {
         let rich = parse(source);

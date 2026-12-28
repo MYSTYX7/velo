@@ -109,6 +109,7 @@ pub fn render_connected_view(
     let message_list = app.message_list().clone();
     let away_from_latest = app.away_from_latest;
     let jump_count = app.jump_badge_count();
+    let for_me_waiting = app.next_for_me().is_some();
     let input_area = app.input_area();
     // The composer draws itself into the slot the layout gave it, and only
     // this side knows what that is: left to its own defaults it used the
@@ -339,6 +340,7 @@ pub fn render_connected_view(
                     .video_player_state(&message.id)
                     .is_some_and(|state| state.is_loading()));
         Some(StatusViewProps {
+            focus: app.status_focus.clone(),
             author_jid: author.jid.clone(),
             author_name: author.name.clone().into(),
             message,
@@ -380,6 +382,10 @@ pub fn render_connected_view(
     // that made it, the offline strip takes its place, and on a phone the
     // list and the conversation are one slot. See `sync_overlay_focus`.
     app.note_keyboard_surfaces(crate::app::KeyboardSurfaces {
+        status_reader: destination == Destination::Status
+            && status_view.is_some()
+            && layout.show_chat_area()
+            && !compact_details,
         chat_list: destination.has_conversations() && layout.show_sidebar(),
         composer: destination.has_conversations()
             && layout.show_chat_area()
@@ -436,7 +442,10 @@ pub fn render_connected_view(
             // the new list up a few points as it fades in: a fifth of a
             // second, transform and opacity only, so it never costs a frame.
             let sidebar = crate::motion::rise_in(
-                div().h_full().child(sidebar),
+                div()
+                    .h_full()
+                    .when(layout.is_mobile(), |el| el.w_full())
+                    .child(sidebar),
                 gpui::ElementId::Name(format!("pane-{}", destination.label()).into()),
                 layout.metrics().space_md(),
             );
@@ -445,6 +454,9 @@ pub fn render_connected_view(
                     .relative()
                     .h_full()
                     .flex_shrink_0()
+                    // The list asks for the whole width on a phone, so what
+                    // holds it has to have that width.
+                    .when(layout.is_mobile(), |el| el.w_full())
                     .child(sidebar)
                     .when(!layout.is_mobile(), |sidebar| {
                         let drag_entity = entity.clone();
@@ -511,10 +523,17 @@ pub fn render_connected_view(
                         composer_access,
                         offline_recovery,
                         is_own_number,
+                        chosen_messages: selected_chat.map_or(0, |chat| {
+                            app.message_selection()
+                                .iter()
+                                .filter(|(jid, _)| *jid == chat.jid)
+                                .count()
+                        }),
                         plugin_actions,
                         media: media.clone(),
                         away_from_latest,
                         jump_count,
+                        for_me_waiting,
                         scheduled: {
                             let here = app.scheduled_here();
                             here.first().map(|first| (here.len(), first.at_ms))
@@ -737,6 +756,9 @@ struct ChatAreaProps<'a> {
     offline_recovery: Option<OfflineRecovery>,
     /// Whether the open conversation is with this account's own number.
     is_own_number: bool,
+    /// How many of its messages are chosen. Above none, the header gives its
+    /// place to what can be done with them.
+    chosen_messages: usize,
     /// What plugins want in the conversation's header, already rendered.
     ///
     /// Built here rather than inside the header, because drawing a widget
@@ -749,6 +771,36 @@ struct ChatAreaProps<'a> {
     away_from_latest: bool,
     /// New or unread messages waiting below the fold.
     jump_count: u32,
+    /// A message for this account the reader has not been taken to.
+    for_me_waiting: bool,
+}
+
+/// The round "@" over the jump-to-latest button, in its shape: takes the
+/// reader to each unread message that tags or answers them, oldest first.
+fn render_for_me_button(
+    entity: Entity<WhatsAppApp>,
+    overlap: gpui::Pixels,
+    metrics: Metrics,
+) -> impl IntoElement + use<> {
+    let side = metrics.icon_button() * 1.15;
+    div()
+        .absolute()
+        .right(metrics.space_xl())
+        .bottom(metrics.space_lg() + overlap + side + metrics.space_lg())
+        .child(crate::motion::pop_in(
+            div().child(
+                Button::new("jump-to-next-for-me")
+                    .icon(Icon::new(ProductIcon::At))
+                    .tooltip(crate::tr!(JumpToNextForMe))
+                    .rounded_full()
+                    .size(side)
+                    .shadow_md()
+                    .on_click(move |_, _, cx| {
+                        entity.update(cx, |app, cx| app.jump_to_next_for_me(cx));
+                    }),
+            ),
+            "jump-to-next-for-me-in",
+        ))
 }
 
 fn render_chat_area(
@@ -772,9 +824,11 @@ fn render_chat_area(
         composer_access,
         offline_recovery,
         is_own_number,
+        chosen_messages,
         plugin_actions,
         away_from_latest,
         jump_count,
+        for_me_waiting,
         media,
         scheduled,
     } = props;
@@ -846,20 +900,31 @@ fn render_chat_area(
                 } else {
                     gpui::Pixels::default()
                 };
-                el.child(render_chat_header(
-                    chat,
-                    typing,
-                    availability,
-                    members,
-                    channel_subscribers,
-                    is_own_number,
-                    can_send,
-                    entity.clone(),
-                    plugin_actions,
-                    layout,
-                    media,
-                    cx,
-                ))
+                el.child(if chosen_messages > 0 {
+                    crate::app::message_actions::render_selection_header(
+                        entity.clone(),
+                        chosen_messages,
+                        layout,
+                        cx,
+                    )
+                    .into_any_element()
+                } else {
+                    render_chat_header(
+                        chat,
+                        typing,
+                        availability,
+                        members,
+                        channel_subscribers,
+                        is_own_number,
+                        can_send,
+                        entity.clone(),
+                        plugin_actions,
+                        layout,
+                        media,
+                        cx,
+                    )
+                    .into_any_element()
+                })
                 .when(
                     chat.pinned_messages
                         .iter()
@@ -918,6 +983,7 @@ fn render_chat_area(
                             // Keep row state scoped to this chat, but paint the cached
                             // timeline in full on the first frame, even on rapid switches.
                             let jump_entity = entity.clone();
+                            let for_me_entity = entity.clone();
                             div()
                                 .id(SharedString::from(format!("chat-in-{}", chat.jid)))
                                 .flex_1()
@@ -938,7 +1004,9 @@ fn render_chat_area(
                                     cx,
                                 ))
                                 // Scrolled up: a round button back to the newest
-                                // message, where WhatsApp keeps its own.
+                                // message. It stands in the gutter beside the
+                                // bubbles, so it covers neither the ticks nor
+                                // the reactions of the messages it floats over.
                                 .when(away_from_latest, |el| {
                                     let jump_tip = if jump_count > 0 {
                                         crate::tr!(jump_new_messages, jump_count)
@@ -948,11 +1016,12 @@ fn render_chat_area(
                                     el.child(
                                         div()
                                             .absolute()
-                                            .right(metrics.space_xl())
+                                            .right(metrics.space_xs())
                                             .bottom(metrics.space_lg() + overlap)
                                             .child(crate::motion::pop_in(
                                                 div()
                                                     .relative()
+                                                    .debug_selector(|| "jump-to-latest".into())
                                                     .child(
                                                         gpui_component::button::Button::new(
                                                             "jump-to-latest",
@@ -960,7 +1029,7 @@ fn render_chat_area(
                                                         .icon(gpui_component::IconName::ChevronDown)
                                                         .tooltip(jump_tip)
                                                         .rounded_full()
-                                                        .size(metrics.icon_button() * 1.15)
+                                                        .size(metrics.icon_button())
                                                         .shadow_md()
                                                         .on_click(move |_, _, cx| {
                                                             jump_entity.update(cx, |app, cx| {
@@ -971,6 +1040,9 @@ fn render_chat_area(
                                                     .when(jump_count > 0, |el| {
                                                         el.child(
                                                             div()
+                                                                .debug_selector(|| {
+                                                                    "jump-to-latest-count".into()
+                                                                })
                                                                 .absolute()
                                                                 .top(metrics.scaled(-4.))
                                                                 .right(metrics.scaled(-4.))
@@ -997,6 +1069,13 @@ fn render_chat_area(
                                                 "jump-to-latest-in",
                                             )),
                                     )
+                                })
+                                .when(away_from_latest && for_me_waiting, |el| {
+                                    el.child(render_for_me_button(
+                                        for_me_entity,
+                                        overlap,
+                                        metrics,
+                                    ))
                                 })
                         }))
                         .map(|el| {

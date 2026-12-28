@@ -54,6 +54,8 @@ pub struct Ticks {
     pub background: TickInks,
     pub sidebar: TickInks,
     pub list_active: TickInks,
+    /// On the dark backing over a photo or video.
+    pub picture: TickInks,
 }
 
 impl TickInks {
@@ -66,6 +68,10 @@ impl TickInks {
     }
 }
 
+/// How opaque the scrim behind a label or control on a picture is. Dense
+/// enough that light ink reads over a white one.
+pub const PICTURE_BACKING: f32 = 0.78;
+
 impl Ticks {
     fn resolve(palette: Palette, glass: Option<&material::Glass>) -> Self {
         let (sent_delivered, sent_ground) = match glass {
@@ -76,14 +82,21 @@ impl Ticks {
             delivered: palette.subtle_foreground,
             read: palette.read_tick(ground, palette.subtle_foreground),
         };
+        // A white picture is the hardest one for light ink.
+        let picture = Rgb(0xffffff).mix(palette.scrim, PICTURE_BACKING);
+        let sent_read = palette.read_tick(sent_ground, sent_delivered);
         Self {
             sent: TickInks {
                 delivered: sent_delivered,
-                read: palette.read_tick(sent_ground, sent_delivered),
+                read: sent_read,
             },
             background: off(palette.background),
             sidebar: off(palette.sidebar),
             list_active: off(palette.list_active),
+            picture: TickInks {
+                delivered: palette.on_scrim,
+                read: palette.picture_read_tick(sent_read, picture, palette.on_scrim),
+            },
         }
     }
 }
@@ -95,6 +108,8 @@ pub struct ProductTheme {
     pub glass: Option<material::Glass>,
     /// Delivered and read tick inks, precomputed for the grounds ticks use.
     pub ticks: Ticks,
+    /// Links and mentions on a sent bubble, precomputed like the ticks.
+    pub sent_link: Rgb,
     /// The scale in force: the base font the user asked for, fitted to the
     /// window. Everything drawn reads this one.
     pub metrics: Metrics,
@@ -170,6 +185,11 @@ impl ProductTheme {
             material::Glass::resolve(drawn.preset, drawn.palette, settings.wallpaper)
         };
         let ticks = Ticks::resolve(drawn.palette, glass.as_ref());
+        let sent_link = drawn.palette.sent_link(
+            glass
+                .as_ref()
+                .map_or(drawn.palette.message_sent, |glass| glass.sent_ground),
+        );
         Self {
             chosen_preset: settings.preset,
             chosen_palette: settings.palette,
@@ -182,6 +202,7 @@ impl ProductTheme {
             palette: drawn.palette,
             glass,
             ticks,
+            sent_link,
             preset: drawn.preset,
             favourites: settings.favourites,
             recent: settings.recent,
@@ -530,5 +551,49 @@ mod tests {
                 assert_eq!(cx.product().settings().palette, green, "nothing to save");
             }
         });
+    }
+
+    #[test]
+    fn the_time_over_a_picture_reads_on_any_picture() {
+        for preset in Preset::ALL {
+            let palette = preset.palette();
+            let ticks = Ticks::resolve(palette, None);
+            let inks = ticks.picture;
+            assert!(
+                inks.read.distance(inks.delivered) >= 80.0,
+                "{}: read {} and delivered {} look alike",
+                preset.id(),
+                inks.read,
+                inks.delivered
+            );
+            // The same colour as on the bubble above it, unless that is white.
+            let hue = |ink: Rgb| {
+                let ink: Hsla = rgb(ink.0).into();
+                (ink.s > 0.2).then_some(ink.h)
+            };
+            if ticks.sent.read.distance(inks.delivered) >= 80.0
+                && let (Some(bubble), Some(picture)) = (hue(ticks.sent.read), hue(inks.read))
+            {
+                let apart = (bubble - picture).abs();
+                assert!(
+                    apart.min(1.0 - apart) < 0.02,
+                    "{}: read is {} on a bubble and {} on a picture",
+                    preset.id(),
+                    ticks.sent.read,
+                    inks.read
+                );
+            }
+            for picture in [Rgb(0xffffff), Rgb(0x808080), Rgb(0)] {
+                let ground = picture.mix(palette.scrim, PICTURE_BACKING);
+                for ink in [inks.delivered, inks.read] {
+                    let ratio = ink.contrast(ground);
+                    assert!(
+                        ratio >= 4.5,
+                        "{}: {ink} over {picture} is {ratio:.2}:1",
+                        preset.id()
+                    );
+                }
+            }
+        }
     }
 }

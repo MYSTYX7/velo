@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 240" role="img" aria-labelledby="title desc">
+<title id="title">Velo on GitHub · 78 stars</title>
+<desc id="desc">Current stars added on December 20–27, 2026 UTC, respectively [9, 17, 22, 11, 3, 1, 3, 6]. Six earlier stars. December 27 partial.</desc>
+<rect width="840" height="240" rx="18" fill="#102a25"/>
+<g font-family="Segoe UI, sans-serif" fill="#f6fff9"><text x="30" y="48" font-size="19" font-weight="600">GitHub stars</text><text x="30" y="113" font-size="60" font-weight="700">78</text><text x="30" y="151" font-size="16" fill="#9ddac4">6 before Dec 20</text><text x="30" y="176" font-size="16" fill="#9ddac4">72 since Dec 20</text><text x="30" y="214" font-size="14" fill="#bececa">27 Dec 2026 · UTC</text><g text-anchor="middle">
+<rect x="238" y="127" width="42" height="54" rx="3" fill="#61ba9d"/><text x="259" y="117" font-size="17">9</text><text x="259" y="212" font-size="15" fill="#ccded7">Dec 20</text>
+<rect x="312" y="79" width="42" height="102" rx="3" fill="#61ba9d"/><text x="333" y="69" font-size="17">17</text><text x="333" y="212" font-size="15" fill="#ccded7">Dec 21</text>
+<rect x="386" y="49" width="42" height="132" rx="3" fill="#40e29b"/><text x="407" y="39" font-size="17">22</text><text x="407" y="212" font-size="15" fill="#ccded7">Dec 22</text>
+<rect x="460" y="115" width="42" height="66" rx="3" fill="#61ba9d"/><text x="481" y="105" font-size="17">11</text><text x="481" y="212" font-size="15" fill="#ccded7">Dec 23</text>
+<rect x="534" y="163" width="42" height="18" rx="3" fill="#61ba9d"/><text x="555" y="153" font-size="17">3</text><text x="555" y="212" font-size="15" fill="#ccded7">Dec 24</text>
+<rect x="608" y="175" width="42" height="6" rx="3" fill="#61ba9d"/><text x="629" y="165" font-size="17">1</text><text x="629" y="212" font-size="15" fill="#ccded7">Dec 25</text>
+<rect x="682" y="163" width="42" height="18" rx="3" fill="#61ba9d"/><text x="703" y="153" font-size="17">3</text><text x="703" y="212" font-size="15" fill="#ccded7">Dec 26</text>
+<rect x="756" y="145" width="42" height="36" rx="3" fill="#61ba9d"/><text x="777" y="135" font-size="17">6</text><text x="777" y="212" font-size="15" fill="#ccded7">Dec 27</text>
+</g></g></svg>

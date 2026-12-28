@@ -11,6 +11,7 @@ mod command_button;
 mod conversation_search;
 mod emoji_art;
 pub(crate) mod emoji_grid;
+mod emoji_only;
 mod empty_state;
 pub mod file_badge;
 pub mod files_view;
@@ -29,6 +30,7 @@ pub mod plugin_ui;
 mod quoted_line;
 mod rich_text;
 pub(crate) mod rich_text_selection;
+pub(crate) mod run_pictures;
 mod status;
 mod status_ticks;
 pub mod sticker_import;
@@ -57,9 +59,10 @@ pub(crate) use paste_preview::{PastePreviewProps, PreviewFile, render_paste_prev
 pub use plugin_ui::PluginContext;
 pub(crate) use rich_text::render_message_segment;
 pub use rich_text::{BubbleText, render_rich_text};
+pub(crate) use run_pictures::RunPictures;
 pub use status::{
     StatusListProps, StatusSelection, StatusViewProps, render_status_list, render_status_view,
 };
-pub use status_ticks::{bubble_status_ticks, status_ticks};
+pub use status_ticks::{bubble_status_ticks, picture_status_ticks, status_ticks};
 #[cfg(not(target_family = "wasm"))]
 pub use window_bar::render_window_bar;

@@ -56,6 +56,31 @@ pub(super) fn glyph_index(text: &str) -> Option<usize> {
     .copied()
 }
 
+/// As [`glyph_index`], whichever way the sender's keyboard wrote the marks
+/// that ask for a picture: "❤" and "❤\u{fe0f}" are the same heart.
+pub(super) fn glyph_index_in_any_style(text: &str) -> Option<usize> {
+    const PICTURE: char = '\u{fe0f}';
+    glyph_index(text).or_else(|| {
+        let bare = text.replace(PICTURE, "");
+        glyph_index(&bare)
+            .or_else(|| {
+                let first = bare.chars().next()?;
+                let (first, rest) = bare.split_at(first.len_utf8());
+                glyph_index(&format!("{first}{PICTURE}{rest}"))
+            })
+            .or_else(|| {
+                // A joined emoji may have the mark in several places.
+                bare.contains('\u{200d}').then_some(())?;
+                catalog().iter().position(|item| {
+                    item.emoji
+                        .chars()
+                        .filter(|c| *c != PICTURE)
+                        .eq(bare.chars())
+                })
+            })
+    })
+}
+
 // Group boundaries in the bundled Unicode keyboard order.
 const GROUPS: [(&str, &str, usize); 12] = [
     ("All", "All", 0),

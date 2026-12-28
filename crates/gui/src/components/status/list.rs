@@ -590,8 +590,6 @@ fn render_author_row(
         .h(layout.chat_item_height())
         .flex()
         .items_center()
-        .justify_start()
-        .gap(metrics.space_lg())
         .px(metrics.chat_row_padding_x())
         .rounded(metrics.radius_lg())
         .when(is_selected, |el| el.bg(ground))
@@ -599,38 +597,50 @@ fn render_author_row(
         .on_click(move |_, _window, cx| {
             entity.update(cx, |app, cx| app.open_status(jid.clone(), cx));
         })
-        .child(status_ring(
-            &author.jid,
-            &author.name,
-            picture,
-            avatar,
-            author.count(),
-            // A muted contact is not something to come back to: their row
-            // shows no unwatched ring even when the update is unread.
-            if muted { 0 } else { author.unseen },
-            ground,
-            thumbnail,
-            cx,
-        ))
+        // One child, because a `Button` spaces its own children: a gap set on
+        // the button never reached them, and these rows stood tighter than
+        // the chat rows they sit beside.
         .child(
-            parts::detail_stack()
-                .gap(metrics.space_xs())
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(metrics.space_lg())
+                .child(status_ring(
+                    &author.jid,
+                    &author.name,
+                    picture,
+                    avatar,
+                    author.count(),
+                    // A muted contact is not something to come back to: their
+                    // row shows no unwatched ring even when the update is
+                    // unread.
+                    if muted { 0 } else { author.unseen },
+                    ground,
+                    thumbnail,
+                    cx,
+                ))
                 .child(
-                    parts::one_line()
-                        .text_size(metrics.text_body())
-                        .text_color(cx.theme().foreground)
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(name),
-                )
-                .child(
-                    parts::one_line()
-                        .text_size(metrics.text_small())
-                        .text_color(if !muted && author.has_unseen() {
-                            cx.theme().primary
-                        } else {
-                            parts::subtle(cx)
-                        })
-                        .child(subtitle),
+                    parts::detail_stack()
+                        .gap(metrics.space_xs())
+                        .child(
+                            parts::one_line()
+                                .text_size(metrics.text_body())
+                                .text_color(cx.theme().foreground)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(name),
+                        )
+                        .child(
+                            parts::one_line()
+                                .text_size(metrics.text_small())
+                                .text_color(if !muted && author.has_unseen() {
+                                    cx.theme().primary
+                                } else {
+                                    parts::subtle(cx)
+                                })
+                                .child(subtitle),
+                        ),
                 ),
         )
         // A muted contact's updates are still watchable, so the row opens

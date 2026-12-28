@@ -6,6 +6,7 @@
 //! joins anything.
 
 use super::*;
+use crate::components::parts;
 use gpui_component::ActiveTheme as _;
 use gpui_component::Disableable as _;
 use gpui_component::FocusTrapElement as _;
@@ -108,13 +109,13 @@ impl WhatsAppApp {
         if invite.is_channel() {
             let answer = client.preview_channel_invite(code);
             cx.spawn(async move |entity, cx| {
-                let result = answer.await;
+                let result = crate::platform::with_timeout(answer, std::time::Duration::from_secs(45)).await;
                 let _ = entity.update(cx, |app, cx| {
                     if app.invite_generation != generation {
                         return;
                     }
                     match result {
-                        Ok(Ok(preview)) => {
+                        Some(Ok(Ok(preview))) => {
                             if let Some(prompt) = app.invite_prompt.as_mut() {
                                 prompt.jid = Some(preview.jid);
                                 prompt.name = preview.name;
@@ -123,12 +124,12 @@ impl WhatsAppApp {
                                 prompt.already_joined = preview.is_subscribed;
                             }
                         }
-                        Ok(Err(error)) => {
+                        Some(Ok(Err(_))) => {
                             if let Some(prompt) = app.invite_prompt.as_mut() {
-                                prompt.error = Some(error);
+                                prompt.error = Some("Could not load this invite. Check the link and your connection.".into());
                             }
                         }
-                        Err(_) => {
+                        Some(Err(_)) | None => {
                             if let Some(prompt) = app.invite_prompt.as_mut() {
                                 prompt.error = Some("Failed to load invite preview".to_string());
                             }
@@ -141,13 +142,13 @@ impl WhatsAppApp {
         } else {
             let answer = client.preview_group_invite(code);
             cx.spawn(async move |entity, cx| {
-                let result = answer.await;
+                let result = crate::platform::with_timeout(answer, std::time::Duration::from_secs(45)).await;
                 let _ = entity.update(cx, |app, cx| {
                     if app.invite_generation != generation {
                         return;
                     }
                     match result {
-                        Ok(Ok(preview)) => {
+                        Some(Ok(Ok(preview))) => {
                             if let Some(prompt) = app.invite_prompt.as_mut() {
                                 prompt.jid = Some(preview.jid);
                                 prompt.name = preview.name;
@@ -156,12 +157,12 @@ impl WhatsAppApp {
                                 prompt.already_joined = preview.is_member;
                             }
                         }
-                        Ok(Err(error)) => {
+                        Some(Ok(Err(_))) => {
                             if let Some(prompt) = app.invite_prompt.as_mut() {
-                                prompt.error = Some(error);
+                                prompt.error = Some("Could not load this invite. Check the link and your connection.".into());
                             }
                         }
-                        Err(_) => {
+                        Some(Err(_)) | None => {
                             if let Some(prompt) = app.invite_prompt.as_mut() {
                                 prompt.error = Some("Failed to load invite preview".to_string());
                             }
@@ -175,18 +176,12 @@ impl WhatsAppApp {
         cx.notify();
     }
 
-    /// Links the operating system handed to the running app (macOS
-    /// Apple Events): drain the queue into the same prompt a click
-    /// opens. Away from macOS the queue never fills.
+    /// Sleep until an OS link arrives, including a link queued at startup.
     pub(super) fn pump_queued_links(&mut self, cx: &mut Context<Self>) {
         let entity = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
             loop {
-                crate::platform::sleep(std::time::Duration::from_millis(700)).await;
-                let urls = crate::platform::take_queued_links();
-                if urls.is_empty() {
-                    continue;
-                }
+                let invite = crate::platform::next_invite().await;
                 let alive = cx.update(|cx| {
                     let window = entity
                         .update(cx, |app, _| app.notification_window)
@@ -196,11 +191,9 @@ impl WhatsAppApp {
                     };
                     let _ = window.update(cx, |_, window, cx| {
                         window.activate_window();
-                        for url in &urls {
-                            let _ = entity.update(cx, |app, cx| {
-                                app.open_link_url(url, window, cx);
-                            });
-                        }
+                        let _ = entity.update(cx, |app, cx| {
+                            app.begin_invite_prompt(invite, window, cx);
+                        });
                     });
                     true
                 });
@@ -272,11 +265,8 @@ impl WhatsAppApp {
         };
         let handle = window.window_handle();
         cx.spawn(async move |entity, cx| {
-            let result = if is_channel {
-                Some(answer.await)
-            } else {
-                crate::platform::with_timeout(answer, std::time::Duration::from_secs(30)).await
-            };
+            let result =
+                crate::platform::with_timeout(answer, std::time::Duration::from_secs(30)).await;
             let _ = handle.update(cx, |_, window, cx| {
                 let _ = entity.update(cx, |app, cx| {
                     if app.invite_generation != generation {
@@ -287,18 +277,12 @@ impl WhatsAppApp {
                         failure => {
                             if let Some(prompt) = app.invite_prompt.as_mut() {
                                 prompt.joining = false;
-                                prompt.error = Some(match failure {
-                                    Some(Ok(Err(reason))) if !is_channel => {
-                                        format!("Could not join: {reason}")
-                                    }
-                                    None => {
-                                        "Join not confirmed. Reopen the invite to check membership."
-                                            .to_string()
-                                    }
-                                    Some(Err(_)) => {
-                                        "Connection lost. Please try again.".to_string()
-                                    }
-                                    _ => "This invite link is invalid or has expired.".to_string(),
+                                prompt.error = Some(if matches!(failure, Some(Ok(Err(_)))) {
+                                    "Could not join. Check the invite and your connection.".into()
+                                } else {
+                                    prompt.jid = None;
+                                    "Join not confirmed. Reopen the invite to check membership."
+                                        .into()
                                 });
                             }
                             cx.notify();
@@ -440,37 +424,11 @@ pub(super) fn render_invite_prompt(
     let can_confirm = prompt.loaded() && !prompt.joining;
     let cancel = app.clone();
     let confirm_app = app.clone();
-    div()
-        .id("invite-prompt-modal")
+    parts::dialog_cover("invite-prompt-modal", focus, cx)
         .debug_selector(|| "invite-prompt-modal".into())
-        .track_focus(focus)
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(metrics.space_xxl())
-        .bg(crate::components::parts::scrim(cx).opacity(0.6))
-        .on_scroll(|_, _, cx| cx.stop_propagation())
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(crate::motion::pop_in(
-            div()
-                .w_full()
-                .max_w(metrics.bubble_max_width())
-                .p(metrics.space_xxl())
-                .rounded(metrics.radius_xl())
-                .bg(cx.theme().popover)
-                .shadow_lg()
-                .flex()
-                .flex_col()
-                .gap(metrics.space_lg())
-                .child(
-                    div()
-                        .text_size(metrics.text_heading())
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(cx.theme().foreground)
-                        .child(title),
-                )
+            parts::dialog_card(cx)
+                .child(parts::dialog_title(title, cx))
                 .child(
                     div()
                         .text_size(metrics.text_body())
@@ -478,11 +436,7 @@ pub(super) fn render_invite_prompt(
                         .child(body),
                 )
                 .child(
-                    div()
-                        .pt(metrics.space_md())
-                        .flex()
-                        .justify_end()
-                        .gap(metrics.space_md())
+                    parts::dialog_actions(cx)
                         .child(
                             Button::new("invite-prompt-cancel")
                                 .label(crate::tr!(Cancel))

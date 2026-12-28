@@ -274,7 +274,7 @@ impl WhatsAppApp {
         else {
             return;
         };
-        self.jump_to_message(&target, cx);
+        self.point_out_message(&target, cx);
         cx.notify();
     }
 
@@ -420,6 +420,7 @@ impl WhatsAppApp {
         if self.close_message_menu(window, cx)
             || self.close_reaction_picker(window, cx)
             || self.cancel_message_delete(cx)
+            || self.cancel_forward_picker(cx)
             || self.cancel_selection(cx)
             || self.close_message_info(cx)
             || self.close_reactors(cx)
@@ -434,7 +435,6 @@ impl WhatsAppApp {
             || self.cancel_account_confirmation(cx)
             || self.cancel_account_rename(cx)
             || self.cancel_invite_prompt(cx)
-            || self.cancel_forward_picker(cx)
         {
             return;
         }

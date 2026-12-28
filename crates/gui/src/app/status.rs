@@ -374,6 +374,8 @@ impl WhatsAppApp {
         // not touch the player, so a video left this way went on playing.
         let leaving = self.shown_status_message_id();
         self.status_pane.open(author);
+        // Selecting another author may leave the same viewer mounted.
+        self.keyboard_owner = None;
         self.navigate_to_chat();
         self.shown_status_changed(leaving, cx);
         cx.notify();

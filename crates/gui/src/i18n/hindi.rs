@@ -91,6 +91,8 @@ hindi_catalog! {
     GalleryAll => "सभी थीम";
     GalleryDark => "डार्क";
     GalleryLight => "लाइट";
+    FavouriteStickersHint => "चैट में किसी स्टिकर को स्टार करें और उसे यहाँ पाएँ।";
+    RecentStickersHint => "आपकी चैट के स्टिकर हाल ही के सेक्शन में दिखते हैं।";
     GalleryFavourites => "पसंदीदा";
     GalleryRecent => "हाल की";
     GalleryStar => "☆ पसंदीदा में जोड़ें";
@@ -212,11 +214,11 @@ hindi_catalog! {
     QuickDocument => "दस्तावेज़ जोड़ें";
     QuickPalette => "कमांड पैलेट";
     NewsTitle => "Velo में नया क्या है";
-    NewsDocument => "ग्रुप में किसी का उल्लेख करने के लिए @ लिखें, या सबके लिए @all।";
-    NewsSave => "अरबी, हिब्रू और दाएँ से बाएँ लिखे संदेश सही क्रम में दिखते हैं।";
-    NewsGroup => "ऑडियो में रुकावट आने पर भी माइक्रोफ़ोन चालू रहता है, और आवाज़ न आने पर Velo बताता है।";
-    NewsTheme => "कॉल के दौरान एक ही पंक्ति के बटनों से माइक्रोफ़ोन और स्पीकर चुनें।";
-    NewsChat => "ग्रुप और चैनल के आमंत्रण लिंक Velo में खोलें।";
+    NewsDocument => "टाइप करने के बजाय बोलें। आपके शब्द आपके अपने कंप्यूटर पर टेक्स्ट बन जाते हैं।";
+    NewsSave => "साथ भेजी गई तस्वीरें एक एल्बम में दिखती हैं। लिंक और लोकेशन का प्रीव्यू दिखता है।";
+    NewsGroup => "देखें किसने रिएक्ट किया, किसने पोल में वोट दिया और किसने आपका संदेश देखा।";
+    NewsTheme => "डूडल वॉलपेपर, पारदर्शी विंडो या अपने कंप्यूटर का एक्सेंट रंग चुनें।";
+    NewsChat => "जवाब देने के लिए संदेश के बगल में डबल-क्लिक करें।";
     NewsContinue => "जारी रखें";
     KeepInVelo => "Velo में डाउनलोड करें";
     SaveToDownloads => "डाउनलोड";
@@ -396,6 +398,7 @@ hindi_catalog! {
     Unpin => "पिन हटाएँ";
     Select => "चुनें";
     ConfirmDeletionOfThisMessage => "यह संदेश हटाएँ?";
+    ConfirmDeletionOfTheseMessages => "ये संदेश हटाएँ?";
     SendAgain => "फिर से भेजें";
     Message => "संदेश";
     Settings => "सेटिंग्स";
@@ -406,6 +409,7 @@ hindi_catalog! {
     ClearSearch => "खोज साफ़ करें";
     NothingUnread => "कुछ भी अनपढ़ा नहीं";
     OneUnreadMessage => "1 अपठित संदेश";
+    JumpToNextForMe => "आपके लिए अगले संदेश पर जाएँ";
     JumpToLatest => "नवीनतम संदेश पर जाएँ";
     Personal => "निजी";
     NoPersonalChats => "कोई निजी चैट नहीं";
@@ -423,6 +427,7 @@ hindi_catalog! {
     NothingHereUnderTheCurrentFilter => "इस फ़िल्टर में यहाँ कुछ नहीं है।";
     ShowAllChats => "सारी चैट दिखाएँ";
     NoChannelsYet => "अभी कोई चैनल नहीं";
+    ChannelsYouFollowAppearHere => "आप जिन चैनलों को फ़ॉलो करते हैं, वे यहाँ दिखते हैं।";
     NoCommunitiesYet => "अभी कोई कम्युनिटी नहीं";
     NoChatsYet => "अभी कोई चैट नहीं";
     ConversationsAppearHereOnceYourPhoneFinishesSyncing => "फ़ोन से सिंक पूरा होते ही बातचीत यहाँ दिखेंगी।";
@@ -578,6 +583,7 @@ hindi_catalog! {
     Sat => "शनि";
     Sun => "रवि";
     SearchChats => "चैट खोजें";
+    SearchChannels => "चैनल खोजें";
     PrivacyGuidance => "संदेश एंड-टू-एंड एन्क्रिप्टेड हैं। कुंजियाँ इसी डिवाइस में रहती हैं और कभी बाहर नहीं जातीं।";
     CacheGuidance => "कैश साफ़ करने से कोई संदेश नहीं मिटता। जो भी फिर खोलेंगे, वह फिर से डाउनलोड होगा।";
     ThisDevice => "यह डिवाइस";

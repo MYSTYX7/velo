@@ -5,9 +5,16 @@
 //! VELO_REVIEW_ACCOUNTS shows two accounts, or =all, settings, rename or remove.
 //! VELO_REVIEW_CARDS ends the first chat with "place", "link", or that many
 //! photos of an album.
+//! VELO_REVIEW_LINK_PICTURES gives the links of "link" their larger pictures.
 //! VELO_REVIEW_DEVICES marks what messages were sent from: `group`, `direct`,
 //! `info` for Message info, or with VELO_REVIEW_LABS the switch itself.
+//! VELO_REVIEW_CHAT=mentions shows tags of long names, sent and received.
+//! VELO_REVIEW_PHOTOS=1 and =2 show photos and videos in every kind of bubble
+//! side by side: 1 has the ordinary messages, 2 loading, failure and controls.
+//! VELO_REVIEW_MENTIONS=1 puts the "@" mark on the two chats with unread
+//! messages, and in the open chat shows the "@" button once scrolled up.
 use super::*;
+use crate::components::{BubbleText, message_bubble::BubbleProps};
 use crate::theme::{self, Preset, ThemeSettings};
 use gpui::{Bounds, WindowBounds, WindowOptions, px, size};
 
@@ -122,6 +129,34 @@ fn review_images() -> Vec<Arc<Vec<u8>>> {
             Arc::new(bytes)
         })
         .collect()
+}
+
+/// Something that looks like a photo, unlike the gradients above.
+fn review_photo() -> Arc<Vec<u8>> {
+    Arc::new(include_bytes!("../../assets/wallpapers/golden-coast.jpg").to_vec())
+}
+
+/// Snow under a pale sky: the hardest ground for what is drawn on a picture.
+fn review_snow() -> Arc<Vec<u8>> {
+    use image::ImageEncoder as _;
+    let pixels = image::RgbImage::from_fn(800, 500, |x, y| {
+        let (x, y) = (x as f32, y as f32);
+        let far = 230. + (x / 90.).sin() * 26. + (x / 37.).sin() * 9.;
+        let near = 350. + (x / 160. + 2.).sin() * 40.;
+        let shade = if y > near {
+            [255, 255, 255]
+        } else if y > far {
+            [214, 224, 236]
+        } else {
+            [238, 243, 248]
+        };
+        image::Rgb(shade)
+    });
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut bytes)
+        .write_image(pixels.as_raw(), 800, 500, image::ExtendedColorType::Rgb8)
+        .expect("fixture JPEG");
+    Arc::new(bytes)
 }
 
 fn seed_chats(app: &mut WhatsAppApp) {
@@ -297,7 +332,12 @@ fn seed_chats(app: &mut WhatsAppApp) {
         if i == 0
             && let Ok(mode) = std::env::var("VELO_REVIEW_CARDS")
         {
-            for msg in card_messages(&mode, &jid) {
+            for mut msg in card_messages(&mode, &jid) {
+                if std::env::var_os("VELO_REVIEW_LINK_PICTURES").is_some()
+                    && let Some(preview) = &mut msg.link_preview
+                {
+                    app.review_link_picture(preview);
+                }
                 chat.add_message(msg);
             }
         }
@@ -315,6 +355,17 @@ fn seed_chats(app: &mut WhatsAppApp) {
             );
         }
         chat.unread_count = if i == 1 || i == 4 { 2 } else { 0 };
+        if std::env::var_os("VELO_REVIEW_MENTIONS").is_some() {
+            if chat.unread_count > 0 {
+                chat.is_group = true;
+                chat.unread_for_me = true;
+            }
+            if i == 0 {
+                for message in chat.messages.iter_mut().filter(|m| !m.is_from_me).take(2) {
+                    message.for_me = Some(velo_core::ForMe::Mention);
+                }
+            }
+        }
         app.chats.push(Arc::new(chat));
     }
 }
@@ -684,6 +735,15 @@ fn review_chat_polish(
                 }
             }
         }
+        "mentions" => {
+            seed_mentions_review_chat(app);
+            app.select_chat(
+                "review-mentions@g.us".into(),
+                ChatOpen::ToCompose,
+                window,
+                cx,
+            );
+        }
         "poll" | "poll-votes" => {
             seed_poll_review_chat(app);
             app.select_chat("review-poll@g.us".into(), ChatOpen::ToCompose, window, cx);
@@ -691,12 +751,70 @@ fn review_chat_polish(
                 app.open_poll_votes("review-poll@g.us", "review-poll-several", cx);
             }
         }
-        "runs" | "runs-media" => {
-            seed_runs_review_chat(app, mode == "runs-media");
+        "runs" | "runs-media" | "emoji" | "emoji-marks" => {
+            seed_runs_review_chat(app, mode);
             app.select_chat("review-runs@g.us".into(), ChatOpen::ToCompose, window, cx);
         }
         _ => {}
     }
+}
+
+/// Tags of a two-word and a three-word name in a received message, a sent one
+/// and a caption, and a word after an `@` that tags nobody.
+fn seed_mentions_review_chat(app: &mut WhatsAppApp) {
+    let jid = "review-mentions@g.us";
+    let mut group = Chat::new(jid.into());
+    group.is_group = true;
+    group.name = "Weekend walks".into();
+    let now = wacore::time::now_utc();
+    let people = [("9990001", "Leela Raman"), ("9990002", "Ana Maria Lima")];
+    let rows = [
+        (
+            "Mira",
+            "Is @9990001 coming too? @9990002 has the *big* tent.",
+        ),
+        ("", "@9990002 and @9990001: we leave from the station."),
+        ("Kai", "See you @noon, nobody is tagged here."),
+        ("Kai", "The view @9990002 told us about"),
+    ];
+    let last = rows.len() - 1;
+    for (i, (name, body)) in rows.into_iter().enumerate() {
+        let id = format!("review-mentions-{i}");
+        let tagged: Vec<_> = people
+            .iter()
+            .copied()
+            .filter(|(user, _)| body.contains(&format!("@{user}")))
+            .collect();
+        let named = velo_core::name_mentions(body, &tagged, false, false);
+        let mut msg = if name.is_empty() {
+            ChatMessage::new_outgoing(id, named.text)
+        } else {
+            let sender = format!("{}@example.invalid", name.to_lowercase());
+            ChatMessage::new_incoming(id, sender, named.text)
+        };
+        msg.mentions = named.mentions;
+        if name.is_empty() {
+            msg.status = velo_core::MessageStatus::Read;
+        } else {
+            msg.sender_name = Some(name.into());
+        }
+        if i == last {
+            let mut photo = velo_core::MediaContent::image(
+                Arc::new(include_bytes!("../../assets/wallpapers/alpine-dawn.jpg").to_vec()),
+                "image/jpeg".into(),
+                false,
+            );
+            photo.width = Some(1600);
+            photo.height = Some(1000);
+            photo.caption = Some(msg.content.clone());
+            msg.is_text = false;
+            msg.media = Some(photo);
+        }
+        msg.timestamp = now - chrono::TimeDelta::minutes(10 - i as i64);
+        group.messages.push(msg);
+    }
+    app.chats.push(Arc::new(group));
+    app.invalidate_chat_cache();
 }
 
 /// Three polls: one choice with our vote in it, several choices with enough
@@ -800,18 +918,20 @@ fn seed_poll_review_chat(app: &mut WhatsAppApp) {
 
 /// Runs of three and more on both sides. The rows carry the addresses real
 /// ones do: ours before and after the store has them, and a member writing
-/// from two devices.
-fn seed_runs_review_chat(app: &mut WhatsAppApp, media: bool) {
+/// from two devices. "emoji" has messages of nothing but emoji inside such
+/// runs, "emoji-marks" what else can be on them.
+fn seed_runs_review_chat(app: &mut WhatsAppApp, mode: &str) {
     use velo_core::{CallOutcome, CallRecord, MediaContent, SystemNotice};
     let jid = "review-runs@g.us";
     let mut group = Chat::new(jid.into());
     group.is_group = true;
     group.name = "Studio collective".into();
-    let picture = review_images().swap_remove(3);
+    let picture = review_photo();
     let photo = || {
         MediaContent::image(picture.clone(), "image/jpeg".into(), false)
-            .with_size(Some(320), Some(180))
+            .with_size(Some(1586), Some(992))
     };
+    let tall = || photo().with_size(Some(180), Some(390));
     let sticker = || MediaContent::sticker(picture.clone(), "image/jpeg".into(), false, false);
     let file = || MediaContent::document("application/pdf".into(), Some("Floor plan.pdf".into()));
     let voice = || {
@@ -828,19 +948,42 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, media: bool) {
     const KAI: &str = "sample2@example.invalid";
     const ME: &str = "Me";
     const ME_STORED: &str = "sample0:3@example.invalid";
-    let rows: Vec<(&str, &str, Option<MediaContent>)> = if media {
-        vec![
+    let rows: Vec<(&str, &str, Option<MediaContent>)> = match mode {
+        "emoji" => vec![
+            (MIRA, "The prints are up!", None),
+            (MIRA_LAPTOP, "😍", None),
+            (MIRA, "Come and see", None),
+            (KAI, "🎉🎉", None),
+            (ME_STORED, "On my way", None),
+            (ME, "👍🏽", None),
+            (ME, "👨\u{200d}👩\u{200d}👧🇮🇳1\u{fe0f}\u{20e3}", None),
+            (ME, "Save me a seat", None),
+        ],
+        "emoji-marks" => vec![
+            (MIRA, "❤", None),
+            (MIRA, "Lunch?", None),
+            (KAI, "😋", None),
+            (KAI, "😂😂😂😂", None),
+            (ME, "🔥", None),
+            (ME, "😅😅", None),
+            (ME, "1", None),
+        ],
+        "runs-media" => vec![
             (MIRA, "", Some(photo())),
-            (MIRA_LAPTOP, "The west wall", Some(photo())),
+            (
+                MIRA_LAPTOP,
+                "The west wall, before the lights went up and the last two frames were moved",
+                Some(photo()),
+            ),
             (MIRA, "", Some(file())),
+            (MIRA_LAPTOP, "And the tall one by the stairs", Some(tall())),
             (ME_STORED, "", Some(voice())),
             (ME, "", Some(photo())),
             (ME, "", Some(file())),
             (ME, "", Some(sticker())),
             (ME, "Done", None),
-        ]
-    } else {
-        vec![
+        ],
+        _ => vec![
             (MIRA, "How is it going?", None),
             (
                 MIRA_LAPTOP,
@@ -853,11 +996,13 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, media: bool) {
             (ME_STORED, "Around four would be perfect.", None),
             (ME, "reply", None),
             (ME, "I'll bring the tripod", None),
+            (ME, "The map: https://example.invalid/studio/map", None),
             (ME, "Ok", None),
             (KAI, "call", None),
             (KAI, "Sorry, wrong button", None),
             (KAI, "See you at four", None),
-        ]
+            (MIRA_LAPTOP, "business", None),
+        ],
     };
     let now = wacore::time::now_utc();
     for (i, (sender, body, media)) in rows.into_iter().enumerate() {
@@ -888,9 +1033,41 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, media: bool) {
                     kind: None,
                 });
             }
+            "business" => {
+                msg.content = "The prints are packed and at the front desk.".into();
+                msg.business = Some(velo_core::BusinessContent {
+                    kind: velo_core::BusinessKind::Template,
+                    header: "Your order is ready".into(),
+                    body: msg.content.clone(),
+                    footer: "Studio Eight".into(),
+                    buttons: vec![velo_core::BusinessButton {
+                        label: "Track order".into(),
+                        action: velo_core::BusinessAction::OpenLink,
+                    }],
+                    notice: None,
+                });
+            }
             "I'll bring the tripod" => {
                 msg.reactions.insert("👍".into(), vec![MIRA.into()]);
             }
+            "❤" => {
+                msg.reactions.insert("🙏".into(), vec![KAI.into()]);
+            }
+            "😋" => {
+                msg.quoted = Some(velo_core::QuotedMessage {
+                    message_id: "review-runs-1".into(),
+                    sender: MIRA.into(),
+                    sender_name: "Mira".into(),
+                    preview: "Lunch?".into(),
+                    kind: None,
+                });
+            }
+            "🔥" => {
+                msg.edited = true;
+                msg.reactions
+                    .insert("😂".into(), vec![MIRA.into(), KAI.into()]);
+            }
+            "😅😅" => msg.status = velo_core::MessageStatus::Failed,
             _ => {}
         }
         group.messages.push(msg);
@@ -1221,6 +1398,10 @@ fn synthetic_desktop() {
                 return cx.new(|cx| gpui_component::Root::new(grid, window, cx));
             }
             let app = cx.new(WhatsAppApp::new);
+            if let Ok(page) = std::env::var("VELO_REVIEW_PHOTOS") {
+                let sheet = cx.new(|_| PhotoSheet::new(app, &page));
+                return cx.new(|cx| gpui_component::Root::new(sheet, window, cx));
+            }
             app.update(cx, |app, cx| {
                 app.account_window = Some(window.window_handle());
                 if std::env::var_os("VELO_REVIEW_ACCOUNTS").is_some() {
@@ -1331,6 +1512,15 @@ fn synthetic_desktop() {
                     window,
                     cx,
                 );
+                if std::env::var_os("VELO_REVIEW_MENTIONS").is_some() {
+                    app.for_me_waiting = app
+                        .selected_chat_data()
+                        .into_iter()
+                        .flat_map(|chat| chat.messages.iter())
+                        .filter(|message| message.for_me.is_some())
+                        .map(|message| message.id.clone())
+                        .collect();
+                }
                 if let Ok(mode) = std::env::var("VELO_REVIEW_CHAT") {
                     review_chat_polish(app, window, cx, &mode);
                 }
@@ -1623,6 +1813,261 @@ fn sample_switches(
         }
         sample_switches(window, app, samples, scroll);
     });
+}
+
+/// Photos and videos in every kind of bubble, in columns that are each as
+/// narrow as a phone. The bubbles are the timeline's own.
+struct PhotoSheet {
+    app: Entity<WhatsAppApp>,
+    columns: Vec<Vec<PhotoRow>>,
+}
+
+struct PhotoRow {
+    message: Arc<ChatMessage>,
+    picture: Option<RetainedImage>,
+    is_group: bool,
+    adjust: fn(&mut BubbleProps),
+}
+
+impl PhotoSheet {
+    fn new(app: Entity<WhatsAppApp>, page: &str) -> Self {
+        use velo_core::{BusinessContent, BusinessKind, MediaContent, MessageStatus};
+        const MIRA: &str = "sample1@example.invalid";
+        const KAI: &str = "sample2@example.invalid";
+        const ME: &str = "Me";
+        const LONG: &str =
+            "The bay just before the lights went up, from the path behind the studio";
+        const RTL: &str = "الخليج قبل الغروب بقليل";
+
+        let (coast, snow) = (review_photo(), review_snow());
+        let photo = |width, height| {
+            MediaContent::image(coast.clone(), "image/jpeg".into(), false)
+                .with_size(Some(width), Some(height))
+        };
+        let bright = || {
+            MediaContent::image(snow.clone(), "image/jpeg".into(), false)
+                .with_size(Some(800), Some(500))
+        };
+        let video =
+            || MediaContent::video(coast.clone(), Some(75)).with_size(Some(1600), Some(900));
+        let remote = |mut media: MediaContent, preview: bool| {
+            media.downloadable = Some(velo_core::DownloadableMedia {
+                direct_path: "/synthetic".into(),
+                media_key: vec![],
+                file_enc_sha256: vec![],
+                file_sha256: vec![],
+                static_url: None,
+                is_thumbnail: false,
+                file_length: 2_457_600,
+                mime_type: media.mime_type.clone(),
+                duration_secs: None,
+                download_type: wacore::download::MediaType::Image,
+            });
+            media.data_is_preview = preview;
+            if !preview {
+                media.data = Arc::new(vec![]);
+            }
+            media
+        };
+        let mut count = 0;
+        let mut row = |sender: &str, text: &str, media: Option<MediaContent>| {
+            count += 1;
+            let id = format!("photo-{count}");
+            let mut message = ChatMessage::new_incoming(id, sender.into(), text.into());
+            message.is_from_me = sender == ME;
+            message.status = MessageStatus::Read;
+            message.sender_name = Some(if sender == KAI { "Kai" } else { "Mira" }.into());
+            let picture = media
+                .as_ref()
+                .filter(|media| !media.data.is_empty())
+                .map(|media| {
+                    RetainedImage::new(gpui::Image::from_bytes(
+                        gpui::ImageFormat::Jpeg,
+                        media.data.to_vec(),
+                    ))
+                });
+            message.media = media;
+            PhotoRow {
+                message: Arc::new(message),
+                picture,
+                is_group: false,
+                adjust: |_| {},
+            }
+        };
+        let edit = |row: &mut PhotoRow, change: &dyn Fn(&mut ChatMessage)| {
+            change(Arc::make_mut(&mut row.message));
+        };
+        let quote = |message: &mut ChatMessage| {
+            message.quoted = Some(velo_core::QuotedMessage {
+                message_id: "photo-1".into(),
+                sender: MIRA.into(),
+                sender_name: "Mira".into(),
+                preview: "Which one shall we print for the entrance?".into(),
+                kind: None,
+            });
+        };
+
+        let columns = if page == "2" {
+            let mut loading = row(MIRA, "", Some(remote(photo(1600, 1000), true)));
+            loading.adjust = |props| props.is_downloading = true;
+            let waiting = vec![
+                row(MIRA, "", Some(remote(photo(1600, 1000), false))),
+                row(MIRA, "", Some(remote(photo(1600, 1000), true))),
+                loading,
+                row(MIRA, "", Some(remote(photo(120, 90), true))),
+            ];
+
+            let mut buffering = row(ME, "", Some(video()));
+            buffering.adjust = |props| {
+                props.video_player_state = Some(VideoPlayerState::Downloading);
+            };
+            let mut broken = row(ME, "", Some(remote(video(), true)));
+            broken.adjust = |props| props.video_player_state = Some(VideoPlayerState::Error);
+            let mut gif = video();
+            gif.is_animated = true;
+            let clips = vec![
+                row(ME, "", Some(remote(video(), true))),
+                buffering,
+                broken,
+                row(ME, "The moment itself", Some(gif)),
+            ];
+
+            let mut sending = row(ME, "", Some(photo(1600, 1000)));
+            edit(&mut sending, &|m| m.status = MessageStatus::Pending);
+            let mut failed = row(ME, "", Some(photo(1600, 1000)));
+            edit(&mut failed, &|m| m.status = MessageStatus::Failed);
+            let mut chosen = row(ME, "", Some(photo(1600, 1000)));
+            chosen.adjust = |props| props.selected = true;
+            let states = vec![sending, failed, chosen, row(ME, "", Some(bright()))];
+
+            let mut card = row(
+                MIRA,
+                "Your print is at the front desk.",
+                Some(photo(1600, 1000)),
+            );
+            edit(&mut card, &|m| {
+                m.business = Some(BusinessContent {
+                    kind: BusinessKind::Template,
+                    header: "Ready to collect".into(),
+                    body: m.content.clone(),
+                    footer: "Studio Eight".into(),
+                    buttons: Vec::new(),
+                    notice: None,
+                });
+            });
+            let file =
+                MediaContent::document("application/pdf".into(), Some("Floor plan.pdf".into()));
+            let others = vec![
+                card,
+                row(KAI, "Words keep this distance to the edge", None),
+                row(KAI, "And these the same one", Some(bright())),
+                row(KAI, "", Some(file)),
+            ];
+            vec![waiting, clips, states, others]
+        } else {
+            let mut group = vec![
+                row(MIRA, "", Some(photo(1600, 1000))),
+                row(MIRA, "", Some(bright())),
+                row(MIRA, "The west side", Some(photo(1600, 1000))),
+                row(KAI, "", Some(photo(900, 1600))),
+            ];
+            for row in &mut group {
+                row.is_group = true;
+            }
+            let run = vec![
+                row(ME, "", Some(photo(1600, 1000))),
+                row(ME, "", Some(bright())),
+                row(ME, "", Some(photo(4000, 500))),
+                row(ME, "", Some(photo(120, 90))),
+                row(ME, "The west side", Some(photo(1600, 1000))),
+            ];
+            let shapes = vec![
+                row(MIRA, "", Some(photo(900, 1600))),
+                row(MIRA, LONG, Some(photo(900, 1600))),
+                row(MIRA, RTL, Some(photo(1600, 1000))),
+            ];
+            let mut reply = row(ME, "", Some(photo(1600, 1000)));
+            edit(&mut reply, &quote);
+            let mut captioned = row(ME, "This one, from the hill", Some(photo(1600, 1000)));
+            edit(&mut captioned, &quote);
+            let mut marked = row(ME, "", Some(photo(1600, 1000)));
+            marked.adjust = |props| props.pinned = true;
+            edit(&mut marked, &|m| {
+                m.edited = true;
+                m.reactions.insert("👍".into(), vec![MIRA.into()]);
+            });
+            vec![group, run, shapes, vec![reply, captioned, marked]]
+        };
+        Self { app, columns }
+    }
+}
+
+impl Render for PhotoSheet {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_component::ActiveTheme as _;
+        let metrics = cx.product().metrics;
+        let mut column = window.viewport_size();
+        column.width /= self.columns.len() as f32;
+        let layout = ResponsiveLayout::new(column, MobilePanel::Chat, metrics);
+        div()
+            .size_full()
+            .flex()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .children(self.columns.iter().map(|rows| {
+                let from = |ix: usize| rows.get(ix).map(|row| &row.message.sender);
+                div()
+                    .w(column.width)
+                    .flex_shrink_0()
+                    .px(layout.conversation_padding())
+                    .children(rows.iter().enumerate().map(|(ix, row)| {
+                        let mut props = BubbleProps {
+                            reaction_at: None,
+                            sender_device: velo_core::SenderDevice::of(&row.message),
+                            chat_jid: "photos@example.invalid".into(),
+                            ids: BubbleIds::of(&row.message),
+                            selection_order: ix as u64,
+                            text: BubbleText::of_message(&row.message),
+                            message: row.message.clone(),
+                            poll_marks: Default::default(),
+                            playing_message_id: None,
+                            is_group: row.is_group,
+                            is_own_number: false,
+                            quoted_sender_is_self: false,
+                            starts_run: ix == 0 || from(ix - 1) != from(ix),
+                            picture_place: None,
+                            meets_above: ix > 0 && from(ix - 1) == from(ix),
+                            meets_below: from(ix + 1) == from(ix),
+                            video_player_state: None,
+                            video_frame: None,
+                            decoded_image: row.picture.clone(),
+                            card_image: None,
+                            link_picture: None,
+                            album: None,
+                            audio: None,
+                            playback_speed: 1.0,
+                            is_downloading: false,
+                            is_preparing: false,
+                            saved_document_path: None,
+                            reaction_picker_for: None,
+                            reaction_picker_full: false,
+                            reaction_picker_query: String::new(),
+                            reaction_picker_search: None,
+                            pinned: false,
+                            selecting: false,
+                            selected: false,
+                            reaction_faces: HashMap::new(),
+                        };
+                        (row.adjust)(&mut props);
+                        crate::components::render_message_bubble(
+                            props,
+                            self.app.clone(),
+                            layout,
+                            cx,
+                        )
+                    }))
+            }))
+    }
 }
 
 /// Render the same five placements with and without the renderer extension.

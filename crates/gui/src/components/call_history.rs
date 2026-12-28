@@ -381,7 +381,7 @@ impl Render for CallHistory {
                         Button::new("calls-sync")
                             .ghost()
                             .small()
-                            .icon(IconName::Redo)
+                            .icon(ProductIcon::RotateCw)
                             .tooltip("Fetch call history from your phone")
                             .disabled(self.loading)
                             .on_click(cx.listener(|view, _, _, cx| view.load(true, cx))),
@@ -399,6 +399,7 @@ impl Render for CallHistory {
             .children(self.error.clone().map(|error| {
                 div()
                     .px(metrics.space_xl())
+                    .text_size(metrics.text_secondary())
                     .text_color(cx.theme().danger)
                     .child(error)
             }))
@@ -406,6 +407,7 @@ impl Render for CallHistory {
                 view.child(
                     div()
                         .px(metrics.space_xl())
+                        .text_size(metrics.text_secondary())
                         .text_color(parts::subtle(cx))
                         .child("Loading your calls…"),
                 )
@@ -417,6 +419,7 @@ impl Render for CallHistory {
                         div()
                             .px(metrics.space_xl())
                             .pt(metrics.space_lg())
+                            .text_size(metrics.text_secondary())
                             .text_color(parts::subtle(cx))
                             .child(if self.filter == Filter::All {
                                 "No calls yet. Calls you make and get show up here."

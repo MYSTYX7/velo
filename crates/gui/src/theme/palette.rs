@@ -217,6 +217,9 @@ pub(super) const DELIVERED_TICK_CONTRAST: f32 = 4.0;
 /// them hard to pick out.
 pub(super) const READ_TICK_CONTRAST: f32 = 4.5;
 
+/// Contrast a link must clear against the sent bubble: WCAG AA for text.
+const LINK_CONTRAST: f32 = 4.5;
+
 /// How far, in sRGB channel distance, a read tick has to sit from the
 /// delivered tick. Both are double ticks, so at icon size the colour is the
 /// only thing separating "delivered" from "read".
@@ -241,6 +244,21 @@ fn lift_to_contrast(colour: Rgb, target: Rgb, ground: Rgb, floor: f32) -> Rgb {
     colour.mix(target, high)
 }
 
+/// Lighten `colour` in its own hue only as far as `floor` requires against a
+/// dark `ground`: brighter first, and paler only when that is not enough.
+fn lighten_to_contrast(colour: Rgb, ground: Rgb, floor: f32) -> Rgb {
+    let channel = |shift: u32| ((colour.0 >> shift) & 0xff) as f32;
+    let (r, g, b) = (channel(16), channel(8), channel(0));
+    let peak = r.max(g).max(b).max(1.0);
+    let scale = |c: f32| (c * 255.0 / peak).round() as u32;
+    let vivid = Rgb((scale(r) << 16) | (scale(g) << 8) | scale(b));
+    if vivid.contrast(ground) >= floor {
+        lift_to_contrast(colour, vivid, ground, floor)
+    } else {
+        lift_to_contrast(vivid, Rgb(0xffffff), ground, floor)
+    }
+}
+
 /// Pull a colour away from its own mean, clamped to the sRGB cube.
 fn saturate(colour: Rgb, amount: f32) -> Rgb {
     let channel = |shift: u32| ((colour.0 >> shift) & 0xff) as f32;
@@ -263,6 +281,12 @@ impl Palette {
             self.message_sent,
             DELIVERED_TICK_CONTRAST,
         )
+    }
+
+    /// The ink for links and mentions on a sent bubble whose fill is `ground`:
+    /// the accent, lifted toward the body ink only as far as reading needs.
+    pub fn sent_link(&self, ground: Rgb) -> Rgb {
+        lift_to_contrast(self.primary, self.on(ground), ground, LINK_CONTRAST)
     }
 
     /// The ink for a read (double) tick drawn on `ground`.
@@ -317,6 +341,23 @@ impl Palette {
         best.map_or(widest, |(colour, _)| colour)
     }
 
+    /// The read tick over a picture: the one on a sent bubble, `sent`, in the
+    /// same hue and only as much lighter as the dark `ground` there needs.
+    ///
+    /// Some presets draw it nearly white on their bubble, where the dull
+    /// delivered tick sets it apart. Over a picture `delivered` is light too,
+    /// so those take the hue of `info` instead, a little stronger if needed.
+    pub fn picture_read_tick(&self, sent: Rgb, ground: Rgb, delivered: Rgb) -> Rgb {
+        [sent, self.info, saturate(self.info, 1.25)]
+            .into_iter()
+            .map(|ink| lighten_to_contrast(ink, ground, READ_TICK_CONTRAST))
+            .find(|ink| {
+                ink.contrast(ground) >= READ_TICK_CONTRAST
+                    && ink.distance(delivered) >= READ_TICK_SEPARATION
+            })
+            .unwrap_or_else(|| self.read_tick(ground, delivered))
+    }
+
     /// The foreground that reads on `surface`, chosen by *measuring* both
     /// candidates rather than by guessing from the surface alone.
     ///
@@ -340,12 +381,24 @@ impl Palette {
 
     /// The stable hue for an identity, so the same person keeps their colour
     /// across the member list, their bubbles and the call grid.
+    ///
+    /// An address may name the device a message came from (`user:7@server`).
+    /// That part is left out, or one person changes colour between devices.
     pub fn speaker(&self, identity: &str) -> Rgb {
+        let (user, server) = identity.split_at(identity.find('@').unwrap_or(identity.len()));
+        let user = if server.is_empty() {
+            user
+        } else {
+            user.split([':', '.']).next().unwrap_or(user)
+        };
         // FNV-1a over the raw bytes: order-sensitive and stable across runs,
         // which `DefaultHasher` is explicitly not.
-        let hash = identity.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
-        });
+        let hash = user
+            .bytes()
+            .chain(server.bytes())
+            .fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+                (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+            });
         self.speakers[(hash % self.speakers.len() as u64) as usize]
     }
 }
@@ -1194,6 +1247,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_link_is_legible_on_the_sent_bubble() {
+        for preset in Preset::ALL {
+            let p = preset.palette();
+            let glass = Glass::resolve(preset, p, Wallpaper::Classic).map(|g| g.sent_ground);
+            for ground in std::iter::once(p.message_sent).chain(glass) {
+                let ink = p.sent_link(ground);
+                let ratio = contrast(ink, ground);
+                assert!(
+                    ratio >= LINK_CONTRAST,
+                    "{}: link {ink} on {ground} is {ratio:.2}:1, below {LINK_CONTRAST}:1",
+                    preset.id(),
+                );
+            }
+        }
+    }
+
     /// The read tick is the only thing separating "seen" from "delivered" on
     /// a double tick, so every preset must clear the same two floors on every
     /// surface a tick is drawn on: AA contrast against that surface, and a
@@ -1329,6 +1399,13 @@ mod tests {
         let palette = TOKYO_NIGHT;
         let jid = "5521999999999@s.whatsapp.net";
         assert_eq!(palette.speaker(jid), palette.speaker(jid));
+        for user in 0..20 {
+            assert_eq!(
+                palette.speaker(&format!("{user}@s.whatsapp.net")),
+                palette.speaker(&format!("{user}:7@s.whatsapp.net")),
+                "a second device is still the same person"
+            );
+        }
     }
 
     #[test]

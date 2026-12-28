@@ -96,6 +96,8 @@ async fn every_account_scoped_table_cascades_with_its_device() {
         "status_mutes",
         "status_mute_seeded",
         "group_tick_repairs",
+        "archive_settings",
+        "archive_replayed",
     ] {
         let sql = table_sql(&store, table).await;
         assert!(

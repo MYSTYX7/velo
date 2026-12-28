@@ -88,6 +88,7 @@ pub fn render_reactions_with_total(
                         .border_1()
                         .border_color(cx.theme().border)
                         .cursor_pointer()
+                        .debug_selector(|| format!("reaction-chip-{message_id}-{index}"))
                         .on_click(move |_, window, cx| {
                             cx.stop_propagation();
                             toggle_entity.update(cx, |app, cx| {

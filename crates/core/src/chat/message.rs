@@ -25,6 +25,11 @@ pub struct ChatMessage {
     pub sender_name: Option<String>,
     /// Message text content
     pub content: String,
+    /// Where `content` tags somebody, as byte ranges from each `@` to the end
+    /// of the name. Empty means nobody, for certain; `None` means nothing said,
+    /// which leaves a front end to guess.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mentions: Option<Vec<std::ops::Range<usize>>>,
     /// Whether the body is text rather than a projection of another message kind.
     #[serde(default)]
     pub is_text: bool,
@@ -82,6 +87,10 @@ pub struct ChatMessage {
     /// The set of photos this message opens or belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub album: Option<crate::AlbumPart>,
+    /// Set on a group message that tags this account or answers it. Never on
+    /// our own messages, and never in a direct chat, where every message is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub for_me: Option<crate::ForMe>,
 }
 
 /// What a failed message can be sent again as.
@@ -176,12 +185,14 @@ impl ChatMessage {
             sender: self.sender.clone(),
             sender_name: self.sender_name.clone(),
             content: self.content.chars().take(WORDS).collect(),
+            mentions: None,
             is_text: self.is_text,
             timestamp: self.timestamp,
             is_from_me: self.is_from_me,
             is_read: self.is_read,
             media: self.media.as_ref().map(|media| MediaContent {
                 duration_secs: media.duration_secs,
+                file_name: media.file_name.clone(),
                 ..MediaContent::bare(media.media_type.clone())
             }),
             reactions: HashMap::new(),
@@ -196,6 +207,7 @@ impl ChatMessage {
             location: None,
             link_preview: None,
             album: None,
+            for_me: None,
         }
     }
 
@@ -258,6 +270,7 @@ impl ChatMessage {
             sender: "Me".to_string(),
             sender_name: None,
             content,
+            mentions: None,
             is_text: true,
             timestamp: wacore::time::now_utc(),
             is_from_me: true,
@@ -275,6 +288,7 @@ impl ChatMessage {
             location: None,
             link_preview: None,
             album: None,
+            for_me: None,
         }
     }
 
@@ -295,6 +309,7 @@ impl ChatMessage {
             sender,
             sender_name: None,
             content,
+            mentions: None,
             is_text: true,
             timestamp: wacore::time::now_utc(),
             is_from_me: false,
@@ -312,6 +327,7 @@ impl ChatMessage {
             location: None,
             link_preview: None,
             album: None,
+            for_me: None,
         }
     }
 
@@ -353,10 +369,26 @@ impl ChatMessage {
                 || (!self.content.is_empty() && self.content != DELETED_PLACEHOLDER))
     }
 
+    /// Apply an accepted edit. The people the message tagged stay tagged
+    /// where their names are still in it.
+    pub fn apply_edit(&mut self, text: String) {
+        if let Some(mentions) = &mut self.mentions {
+            let names: Vec<&str> = mentions
+                .iter()
+                .filter_map(|span| self.content.get(span.start + 1..span.end))
+                .collect();
+            let kept = crate::find_named(&text, &names);
+            *mentions = kept.into_iter().map(|(span, _)| span).collect();
+        }
+        self.content = text;
+        self.edited = true;
+    }
+
     /// Apply an accepted deletion without retaining displayable original content.
     pub fn mark_revoked(&mut self) {
         self.revoked = true;
         self.content = DELETED_PLACEHOLDER.into();
+        self.mentions = None;
         self.media = None;
         self.quoted = None;
         self.poll = None;
@@ -444,6 +476,7 @@ impl ChatMessage {
             && !caption.is_empty()
         {
             self.content = caption.clone();
+            self.mentions = None;
         }
         self.media = Some(media);
         self
@@ -468,6 +501,37 @@ pub(super) fn make_message(id: &str, timestamp_secs: i64) -> ChatMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tags_cross_the_wire_and_older_messages_still_decode() {
+        let mut message = ChatMessage::new_outgoing("m".into(), "oi @Ana Maria".into());
+        let plain = serde_json::to_value(&message).unwrap();
+        assert!(plain.get("mentions").is_none());
+        assert_eq!(
+            serde_json::from_value::<ChatMessage>(plain).unwrap(),
+            message
+        );
+        for known in [Vec::new(), std::iter::once(3..13).collect()] {
+            message.mentions = Some(known);
+            let wire = serde_json::to_string(&message).unwrap();
+            assert_eq!(serde_json::from_str::<ChatMessage>(&wire).unwrap(), message);
+        }
+    }
+
+    #[test]
+    fn an_edit_keeps_the_tags_whose_names_are_left() {
+        let mut message = ChatMessage::new_outgoing("m".into(), "@Ana Maria @Beto".into());
+        message.mentions = Some(vec![0..10, 11..16]);
+        message.apply_edit("hey @Ana Maria, @noon".into());
+        assert!(message.edited);
+        let tags: Vec<_> = message
+            .mentions
+            .iter()
+            .flatten()
+            .map(|span| &message.content[span.clone()])
+            .collect();
+        assert_eq!(tags, ["@Ana Maria"]);
+    }
 
     #[test]
     fn a_failed_display_projection_is_not_sent_again_as_plain_text() {

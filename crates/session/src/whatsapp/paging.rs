@@ -646,8 +646,10 @@ impl WhatsAppClient {
         });
         let mention_lists = crate::mentions::mention_lists_of(&page);
         let quoted_lists = crate::mentions::quoted_mention_lists_of(&page);
+        let for_me = crate::for_me::for_me_of(&page, &super::history::own_jids(client));
         let mut messages: Vec<ChatMessage> =
             stored_with_unread_tail(page, unread.clamp(0, u32::MAX as i64) as u32);
+        crate::for_me::mark(&mut messages, for_me);
         if let Some(status_views) = status_views {
             for (message, watched) in messages.iter_mut().zip(status_views) {
                 if !message.is_from_me && message.system.is_none() {

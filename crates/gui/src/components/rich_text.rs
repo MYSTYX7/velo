@@ -20,10 +20,11 @@ use gpui::{
 };
 use gpui_component::ActiveTheme as _;
 
+use crate::components::emoji_only::{self, EmojiPicture};
 use crate::components::rich_text_selection::{MessageSelection, SelectableRichText};
 use crate::theme::ActiveProductTheme as _;
 
-use velo_core::{Emphasis, LinkSpan, find_links_in, parse_rich_text};
+use velo_core::{Emphasis, LinkSpan, find_links_in, guess_mentions, parse_rich_text};
 
 /// One message's text, parsed once.
 ///
@@ -59,14 +60,22 @@ pub struct BubbleText {
     /// `SharedString` on every frame copied peer-controlled text with the
     /// message length, over and over, for no new information.
     link_targets: Arc<[SharedString]>,
-    /// `@Name` tokens left after mentions were formatted for display.
+    /// The people tagged, each from the `@` to the end of the name.
     mentions: Arc<[Range<usize>]>,
+    /// The pictures of a message that is only emoji and has no bubble.
+    emoji: Option<Arc<[EmojiPicture]>>,
     business: Option<Arc<super::message_bubble::business::BusinessText>>,
 }
 
 impl BubbleText {
     /// Parse `source` once, for the timeline that will draw it many times.
     pub fn of(source: &str) -> Self {
+        Self::with_mentions(source, None)
+    }
+
+    /// [`Self::of`], given where `source` tags somebody. `None` is a text that
+    /// does not say, where anything that looks like a tag is taken for one.
+    fn with_mentions(source: &str, mentions: Option<&[Range<usize>]>) -> Self {
         let rich = parse_rich_text(source);
         // Against the parsed text, not the source: the ranges describe what
         // the reader sees, and the span edges count as boundaries where a
@@ -78,7 +87,12 @@ impl BubbleText {
             .map(|link| SharedString::from(link.target.as_str()))
             .collect();
         let leading = crate::theme::metrics::message_leading(&rich.text);
-        let mentions = find_mention_spans(&rich.text).into();
+        let mentions = mentions
+            .map_or_else(
+                || guess_mentions(&rich.text),
+                |known| rich.locate_mentions(source, known),
+            )
+            .into();
         if rich.is_plain() {
             return Self {
                 text: rich.text.into(),
@@ -87,6 +101,7 @@ impl BubbleText {
                 links,
                 link_targets,
                 mentions,
+                emoji: None,
                 business: None,
             };
         }
@@ -98,6 +113,7 @@ impl BubbleText {
             links,
             link_targets,
             mentions,
+            emoji: None,
             business: None,
         }
     }
@@ -105,11 +121,20 @@ impl BubbleText {
     /// Parse every displayed text field once, when a timeline is rebuilt.
     pub fn of_message(message: &velo_core::ChatMessage) -> Self {
         if message.revoked && !crate::labs::hidden_by_delete(message) {
-            return Self::of(&if message.content.is_empty() {
-                "⊘ Deleted".to_string()
-            } else {
-                format!("⊘ Deleted · {}", message.content)
+            if message.content.is_empty() {
+                return Self::of("⊘ Deleted");
+            }
+            let label = "⊘ Deleted · ";
+            let mentions: Option<Vec<_>> = message.mentions.as_ref().map(|mentions| {
+                mentions
+                    .iter()
+                    .map(|span| span.start + label.len()..span.end + label.len())
+                    .collect()
             });
+            return Self::with_mentions(
+                &format!("{label}{}", message.content),
+                mentions.as_deref(),
+            );
         }
         if message.revoked {
             return Self::of(if message.is_from_me {
@@ -118,7 +143,8 @@ impl BubbleText {
                 crate::tr!(MessageDeleted)
             });
         }
-        let mut parsed = Self::of(&message.content);
+        let mut parsed = Self::with_mentions(&message.content, message.mentions.as_deref());
+        parsed.emoji = emoji_only::of_message(message).map(Into::into);
         parsed.business = message.business.as_ref().map(|business| {
             Arc::new(super::message_bubble::business::BusinessText::new(
                 &message.id,
@@ -146,6 +172,11 @@ impl BubbleText {
         self.text.is_empty()
     }
 
+    /// Whether the message is only emoji, drawn large and without a bubble.
+    pub(crate) fn is_only_emoji(&self) -> bool {
+        self.emoji.is_some()
+    }
+
     /// The parsed text shown in the bubble, with formatting markers removed.
     pub fn text(&self) -> &str {
         &self.text
@@ -162,23 +193,26 @@ impl BubbleText {
 /// Message text with its markup applied.
 ///
 /// Returns an element either way: the caller styles size and colour on the
-/// parent, and both paths inherit it.
+/// parent, and both paths inherit it. `link_ink` colours links and mentions,
+/// because only the caller knows which bubble they are read on.
 pub fn render_rich_text(
     parsed: &BubbleText,
     selection_key: Arc<str>,
     document_order: u64,
+    link_ink: gpui::Hsla,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    render_message_segment(parsed, selection_key.into(), document_order, cx)
+    render_message_segment(parsed, selection_key.into(), document_order, link_ink, cx)
 }
 
 pub(crate) fn render_message_segment(
     parsed: &BubbleText,
     selection_key: MessageSelection,
     document_order: u64,
+    link_ink: gpui::Hsla,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let content = message_segment(parsed, selection_key, document_order, cx);
+    let content = message_segment(parsed, selection_key, document_order, link_ink, cx);
     if !gpui::reads_right_to_left(&parsed.text) {
         return content;
     }
@@ -191,12 +225,22 @@ fn message_segment(
     parsed: &BubbleText,
     selection_key: MessageSelection,
     document_order: u64,
+    link_ink: gpui::Hsla,
     cx: &App,
 ) -> gpui::AnyElement {
     if !parsed.links.is_empty() || !parsed.mentions.is_empty() {
-        return render_with_links(parsed, selection_key, document_order, cx).into_any_element();
+        return render_with_links(parsed, selection_key, document_order, link_ink, cx)
+            .into_any_element();
     }
     if parsed.runs.is_empty() {
+        let metrics = cx.product().metrics;
+        // A single emoji that keeps its bubble, in a reply or a caption, is
+        // still larger than text.
+        let pictures = match &parsed.emoji {
+            Some(emoji) => Some((Arc::clone(emoji), metrics.emoji_alone(emoji.len()))),
+            None => EmojiPicture::bundled(&parsed.text)
+                .map(|emoji| (Arc::from([emoji]), metrics.text_title() * 1.65)),
+        };
         // Keep the cheap plain-text layout while registering the same visible
         // text with GPUI's window selection model.
         let content = SelectableRichText::new(
@@ -207,28 +251,29 @@ fn message_segment(
             Arc::default(),
             selection_key,
             document_order,
-        )
-        .into_any_element();
-        if let Some(index) = super::emoji_grid::glyph_index(&parsed.text) {
+        );
+        if let Some((emoji, size)) = pictures {
             use gpui::{ParentElement as _, Styled as _, div};
-            let size = cx.product().metrics.text_title() * 1.65;
-            // Keep the real grapheme and selection hit target over the artwork.
+            // Keep the real text and selection hit target over the artwork.
             return div()
                 .relative()
-                .size(size)
-                .child(super::emoji_art::glyph(index, size))
+                .flex()
+                .flex_shrink_0()
+                .gap(metrics.space_xs())
+                .children(emoji.iter().map(|emoji| emoji.draw(size)))
                 .child(
                     div()
                         .absolute()
                         .inset_0()
-                        .text_size(size * 0.85)
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_size(size * 0.75)
                         .line_height(size)
-                        .text_color(cx.theme().foreground.opacity(0.))
-                        .child(content),
+                        .child(content.drawn_elsewhere()),
                 )
                 .into_any_element();
         }
-        return content;
+        return content.into_any_element();
     }
 
     let runs = &parsed.runs;
@@ -291,15 +336,15 @@ fn style_for(emphasis: Emphasis, metrics: crate::theme::Metrics) -> HighlightSty
 /// bubble's `overflow_hidden`. Clicks open the target through `cx.open_url`,
 /// which is why this needs no platform split of its own: GPUI answers that
 /// on the desktop and in the page alike. Size and colour are inherited from
-/// the parent; only the link ink comes from the theme.
+/// the parent; only the link ink is the caller's.
 fn render_with_links(
     parsed: &BubbleText,
     selection_key: MessageSelection,
     document_order: u64,
+    ink: gpui::Hsla,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let metrics = cx.product().metrics;
-    let ink = cx.theme().link;
     let mono = cx.theme().mono_font_family.clone();
     let text: SharedString = parsed.text.clone();
     // Every emphasis edge and every link edge is a point where the
@@ -358,7 +403,7 @@ fn render_with_links(
             highlights.push((start..end, link_style(emphasis, metrics, ink)));
         } else if mentioned {
             let mut style = style_for(emphasis, metrics);
-            style.color = Some(cx.theme().primary);
+            style.color = Some(ink);
             style.font_weight = Some(FontWeight::SEMIBOLD);
             highlights.push((start..end, style));
         } else {
@@ -388,39 +433,8 @@ fn render_with_links(
     )
 }
 
-/// `@Name` spans in already-formatted message text.
-fn find_mention_spans(text: &str) -> Vec<Range<usize>> {
-    let mut spans = Vec::new();
-    let bytes = text.as_bytes();
-    let mut ix = 0;
-    while ix < bytes.len() {
-        if bytes[ix] == b'@' {
-            let before_ok = ix == 0
-                || !text[..ix]
-                    .chars()
-                    .next_back()
-                    .is_some_and(|ch| ch.is_alphanumeric());
-            let rest = &text[ix + 1..];
-            let len = rest
-                .char_indices()
-                .take_while(|(_, ch)| !ch.is_whitespace())
-                .last()
-                .map(|(at, ch)| at + ch.len_utf8())
-                .unwrap_or(0);
-            if before_ok && len > 0 {
-                spans.push(ix..ix + 1 + len);
-                ix += 1 + len;
-                continue;
-            }
-        }
-        ix += 1;
-    }
-    spans
-}
-
 /// One run's appearance inside a link: its own emphasis, inked and underlined
-/// as a link. The ink is the theme's rather than the bubble's, so an address
-/// reads as one on every ground a bubble paints.
+/// as a link.
 fn link_style(
     emphasis: Emphasis,
     metrics: crate::theme::Metrics,
@@ -449,6 +463,8 @@ mod tests {
 
     use gpui::prelude::FluentBuilder as _;
 
+    use gpui_component::ActiveTheme as _;
+
     use super::{BubbleText, render_rich_text};
 
     #[test]
@@ -458,6 +474,36 @@ mod tests {
         {
             assert!(BubbleText::of(source).leading > compact);
         }
+    }
+
+    /// What is coloured is the name that went in, not the text up to the next
+    /// space, and nothing else where the message lists its tags.
+    #[test]
+    fn a_tag_is_coloured_to_the_end_of_the_name() {
+        let named = velo_core::name_mentions(
+            "*oi* @9991 e @9992, até @amanhã",
+            &[("9991", "Cardinal Hills"), ("9992", "Ana 🌿 O'Neil Lima")],
+            false,
+            false,
+        );
+        let mut message = velo_core::ChatMessage::new_outgoing("m".into(), named.text);
+        message.mentions = named.mentions;
+        let tags = |message: &velo_core::ChatMessage| {
+            let parsed = BubbleText::of_message(message);
+            parsed
+                .mentions
+                .iter()
+                .map(|span| parsed.text[span.clone()].to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(tags(&message), ["@Cardinal Hills", "@Ana 🌿 O'Neil Lima"]);
+
+        message.mentions = Some(Vec::new());
+        assert!(tags(&message).is_empty());
+
+        // Nothing says whom this one tags, so it is still a guess.
+        message.mentions = None;
+        assert_eq!(tags(&message), ["@Cardinal", "@Ana", "@amanhã"]);
     }
 
     /// Links are resolved where the rows are built, beside the markup — so a
@@ -642,13 +688,9 @@ mod tests {
                         .child(crate::components::rich_text_selection::RetainedSelectionKeepalive),
                 )
                 .when(self.show_text, |el| {
-                    el.child(
-                        div()
-                            .id("message-row")
-                            .w(px(400.))
-                            .h(px(40.))
-                            .child(render_rich_text(&text, self.selection_key.clone(), 0, cx)),
-                    )
+                    el.child(div().id("message-row").w(px(400.)).h(px(40.)).child(
+                        render_rich_text(&text, self.selection_key.clone(), 0, cx.theme().link, cx),
+                    ))
                 })
         }
     }

@@ -8,9 +8,9 @@
 
 use std::sync::Arc;
 
-use velo_chat_store::{MessageKind, MessageStatus};
+use velo_chat_store::{ChatStore, MessageKind, MessageStatus};
 
-use whatsapp_rust::wacore::types::events::{Event, UserStatusMuteUpdate};
+use whatsapp_rust::wacore::types::events::{ArchiveUpdate, Event, UserStatusMuteUpdate};
 use whatsapp_rust::wacore_binary::jid::{Jid, JidExt as _, observe_str};
 use whatsapp_rust::waproto::{buffa::MessageField, whatsapp as wa};
 
@@ -39,18 +39,71 @@ pub(super) async fn delete_and_record<T, E: std::fmt::Display>(
     Ok(())
 }
 
-fn edit_text_content(original: Option<&wa::Message>, text: String) -> wa::Message {
-    let context = original
+/// When an archiving made on this device counts as decided.
+///
+/// Not by this computer's clock: a fast one would put the decision ahead of
+/// the messages that come next, and hold the chat in the archive until the
+/// server's time caught up. The library measures the offset between the two
+/// but keeps it to itself, so the time follows from the chat instead. Only a
+/// chat without any incoming message or earlier decision takes the clock.
+pub(super) async fn own_archive_time(
+    store: &ChatStore,
+    chat: &Jid,
+) -> chrono::DateTime<chrono::Utc> {
+    match store.next_archive_time(chat).await {
+        Ok(Some(at)) => return at,
+        Ok(None) => {}
+        Err(e) => log::warn!("could not read what the archiving follows: {e}"),
+    }
+    whatsapp_rust::wacore::time::now_utc()
+}
+
+/// Tell the store what this device just did to the archive, and when.
+///
+/// The server does not echo our own patch back, so without this the store
+/// would keep the old answer, and would not know that messages from before
+/// this moment are older than it.
+pub(super) fn record_own_archive(
+    store: &ChatStore,
+    chat: Jid,
+    archived: bool,
+    at: chrono::DateTime<chrono::Utc>,
+) {
+    let mut action = wa::sync_action_value::ArchiveChatAction::default();
+    action.archived = Some(archived);
+    store.handler().handle_event(Arc::new(Event::ArchiveUpdate(
+        ArchiveUpdate::builder()
+            .jid(chat)
+            .timestamp(at)
+            .maybe_action_timestamp(Some(at))
+            .action(Box::new(action))
+            .from_full_sync(false)
+            .build(),
+    )));
+}
+
+/// `named` is what the front end calls the people the original tags.
+fn edit_text_content(
+    original: Option<&wa::Message>,
+    text: String,
+    named: &[(String, String)],
+) -> wa::Message {
+    let extended = original
         .map(velo_chat_store::normalized_message)
-        .and_then(|message| message.extended_text_message.as_option())
-        .and_then(|extended| extended.context_info.as_option());
+        .and_then(|message| message.extended_text_message.as_option());
+    let context = extended.and_then(|extended| extended.context_info.as_option());
     if let Some(context) = context {
+        let mut context = context.clone();
+        let before = extended
+            .and_then(|extended| extended.text.as_deref())
+            .unwrap_or_default();
+        let text = crate::mentions::address_edit(named, &mut context, before, &text);
         {
             let mut constructed: wa::Message = Default::default();
             constructed.extended_text_message = MessageField::some({
                 let mut constructed: wa::message::ExtendedTextMessage = Default::default();
                 constructed.text = Some(text);
-                constructed.context_info = MessageField::some(context.clone());
+                constructed.context_info = MessageField::some(context);
                 constructed
             });
             constructed
@@ -307,7 +360,14 @@ impl WhatsAppClient {
             {
                 return Err("messages can be edited for 15 minutes after sending".to_string());
             }
-            let content = edit_text_content(stored.message.as_deref(), new_text);
+            let named = crate::mentions::resolve_for(
+                &live.client,
+                &live.names,
+                stored.message.as_deref(),
+                None,
+            )
+            .await;
+            let content = edit_text_content(stored.message.as_deref(), new_text, &named);
             let result = live
                 .client
                 .edit_message_raw(
@@ -501,9 +561,8 @@ impl WhatsAppClient {
                 .forward_message(target.clone(), &proto)
                 .await
                 .map_err(|e| e.to_string())?;
-            // Written now, as every other send is: without it the copy only
-            // appeared once WhatsApp echoed it back or the history reloaded,
-            // which is the delay people saw after forwarding.
+            // The forwarded copy owns this id. Registering it as an operation
+            // too would make the store ignore its delivery acknowledgement.
             if let Err(error) = super::record_outgoing(
                 &live.chat_store,
                 &target,
@@ -512,14 +571,6 @@ impl WhatsAppClient {
                 &live.resolve_chat_names,
             ) {
                 log::warn!("a forwarded message could not be recorded: {error}");
-            }
-            if let Err(error) = live
-                .chat_store
-                .record_operation(&target, result.message_id.as_str())
-            {
-                log::warn!(
-                    "message was forwarded but its acknowledgement could not be tracked: {error}"
-                );
             }
             reload.notify_one();
             Ok(result.message_id.into_string())
@@ -725,17 +776,22 @@ impl WhatsAppClient {
                 return Err("no session yet".to_string());
             };
             let actions = live.client.chat_actions();
-            if archive {
-                actions
-                    .archive_chat(&chat, None)
-                    .await
-                    .map_err(|e| e.to_string())
+            // Taken before the request: a message that arrives while it is on
+            // its way is newer than the decision.
+            let at = own_archive_time(&live.chat_store, &chat).await;
+            let accepted = if archive {
+                actions.archive_chat(&chat, None).await
             } else {
-                actions
-                    .unarchive_chat(&chat, None)
-                    .await
-                    .map_err(|e| e.to_string())
+                actions.unarchive_chat(&chat, None).await
+            };
+            accepted.map_err(|e| e.to_string())?;
+            // WhatsApp has accepted it, so a local failure must not read as a
+            // refusal.
+            record_own_archive(&live.chat_store, chat, archive, at);
+            if let Err(e) = live.chat_store.flush().await {
+                log::warn!("the archive change was accepted but not saved locally: {e}");
             }
+            Ok(())
         })
     }
 
@@ -957,7 +1013,7 @@ mod edit_tests {
             });
             constructed
         };
-        let edited = edit_text_content(Some(&original), "replacement".into());
+        let edited = edit_text_content(Some(&original), "replacement".into(), &[]);
         let sent = {
             let mut constructed: wa::Message = Default::default();
             constructed.protocol_message = MessageField::some({

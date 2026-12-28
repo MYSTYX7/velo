@@ -956,6 +956,41 @@ pub(super) mod tests {
     }
 
     #[gpui::test]
+    fn status_arrows_follow_the_focused_viewer_and_stop_at_the_ends(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = connected_app_fixture(cx);
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                let author = "author@s.whatsapp.net";
+                let mut chat = Chat::new(velo_core::STATUS_BROADCAST_JID.into());
+                for id in ["a", "b", "c"] {
+                    chat.messages.push(velo_core::ChatMessage::new_incoming(
+                        id.into(),
+                        author.into(),
+                        "update".into(),
+                    ));
+                }
+                app.chats.push(Arc::new(chat));
+                app.set_destination(Destination::Status, window, cx);
+                app.open_status(author.into(), cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        for (key, index) in [
+            ("left", 0),
+            ("right", 1),
+            ("down", 2),
+            ("right", 2),
+            ("up", 1),
+            ("left", 0),
+        ] {
+            cx.simulate_keystrokes(key);
+            cx.run_until_parked();
+            cx.update(|_, cx| assert_eq!(app.read(cx).status_pane().index_in(3), index, "{key}"));
+        }
+    }
+
+    #[gpui::test]
     fn destination_switches_preserve_selection_and_never_expose_another_tabs_chat(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -1184,6 +1219,45 @@ pub(super) mod tests {
         cx.simulate_event(gpui::KeyUpEvent { keystroke });
         cx.run_until_parked();
         cx.read(|cx| assert_eq!(app.read(cx).destination(), Destination::Communities));
+    }
+
+    #[gpui::test]
+    fn chat_rows_span_a_window_that_shows_only_the_list(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = connected_app_fixture(cx);
+        cx.update(|_, cx| app.update(cx, |app, cx| app.navigate_back(cx)));
+        for width in [360., 580.] {
+            cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
+            cx.update(|_, cx| app.update(cx, |_, cx| cx.notify()));
+            cx.run_until_parked();
+            let row = cx.debug_bounds("chat-row").expect("chat row");
+            assert!(
+                f32::from(row.size.width) > width * 0.9,
+                "row is {} wide at {width}",
+                row.size.width
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_long_notice_wraps_and_stays_clear_of_the_message_box(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = connected_app_fixture(cx);
+        let mut raise = |text: String| {
+            cx.update(|_, cx| {
+                app.update(cx, |app, cx| {
+                    app.notify_user(text, notices::Tone::Problem, cx);
+                })
+            });
+            cx.run_until_parked();
+            cx.debug_bounds("notice").expect("notice")
+        };
+        let short = raise("Saved".into());
+        let long = raise("The file could not be saved. ".repeat(6));
+        assert!(
+            long.size.height > short.size.height * 2.,
+            "the sentence has to wrap, not run out of the card"
+        );
+        let attach = cx.debug_bounds("attach-trigger").expect("message box");
+        assert!(long.bottom() <= attach.top());
     }
 
     #[gpui::test]

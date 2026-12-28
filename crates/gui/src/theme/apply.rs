@@ -149,7 +149,7 @@ fn apply_palette(c: &mut gpui_component::theme::ThemeColor, palette: &Palette) {
     c.progress_bar = p(palette.primary);
     c.slider_bar = p(palette.primary);
     c.slider_thumb = p(palette.foreground);
-    c.switch = p(palette.border);
+    c.switch = p(switch_off(palette));
     c.switch_thumb = p(palette.foreground);
     c.drop_target = p(palette.primary.mix(palette.background, 0.7));
     c.link = p(palette.primary);
@@ -241,6 +241,25 @@ fn apply_button_family(c: &mut gpui_component::theme::ThemeColor, palette: &Pale
     c.button_info_foreground = p(palette.on(palette.info));
 }
 
+/// The track of a switch that is off, on an opaque card. The border colour it
+/// used to take is a hairline's: next to a card the track vanished and left a
+/// thumb floating on its own. This goes from the card towards the muted ink
+/// until it can be seen, and stops halfway to the thumb where a theme has too
+/// little room for both.
+fn switch_off(palette: &Palette) -> Rgb {
+    (1..=20)
+        .map(|step| {
+            palette
+                .secondary
+                .mix(palette.muted_foreground, step as f32 / 20.)
+        })
+        .find(|track| {
+            let seen = track.contrast(palette.secondary);
+            seen >= 3. || seen >= track.contrast(palette.foreground)
+        })
+        .unwrap_or(palette.muted_foreground)
+}
+
 fn switch_colors(palette: &Palette) -> (Rgb, Rgb, Rgb) {
     let on = palette.primary;
     let thumb = palette.on(on);
@@ -269,6 +288,18 @@ fn switch_colors(palette: &Palette) -> (Rgb, Rgb, Rgb) {
 fn switch_contrast(thumb: Rgb, track: Rgb) -> bool {
     let (a, b) = (thumb.luminance(), track.luminance());
     a.max(b) + 0.05 >= 3. * (a.min(b) + 0.05)
+}
+
+#[test]
+fn a_switch_that_is_off_stands_out_from_its_card_and_its_thumb() {
+    for preset in super::Preset::ALL {
+        let palette = preset.palette();
+        let off = switch_off(&palette);
+        for (part, against) in [("card", palette.secondary), ("thumb", palette.foreground)] {
+            let contrast = off.contrast(against);
+            assert!(contrast >= 2.6, "{preset:?} {part}: {contrast:.2}");
+        }
+    }
 }
 
 #[test]

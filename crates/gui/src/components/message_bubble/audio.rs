@@ -331,6 +331,9 @@ fn render_speed_chip(
     .outline()
     .xsmall()
     .rounded_full()
+    // The button's own fill and border are the received bubble's colours, so
+    // the pill showed only on sent ones.
+    .border_color(cx.theme().muted_foreground.opacity(0.35))
     .flex_shrink_0()
     .font_features(crate::components::parts::tabular())
     .text_size(metrics.text_micro())

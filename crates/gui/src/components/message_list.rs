@@ -14,8 +14,9 @@ use crate::theme::liquid_glass::{self, Surface};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Entity, IntoElement, ListAlignment, ListState, ParentElement, SharedString,
-    Styled, div, list, prelude::FluentBuilder as _,
+    AnyElement, App, AvailableSpace, Entity, InteractiveElement as _, IntoElement, ListAlignment,
+    ListState, ParentElement, SharedString, Styled, canvas, div, list, prelude::FluentBuilder as _,
+    size,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::scroll::Scrollbar;
@@ -26,6 +27,7 @@ use crate::app::{MessageListCache, TimelineItem, WhatsAppApp};
 use crate::components::message_bubble::render_encryption_notice;
 use crate::components::message_bubble::{Album, AlbumTile, AudioProgress, BubbleProps};
 use crate::components::parts;
+use crate::components::run_pictures::{self, PicturePlace};
 use crate::components::{Avatar, BubbleText, EmptyState, ProductIcon, render_message_bubble};
 use crate::responsive::ResponsiveLayout;
 use crate::theme::{ActiveProductTheme as _, Metrics};
@@ -46,6 +48,27 @@ pub fn new_timeline_state(item_count: usize, metrics: Metrics) -> ListState {
         ListAlignment::Bottom,
         metrics.timeline_overdraw(),
     )
+}
+
+/// Whether any of the newest message, which is `row`, can be seen.
+///
+/// Asked of the rows as they were laid out. `gap` is the list's own padding
+/// above its first row, and `underlap` is how much of its foot lies behind the
+/// message box, where a row is laid out but cannot be read.
+fn newest_in_view(
+    state: &ListState,
+    row: usize,
+    gap: gpui::Pixels,
+    underlap: gpui::Pixels,
+) -> bool {
+    // A list resting at its foot reports the row past its last one.
+    if state.logical_scroll_top().item_ix >= row {
+        return true;
+    }
+    // A row too far below to have been measured has no bounds.
+    state
+        .bounds_for_item(row)
+        .is_some_and(|bounds| bounds.top() + gap < state.viewport_bounds().bottom() - underlap)
 }
 
 /// The chat's wallpaper, as a layer under the timeline and the message box.
@@ -158,8 +181,26 @@ pub fn render_message_list(
     let media_state = state.clone();
     let media_hits = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let painted_media = std::rc::Rc::clone(&media_hits);
+    let date_rows = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(
+        usize,
+        gpui::Bounds<gpui::Pixels>,
+    )>::new()));
+    let painted_dates = std::rc::Rc::clone(&date_rows);
     let media_entity = entity.clone();
     let media_chat = chat_jid.clone();
+    let list_gap = layout.conversation_gap();
+    let newest_row = items
+        .iter()
+        .rposition(|item| matches!(item, TimelineItem::Message { .. }));
+    let sender_pictures = is_group.then(|| {
+        run_pictures::layer(
+            &cache,
+            state.clone(),
+            entity.clone(),
+            layout.conversation_gap() + underlap,
+            metrics.avatar_inline(),
+        )
+    });
 
     div()
         .flex_1()
@@ -167,6 +208,17 @@ pub fn render_message_list(
         .relative()
         .overflow_hidden()
         .on_children_prepainted(move |_, _, cx| {
+            // After every layout rather than on scrolling alone: opening a
+            // chat, a new message and a resized window move the foot too.
+            let away = newest_row
+                .is_some_and(|row| !newest_in_view(&media_state, row, list_gap, underlap));
+            if media_entity.read(cx).away_from_latest != away {
+                let entity = media_entity.clone();
+                let jid = media_chat.clone();
+                cx.defer(move |cx| {
+                    entity.update(cx, |app, cx| app.note_away_from_latest(&jid, away, cx))
+                });
+            }
             if !media_entity
                 .read(cx)
                 .media_cache()
@@ -225,9 +277,24 @@ pub fn render_message_list(
                         .collect(),
                     _ => Vec::new(),
                 };
+                let is_date = matches!(items.get(ix), Some(TimelineItem::DateDivider(_)));
+                let picture_place = is_group
+                    .then(|| {
+                        run_pictures::place_in(ix, &items, &messages, &ids, &chat_jid, &entity, cx)
+                    })
+                    .flatten();
                 div()
+                    .relative()
                     .w_full()
                     .px(gutter)
+                    .when(is_date, |element| {
+                        let rows = std::rc::Rc::clone(&date_rows);
+                        element.on_children_prepainted(move |bounds, _, _| {
+                            if let Some(bounds) = bounds.first() {
+                                rows.borrow_mut().push((ix, *bounds));
+                            }
+                        })
+                    })
                     .when(!media_ids.is_empty(), |element| {
                         let hits = std::rc::Rc::clone(&media_hits);
                         element.on_children_prepainted(move |bounds, _, _| {
@@ -247,76 +314,151 @@ pub fn render_message_list(
                         &chat_jid,
                         is_group,
                         is_own_number,
+                        picture_place.clone(),
                         layout,
                         metrics,
                         cx,
                     ))
+                    .children(picture_place.map(PicturePlace::measured))
                     .into_any_element()
             })
             .size_full()
             .pt(layout.conversation_gap())
             .pb(layout.conversation_gap() + underlap),
         )
+        // After the rows, to stand where this frame laid them out.
+        .children(sender_pictures)
         // A conversation scrolls as much as the sidebar does and said so with
         // nothing: how far back a reader is in a history that keeps growing
         // upwards as they page through it is exactly what a scrollbar is for.
         // The list's own state is the handle, because a self-measuring list is
-        // the only thing that knows how tall its rows turned out — and it is
-        // also what decides *where* the bar is drawn: a `Scrollbar` paints
-        // itself over the bounds its handle reports, not over the element it
-        // was hung from. So the overlay covers the pane rather than pinning an
-        // edge of it, exactly as gpui-component hangs its own; the trailing
-        // edge comes from the list reaching that edge, which is why the gutter
-        // is on the rows.
-        .child(div().absolute().inset_0().child(Scrollbar::vertical(state)))
+        // the only thing that knows how tall its rows turned out.
+        //
+        // Left to itself the bar covers the bounds that handle reports, and the
+        // list runs on behind a floating message box. So it takes this overlay's
+        // instead, which ends where the box begins, and counts the hidden strip
+        // out of the content too: the thumb still reaches both ends.
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .bottom(underlap)
+                .debug_selector(|| "timeline-scrollbar".into())
+                .child(
+                    Scrollbar::vertical(state)
+                        .viewport_from_layout()
+                        .scroll_size(gpui::size(
+                            state.viewport_bounds().size.width,
+                            state.viewport_bounds().size.height
+                                + state.max_offset_for_scrollbar().y
+                                - underlap,
+                        )),
+                ),
+        )
         .when(!cx.reduce_motion() && cache.items.len() > 8, |el| {
-            el.when_some(sticky_date_label(&cache, state), |el, label| {
+            let top = state.logical_scroll_top().item_ix;
+            el.when_some(sticky_date(&cache, top), |el, (divider, label)| {
+                let list = state.clone();
+                // Decided after the rows are placed, because only then is it
+                // known whether the day's own heading is on screen.
                 el.child(
-                    div()
-                        .absolute()
-                        .top(metrics.space_sm())
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(
-                            div()
-                                .px(metrics.space_lg())
-                                .py(metrics.space_xs())
-                                .rounded_full()
-                                .bg(cx.theme().secondary)
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .font_features(crate::components::parts::tabular())
-                                .text_size(metrics.text_micro())
-                                .text_color(parts::subtle(cx))
-                                .map(|el| liquid_glass::glass_panel(el, Surface::Date, cx))
-                                .child(label),
-                        ),
+                    canvas(
+                        move |bounds, window, cx| {
+                            // Opening the sticker tray shortens the viewport. At
+                            // the latest message a floating date would cover the
+                            // first readable line even without scrolling.
+                            if newest_row
+                                .is_none_or(|row| newest_in_view(&list, row, list_gap, underlap))
+                            {
+                                return None;
+                            }
+                            // The heading hands over where its pill meets the
+                            // floating one, so the two are never seen at once.
+                            let heading_shows = painted_dates
+                                .borrow()
+                                .iter()
+                                .rev()
+                                .find(|(ix, _)| *ix == divider)
+                                .is_some_and(|(_, row)| {
+                                    row.top() + metrics.space_lg() >= bounds.top()
+                                        && row.top() < list.viewport_bounds().bottom()
+                                });
+                            (!heading_shows).then(|| {
+                                let width = bounds.size.width;
+                                let mut pill = render_floating_date(label, width, metrics, cx)
+                                    .into_any_element();
+                                pill.prepaint_as_root(
+                                    bounds.origin,
+                                    size(
+                                        AvailableSpace::Definite(width),
+                                        AvailableSpace::MinContent,
+                                    ),
+                                    window,
+                                    cx,
+                                );
+                                pill
+                            })
+                        },
+                        |_, pill, window, cx| {
+                            if let Some(mut pill) = pill {
+                                pill.paint(window, cx);
+                            }
+                        },
+                    )
+                    .absolute()
+                    .top(metrics.space_sm())
+                    .left_0()
+                    .right_0(),
                 )
             })
         })
         .into_any_element()
 }
 
-fn sticky_date_label(cache: &MessageListCache, state: &gpui::ListState) -> Option<String> {
-    let top = state.logical_scroll_top().item_ix;
+/// The day of the row at `top`: which row is its heading, and what it says.
+///
+/// At its end the list reports one past the last row, which is the last day.
+fn sticky_date(cache: &MessageListCache, top: usize) -> Option<(usize, String)> {
     if top == 0 {
         return None;
     }
-    let mut stamp = None;
-    for item in cache.items.iter().take(top.saturating_add(1)) {
-        match item {
-            TimelineItem::DateDivider(at) => stamp = Some(*at),
-            TimelineItem::Message { ix, .. } => {
-                if let Some(message) = cache.messages.get(*ix) {
-                    stamp = Some(message.timestamp);
-                }
-            }
-            _ => {}
-        }
-    }
-    stamp.map(|at| format_date_divider(&at))
+    let shown = cache.items.len().min(top.saturating_add(1));
+    cache.items[..shown]
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(ix, item)| match item {
+            TimelineItem::DateDivider(at) => Some((ix, format_date_divider(at))),
+            _ => None,
+        })
+}
+
+/// The day being read, floating over the messages.
+///
+/// The fill and shadow of a floating card rather than a heading's: it covers
+/// text, and in the colour of a received bubble it looked like a hole in one.
+fn render_floating_date(
+    label: String,
+    width: gpui::Pixels,
+    metrics: Metrics,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    div().w(width).flex().justify_center().child(
+        div()
+            .debug_selector(|| "floating-date".into())
+            .px(metrics.space_lg())
+            .py(metrics.space_xs())
+            .rounded_full()
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .when(!liquid_glass::active(cx), |el| el.shadow_md())
+            .font_features(crate::components::parts::tabular())
+            .text_size(metrics.text_micro())
+            .text_color(parts::subtle(cx))
+            .map(|el| liquid_glass::glass_panel(el, Surface::Popover, cx))
+            .child(label),
+    )
 }
 
 /// One row, whatever kind it is.
@@ -335,6 +477,7 @@ fn render_row(
     chat_jid: &SharedString,
     is_group: bool,
     is_own_number: bool,
+    picture_place: Option<PicturePlace>,
     layout: ResponsiveLayout,
     metrics: Metrics,
     cx: &mut App,
@@ -371,8 +514,10 @@ fn render_row(
         TimelineItem::Message {
             ix,
             starts_run,
-            ends_run,
+            ends_run: _,
             album,
+            meets_above,
+            meets_below,
         } => {
             // `ids` is built from these same messages and indexed the same
             // way, so the two are asked for together: a row that cannot find
@@ -388,9 +533,7 @@ fn render_row(
                 request_media(photo, chat_jid, entity, cx);
             }
 
-            // The rows that draw an avatar: see `render_message_bubble`.
-            let shows_sender = is_group && *starts_run && !msg.is_from_me && msg.system.is_none();
-            if shows_sender {
+            if picture_place.is_some() {
                 ask_for_people(entity, [&msg.sender], cx);
             }
 
@@ -444,6 +587,10 @@ fn render_row(
                 reaction_at: app.reaction_arrivals.start(chat_jid, message_id),
                 pinned: is_pinned(message_id),
                 card_image: app.card_image(msg),
+                link_picture: msg
+                    .link_preview
+                    .as_ref()
+                    .and_then(|preview| app.link_picture(preview)),
                 album: (!album.is_empty()).then(|| {
                     Album(
                         photos()
@@ -477,10 +624,9 @@ fn render_row(
                     .as_ref()
                     .is_some_and(|quote| quote.sender == "Me" || app.is_own_number(&quote.sender)),
                 starts_run: *starts_run,
-                sender_picture: shows_sender
-                    .then(|| app.person_picture(&msg.sender))
-                    .flatten(),
-                ends_run: *ends_run,
+                picture_place,
+                meets_above: *meets_above,
+                meets_below: *meets_below,
                 video_player_state: app.video_player_state(message_id),
                 video_frame: app.video_current_frame(message_id),
                 decoded_image,
@@ -535,6 +681,30 @@ fn render_row(
                 });
             }
             let app = entity.read(cx);
+            let pointed_out = app.pointed_out.as_ref().and_then(|(chat, id, at)| {
+                (chat == chat_jid.as_ref()
+                    && (id == message_id || photos().any(|photo| photo.id == *id)))
+                .then_some(*at)
+            });
+            let bubble = match pointed_out {
+                Some(at) => div()
+                    .relative()
+                    .w_full()
+                    .child(bubble)
+                    .child(crate::motion::pointed_out(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(metrics.radius_lg())
+                            .bg(cx.theme().primary.opacity(0.2))
+                            .debug_selector(|| "pointed-out".into()),
+                        gpui::ElementId::Name(format!("point-out-{message_id}").into()),
+                        at,
+                        cx.reduce_motion(),
+                    ))
+                    .into_any_element(),
+                None => bubble.into_any_element(),
+            };
             if !cx.reduce_motion()
                 && let Some(at) = app.arrivals.start(chat_jid, message_id)
             {
@@ -581,6 +751,10 @@ fn request_media(
                 app.maybe_auto_download_message(chat, id, true, cx)
             });
         });
+    }
+    if let Some(picture) = entity.read(cx).unasked_link_picture(msg) {
+        let entity = entity.clone();
+        cx.defer(move |cx| entity.update(cx, |app, cx| app.want_link_picture(picture, cx)));
     }
     if crate::platform::channel_preview::AUTOMATIC
         && !entity.read(cx).awaiting_cached_media(chat_jid, msg)
@@ -794,4 +968,32 @@ fn render_typing(
                         })),
                 ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone as _;
+
+    #[test]
+    fn the_floating_date_knows_its_own_heading() {
+        let on = |day| {
+            let mut message =
+                velo_core::fixtures::message(&format!("day-{day}"), "a@example.invalid", "hi");
+            message.timestamp = chrono::Local
+                .with_ymd_and_hms(2026, 3, day, 12, 0, 0)
+                .single()
+                .expect("an unambiguous local time")
+                .with_timezone(&chrono::Utc);
+            message
+        };
+        // The encryption notice, then a heading and a message for each day.
+        let cache = MessageListCache::new(&[on(13), on(14)], false, None);
+        let heading = |top| sticky_date(&cache, top).map(|(ix, _)| ix);
+        assert_eq!(heading(0), None);
+        assert_eq!(heading(1), Some(1));
+        assert_eq!(heading(2), Some(1));
+        assert_eq!(heading(3), Some(3));
+        assert_eq!(heading(cache.items.len()), Some(3), "at the end");
+    }
 }

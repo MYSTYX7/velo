@@ -22,14 +22,32 @@ use whatsapp_rust::waproto::whatsapp as wa;
 
 use crate::names::NameBook;
 
+/// Whom a message says it tags.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct MentionList {
+    jids: Vec<String>,
+    /// The whole group, which has no address in the list.
+    everyone: bool,
+    /// Whole groups, tagged by a name of their own.
+    groups: bool,
+}
+
+impl MentionList {
+    fn read(&mut self, context: &wa::ContextInfo) {
+        self.jids.extend(context.mentioned_jid.iter().cloned());
+        self.everyone |= context.non_jid_mentions.is_some_and(|count| count != 0);
+        self.groups |= !context.group_mentions.is_empty();
+    }
+}
+
 /// Read the mention lists off stored rows, in order.
 ///
 /// Split from [`hydrate_mention_lists`] because the conversion between them
 /// consumes the rows the lists are read off.
-pub(crate) fn mention_lists_of(stored: &[StoredMessage]) -> Vec<Vec<String>> {
+pub(crate) fn mention_lists_of(stored: &[StoredMessage]) -> Vec<Option<MentionList>> {
     stored
         .iter()
-        .map(|row| mentioned_jids(row.message.as_deref()))
+        .map(|row| mention_list(row.message.as_deref()))
         .collect()
 }
 
@@ -43,18 +61,24 @@ pub(crate) fn mention_lists_of(stored: &[StoredMessage]) -> Vec<Vec<String>> {
 pub(crate) async fn hydrate_mention_lists(
     client: &Arc<Client>,
     names: &NameBook,
-    mention_lists: &[Vec<String>],
+    mention_lists: &[Option<MentionList>],
     msgs: &mut [ChatMessage],
 ) {
-    for (jids, msg) in mention_lists.iter().zip(msgs.iter_mut()) {
-        if jids.is_empty() {
+    for (list, msg) in mention_lists.iter().zip(msgs.iter_mut()) {
+        let Some(list) = list else {
             continue;
-        }
-        let pairs = mention_names(client, names, jids, None).await;
+        };
+        let pairs = if list.jids.is_empty() {
+            Vec::new()
+        } else {
+            mention_names(client, names, &list.jids, None).await
+        };
+        let named = name_body(Some(list), &pairs, std::mem::take(&mut msg.content));
+        msg.content = named.text;
+        msg.mentions = named.mentions;
         if pairs.is_empty() {
             continue;
         }
-        msg.content = apply_to(&pairs, std::mem::take(&mut msg.content));
         if let Some(business) = msg.business.as_mut() {
             apply_business_to(&pairs, business, &msg.content);
         }
@@ -107,21 +131,28 @@ pub(crate) fn quoted_mention_lists_of(stored: &[StoredMessage]) -> Vec<Vec<Strin
 
 /// The JIDs `message` mentions, as written in its mention list.
 ///
-/// Read off the unwrapped body, whatever kind it is — a mention can stand in
-/// a caption as well as in the text — so text and media captions share this.
 /// Empty when the message is absent or names nobody, which is most messages.
 pub(crate) fn mentioned_jids(message: Option<&wa::Message>) -> Vec<String> {
-    let Some(message) = message else {
-        return Vec::new();
-    };
-    let base = peel(message);
-    let mut jids = Vec::new();
+    mention_list(message).map_or_else(Vec::new, |list| list.jids)
+}
+
+/// Whom `message` tags, or `None` where it cannot say: it is absent, or of a
+/// kind whose mention list is not read here.
+///
+/// Read off the unwrapped body, whatever kind it is — a mention can stand in
+/// a caption as well as in the text — so text and media captions share this.
+pub(crate) fn mention_list(message: Option<&wa::Message>) -> Option<MentionList> {
+    let base = peel(message?);
+    let mut list = MentionList::default();
+    // Bare text has no room for a mention list, so it tags nobody.
+    let mut readable = base.conversation.is_some();
     macro_rules! collect {
         ($($field:ident),+ $(,)?) => {$(
-            if let Some(body) = base.$field.as_option()
-                && let Some(context) = body.context_info.as_option()
-            {
-                jids.extend(context.mentioned_jid.iter().cloned());
+            if let Some(body) = base.$field.as_option() {
+                readable = true;
+                if let Some(context) = body.context_info.as_option() {
+                    list.read(context);
+                }
             }
         )+};
     }
@@ -136,27 +167,13 @@ pub(crate) fn mentioned_jids(message: Option<&wa::Message>) -> Vec<String> {
         document_message,
         sticker_message,
     );
-    jids.extend(
-        velo_chat_store::business_contexts(base)
-            .flat_map(|context| context.mentioned_jid.iter().cloned()),
-    );
-    jids.sort();
-    jids.dedup();
-    jids
-}
-
-/// Whether the wire's explicit mention list names this account under either
-/// its phone-number or LID address. A literal `@` in the text is not enough:
-/// it may be prose, a price, or a mention of somebody else.
-pub(crate) fn mentions_own_account(message: Option<&wa::Message>, own_jids: &[String]) -> bool {
-    if own_jids.is_empty() {
-        return false;
+    for context in velo_chat_store::business_contexts(base) {
+        readable = true;
+        list.read(context);
     }
-    mentioned_jids(message).iter().any(|raw| {
-        raw.parse::<Jid>()
-            .ok()
-            .is_some_and(|jid| own_jids.iter().any(|own| *own == jid.to_non_ad_string()))
-    })
+    list.jids.sort();
+    list.jids.dedup();
+    readable.then_some(list)
 }
 
 /// Rewrite the `@`-mentions in `text` to the names the book has for them.
@@ -207,6 +224,58 @@ pub(crate) async fn resolve_quoted_for(
     mention_names(client, names, &jids, None).await
 }
 
+/// [`apply_to`] for a message's body, keeping where its tags are.
+pub(crate) fn name_body(
+    list: Option<&MentionList>,
+    pairs: &[(String, String)],
+    text: String,
+) -> velo_core::MentionedText {
+    let Some(list) = list else {
+        return velo_core::MentionedText {
+            text: apply_to(pairs, text),
+            mentions: None,
+        };
+    };
+    velo_core::name_mentions(&text, &borrowed(pairs), list.everyone, list.groups)
+}
+
+fn borrowed(pairs: &[(String, String)]) -> Vec<(&str, &str)> {
+    pairs
+        .iter()
+        .map(|(user, name)| (user.as_str(), name.as_str()))
+        .collect()
+}
+
+/// Put an edit of `original` back in the wire's terms.
+///
+/// It was written over the text a front end shows, with names where the wire
+/// has addresses: sent like that, every phone draws a plain `@Ana Maria` that
+/// tags nobody. `context` came off the original, so whoever the edit took out
+/// is taken off its list as well, rather than being tagged by a message that
+/// no longer names them.
+pub(crate) fn address_edit(
+    pairs: &[(String, String)],
+    context: &mut wa::ContextInfo,
+    original: &str,
+    text: &str,
+) -> String {
+    let mut pairs = borrowed(pairs);
+    // Two people of one name are told apart by who came first.
+    pairs.sort_by_key(|(user, _)| original.find(&format!("@{user}")).unwrap_or(usize::MAX));
+    let text = velo_core::address_mentions(text, &pairs);
+    context.mentioned_jid.retain(|raw| {
+        !raw.parse::<Jid>().is_ok_and(|jid| {
+            let token = format!("@{}", jid.user_base());
+            original.contains(&token) && !text.contains(&token)
+        })
+    });
+    let tags_everyone = |text: &str| !velo_core::everyone_mentions(text).is_empty();
+    if tags_everyone(original) && !tags_everyone(&text) {
+        context.non_jid_mentions = None;
+    }
+    text
+}
+
 /// Apply resolved `(user part, display name)` pairs to `text.
 ///
 /// Split from [`resolve_for`] because a message carries two texts that can
@@ -216,11 +285,7 @@ pub(crate) fn apply_to(pairs: &[(String, String)], text: String) -> String {
     if pairs.is_empty() {
         return text;
     }
-    let refs: Vec<(&str, &str)> = pairs
-        .iter()
-        .map(|(user, name)| (user.as_str(), name.as_str()))
-        .collect();
-    velo_core::format_mentions(&text, &refs)
+    velo_core::format_mentions(&text, &borrowed(pairs))
 }
 
 /// What each mentioned JID is called, as `(user part, display name)` pairs.
@@ -352,46 +417,48 @@ mod tests {
     }
 
     #[test]
+    fn only_a_message_that_can_list_its_tags_says_there_are_none() {
+        assert_eq!(mention_list(None), None);
+        assert_eq!(mention_list(Some(&wa::Message::default())), None);
+        let mut bare = wa::Message::default();
+        bare.conversation = Some("see you @noon".into());
+        assert_eq!(mention_list(Some(&bare)), Some(MentionList::default()));
+        assert_eq!(
+            mention_list(Some(&text_message("see you @noon", &[]))),
+            Some(MentionList::default())
+        );
+    }
+
+    #[test]
+    fn an_edit_tags_whom_it_still_names_and_nobody_else() {
+        let pairs = [
+            ("559900000002".to_string(), "Ana Maria".to_string()),
+            ("559900000003".to_string(), "Ana".to_string()),
+        ];
+        let mut context = wa::ContextInfo::default();
+        context.mentioned_jid = vec![
+            "559900000002@s.whatsapp.net".into(),
+            "559900000003@s.whatsapp.net".into(),
+        ];
+        context.non_jid_mentions = Some(1);
+        let text = address_edit(
+            &pairs,
+            &mut context,
+            "@559900000003 @559900000002 @all",
+            "ola @Ana Maria!",
+        );
+        assert_eq!(text, "ola @559900000002!");
+        assert_eq!(context.mentioned_jid, ["559900000002@s.whatsapp.net"]);
+        assert_eq!(context.non_jid_mentions, None);
+    }
+
+    #[test]
     fn a_text_mention_lists_its_jids() {
         let message = text_message("oi @559900000002", &["559900000002@s.whatsapp.net"]);
         assert_eq!(
             mentioned_jids(Some(&message)),
             vec!["559900000002@s.whatsapp.net".to_string()]
         );
-    }
-
-    #[test]
-    fn only_an_explicit_own_pn_or_lid_mention_counts() {
-        let own = vec![
-            "559900000001@s.whatsapp.net".to_string(),
-            "123456789@lid".to_string(),
-        ];
-        assert!(mentions_own_account(
-            Some(&text_message(
-                "oi @559900000001",
-                &["559900000001@s.whatsapp.net"]
-            )),
-            &own
-        ));
-        assert!(mentions_own_account(
-            Some(&text_message("oi @123456789", &["123456789@lid"])),
-            &own
-        ));
-        assert!(!mentions_own_account(
-            Some(&text_message("oi @559900000001", &[])),
-            &own
-        ));
-        assert!(!mentions_own_account(
-            Some(&text_message(
-                "oi @559900000002",
-                &["559900000002@s.whatsapp.net"]
-            )),
-            &own
-        ));
-        assert!(!mentions_own_account(
-            Some(&text_message("oi @123456789", &["not-a-jid"])),
-            &own
-        ));
     }
 
     #[test]

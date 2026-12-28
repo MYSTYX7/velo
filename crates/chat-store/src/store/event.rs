@@ -96,6 +96,16 @@ pub(super) fn apply_event(
                         unread_delta: i32::from(!undec.info.source.is_from_me),
                     },
                 )?;
+                // A message came, whether or not this device could read it.
+                if !undec.info.source.is_from_me {
+                    super::archive::message_arrived(
+                        conn,
+                        device_id,
+                        &chat,
+                        undec.info.timestamp.timestamp_millis(),
+                        cs,
+                    )?;
+                }
                 cs.chats = true;
             }
             cs.message_chats.insert(chat);
@@ -311,26 +321,32 @@ pub(super) fn apply_event(
             };
             let chat = crate::lid::route_chat_key(conn, device_id, &update.jid.to_string(), cs)?;
             crate::store::chat_rows::ensure_preference_chat(conn, device_id, &chat)?;
-            let (stored, seen): (bool, bool) = chat_row(device_id, &chat)
-                .select((
-                    schema::chats::archived,
-                    schema::chats::archive_appstate_seen,
-                ))
-                .first(conn)?;
-            if stored == archived && seen {
-                return Ok(());
-            }
-            diesel::update(chat_row(device_id, &chat))
-                .set((
-                    schema::chats::archived.eq(archived),
-                    schema::chats::archive_appstate_seen.eq(true),
-                ))
-                .execute(conn)?;
-            cs.chats = true;
-            Ok(())
+            // The action's own time when it carries one, as for a status mute:
+            // a replay repeats old decisions, and the newest one holds.
+            let decided_at = update.action_timestamp.unwrap_or(update.timestamp);
+            super::archive::decide(
+                conn,
+                device_id,
+                &chat,
+                archived,
+                decided_at.timestamp_millis(),
+                cs,
+            )
         }
+        Event::UnarchiveChatsSettingUpdate(update) => super::archive::set_unarchive_on_message(
+            conn,
+            device_id,
+            update.unarchive_chats,
+            update.timestamp.timestamp_millis(),
+            cs,
+        ),
         Event::MarkChatAsReadUpdate(update) => {
             let chat = crate::lid::route_chat_key(conn, device_id, &update.jid.to_string(), cs)?;
+            // Read before the row is made: a new one counts as known.
+            let unread_known: Option<bool> = chat_row(device_id, &chat)
+                .select(schema::chats::unread_initialized)
+                .first(conn)
+                .optional()?;
             ensure_chat(conn, device_id, &chat)?;
             if update.action.read.unwrap_or(false) {
                 // A delayed replay only covers messages up to its range;
@@ -357,12 +373,16 @@ pub(super) fn apply_event(
                             .select(diesel::dsl::max(dsl::timestamp_ms))
                             .first(conn)
                             .optional()?;
+                        let read_at_ms = update.timestamp.timestamp_millis();
                         // Empty chat: the action's own timestamp is the read
                         // moment — the state must still advance, or a later
                         // stale replay resurrects a badge this read cleared.
-                        let watermark = newest
-                            .flatten()
-                            .unwrap_or_else(|| update.timestamp.timestamp_millis());
+                        let mut watermark = newest.flatten().unwrap_or(read_at_ms);
+                        // A replayed read says nothing about messages that
+                        // came after it.
+                        if update.from_full_sync {
+                            watermark = watermark.min(read_at_ms);
+                        }
                         advance_read_state(conn, device_id, &chat, watermark, &[])?
                     }
                 };
@@ -377,7 +397,11 @@ pub(super) fn apply_event(
                     // the `ReadSelf` receipt owes.
                     None => clear_unread_marker(conn, device_id, &chat, cs)?,
                 }
-            } else {
+            } else if !update.from_full_sync || unread_known != Some(true) {
+                // A replay repeats every mark the server still holds, also of
+                // chats read since: reading one sends a receipt and leaves the
+                // mark behind. So a replayed mark may only fill in a chat whose
+                // unread state is not known yet.
                 set_unread_count(conn, device_id, &chat, UNREAD_MARKER, cs)?;
             }
             Ok(())

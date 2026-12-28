@@ -80,6 +80,9 @@ pub struct ResponsiveLayout {
     show_details: bool,
     rail_expanded: bool,
     rail_fraction: f32,
+    /// Room kept free beside every bubble, while messages are being chosen.
+    bubble_inset: Pixels,
+    beside_avatar: bool,
 }
 
 impl ResponsiveLayout {
@@ -102,7 +105,15 @@ impl ResponsiveLayout {
             show_details: false,
             rail_expanded: false,
             rail_fraction: 0.,
+            bubble_inset: Pixels::ZERO,
+            beside_avatar: false,
         }
+    }
+
+    /// The layout of a bubble that shares its row with its sender's picture.
+    pub fn with_sender_avatar(mut self) -> Self {
+        self.beside_avatar = true;
+        self
     }
 
     /// The side rail is expanded, labels and all.
@@ -125,6 +136,12 @@ impl ResponsiveLayout {
     pub fn with_panes(mut self, sidebar_preference_rem: Option<f32>, show_details: bool) -> Self {
         self.sidebar_preference_rem = sidebar_preference_rem;
         self.show_details = show_details;
+        self
+    }
+
+    /// The same conversation with the check circles in front of its messages.
+    pub fn with_selection_marks(mut self) -> Self {
+        self.bubble_inset = self.metrics.selection_mark() + self.metrics.space_md();
         self
     }
 
@@ -293,7 +310,18 @@ impl ResponsiveLayout {
             Breakpoint::Mobile => (self.viewport.width * Self::MAX_BUBBLE_WIDTH_MOBILE_RATIO)
                 .min(self.metrics.bubble_max_width_phone()),
         };
-        upper.min((self.conversation_width() - self.conversation_padding() * 2.0).max(Pixels::ZERO))
+        let avatar = if self.beside_avatar {
+            self.metrics.avatar_inline() + self.metrics.space_md()
+        } else {
+            Pixels::ZERO
+        };
+        upper.min(
+            (self.conversation_width()
+                - self.conversation_padding() * 2.0
+                - self.bubble_inset
+                - avatar)
+                .max(Pixels::ZERO),
+        )
     }
 
     pub fn max_media_size(&self) -> f32 {
@@ -303,7 +331,30 @@ impl ResponsiveLayout {
             Breakpoint::Mobile => (self.viewport.width * Self::MAX_MEDIA_SIZE_MOBILE_RATIO)
                 .min(self.metrics.media_max_size_compact()),
         };
-        f32::from(upper.min(self.max_bubble_width()))
+        f32::from(upper.min(self.picture_room()))
+    }
+
+    /// The hover actions beside a bubble, counting the largest strip of them.
+    fn hover_actions_width(&self) -> Pixels {
+        self.metrics.icon_button() * 3.0 + self.metrics.space_xxs() * 2.0
+    }
+
+    /// The widest picture whose bubble fits its row. Words wrap when a narrow
+    /// row squeezes their bubble; a picture would be cut off at the edge.
+    fn picture_room(&self) -> Pixels {
+        let metrics = &self.metrics;
+        let avatar = if self.beside_avatar {
+            metrics.avatar_inline() + metrics.space_md()
+        } else {
+            Pixels::ZERO
+        };
+        let row = self.conversation_width()
+            - self.conversation_padding() * 2.0
+            - self.hover_actions_width()
+            - metrics.space_md()
+            - avatar;
+        let edges = (metrics.media_inset() + metrics.hairline()) * 2.0;
+        (row.min(self.max_bubble_width()) - edges).max(Pixels::ZERO)
     }
 
     /// Inline video uses the conversation bubble, not the smaller photo tile.
@@ -312,7 +363,8 @@ impl ResponsiveLayout {
     /// may grow to the padded bubble as long as that still fits the chat.
     pub fn max_video_size(&self) -> f32 {
         let padded = (self.max_bubble_width() - self.metrics.bubble_padding_x() * 2.0)
-            .max(gpui::Pixels::ZERO);
+            .min(self.picture_room())
+            .max(Pixels::ZERO);
         f32::from(padded).max(self.max_media_size())
     }
 
@@ -320,9 +372,10 @@ impl ResponsiveLayout {
     /// Reserve the largest action strip so captions do not resize stickers.
     pub fn sticker_size(&self) -> f32 {
         let metrics = &self.metrics;
-        let actions = metrics.icon_button() * 3.0 + metrics.space_xxs() * 2.0;
         let available = self.chat_area_width()
-            - f32::from(self.conversation_padding() * 2.0 + actions + metrics.space_md());
+            - f32::from(
+                self.conversation_padding() * 2.0 + self.hover_actions_width() + metrics.space_md(),
+            );
         let content = available.min(f32::from(self.max_bubble_width()))
             - f32::from(metrics.bubble_padding_x() * 2.0);
         f32::from(metrics.sticker_size()).min(content.max(0.0))
@@ -472,12 +525,73 @@ mod sticker_tests {
     }
 
     #[test]
+    fn a_bubble_beside_an_avatar_stays_inside_the_gutter() {
+        let metrics = Metrics::default();
+        for width in [320., 400., 700., 900., 960., 1400.] {
+            let layout =
+                ResponsiveLayout::new(size(px(width), px(900.0)), MobilePanel::Chat, metrics);
+            let beside = layout.with_sender_avatar();
+            assert!(beside.max_bubble_width() <= layout.max_bubble_width());
+            let row = beside.max_bubble_width() + metrics.avatar_inline() + metrics.space_md();
+            let room = px(layout.chat_area_width()) - layout.conversation_padding() * 2.0;
+            assert!(row <= room + px(0.01), "{row:?} in {room:?} at {width}");
+        }
+    }
+
+    #[test]
+    fn a_picture_and_its_bubble_fit_the_row_beside_the_actions() {
+        for rem in [12.0, 16.0, 24.0] {
+            let metrics = Metrics::new(rem, Density::Comfortable);
+            for width in [320., 400., 620., 700., 900., 1400.] {
+                let direct =
+                    ResponsiveLayout::new(size(px(width), px(900.0)), MobilePanel::Chat, metrics);
+                for (layout, avatar) in [
+                    (direct, Pixels::ZERO),
+                    (
+                        direct.with_sender_avatar(),
+                        metrics.avatar_inline() + metrics.space_md(),
+                    ),
+                ] {
+                    let widest = layout.max_video_size().max(layout.max_media_size());
+                    if widest == 0.0 {
+                        continue;
+                    }
+                    let bubble = px(widest) + metrics.media_inset() * 2.0;
+                    assert!(bubble <= layout.max_bubble_width());
+                    let row = bubble + avatar + metrics.space_md() + layout.hover_actions_width();
+                    let room = px(layout.chat_area_width()) - layout.conversation_padding() * 2.0;
+                    assert!(row <= room, "{row:?} in {room:?} at {width}, rem {rem}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn inline_video_uses_the_bubble_and_stays_inside_the_chat() {
         let metrics = Metrics::new(16.0, Density::Comfortable);
         let wide = ResponsiveLayout::new(size(px(1400.0), px(900.0)), MobilePanel::Chat, metrics);
         assert!(wide.max_video_size() > wide.max_media_size());
         assert!(wide.max_video_size() <= f32::from(wide.max_bubble_width()));
         assert!(wide.max_video_size() <= wide.message_list_width());
+    }
+
+    #[test]
+    fn choosing_messages_leaves_room_for_the_check_circle() {
+        let metrics = Metrics::new(16.0, Density::Comfortable);
+        let mark = metrics.selection_mark() + metrics.space_md();
+        for width in [340.0, 820.0] {
+            let layout =
+                ResponsiveLayout::new(size(px(width), px(800.0)), MobilePanel::Chat, metrics);
+            let room = px(layout.chat_area_width()) - layout.conversation_padding() * 2.0;
+            assert!(layout.with_selection_marks().max_bubble_width() + mark <= room);
+        }
+
+        // Where the pane is wide the bubbles do not change width.
+        let wide = ResponsiveLayout::new(size(px(1400.0), px(900.0)), MobilePanel::Chat, metrics);
+        assert_eq!(
+            wide.with_selection_marks().max_bubble_width(),
+            wide.max_bubble_width()
+        );
     }
 
     #[test]

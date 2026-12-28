@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, Div, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement, Pixels,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled, div,
+    App, Corners, Div, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
+    Pixels, SharedString, Stateful, StatefulInteractiveElement as _, Styled, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{ActiveTheme as _, Icon, IconName};
@@ -63,29 +63,36 @@ fn tiles(count: usize, side: f32, gap: f32) -> Vec<(f32, f32, f32, f32)> {
     }
 }
 
+/// How much room an album takes, its gaps included.
+pub(super) fn album_size(album: &Album, layout: &ResponsiveLayout) -> (f32, f32) {
+    let side = layout.max_media_size();
+    let gap = f32::from(layout.metrics().space_xxs());
+    let height = tiles(album.0.len(), side, gap)
+        .iter()
+        .map(|(_, top, _, height)| top + height)
+        .fold(0., f32::max);
+    (side, height)
+}
+
 pub(super) fn render_album(
     album: &Album,
     chat_jid: &SharedString,
     selecting: bool,
+    corners: Corners<Pixels>,
     entity: Entity<WhatsAppApp>,
     layout: ResponsiveLayout,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let metrics = *layout.metrics();
-    let side = layout.max_media_size();
+    let (side, height) = album_size(album, &layout);
     let places = tiles(album.0.len(), side, f32::from(metrics.space_xxs()));
-    let height = places
-        .iter()
-        .map(|(_, top, _, height)| top + height)
-        .fold(0., f32::max);
     let hidden = album.0.len().saturating_sub(MAX_TILES);
 
-    div()
+    super::rounded_corners(div(), corners)
         .relative()
         .w(px(side))
         .h(px(height))
         .overflow_hidden()
-        .rounded(metrics.radius_bubble())
         .children(album.0.iter().zip(places).enumerate().map(
             |(ix, (tile, (left, top, width, height)))| {
                 let more = if ix + 1 == MAX_TILES { hidden } else { 0 };

@@ -95,7 +95,7 @@ impl Bridge {
                 .or(sender_name.as_ref())
                 .cloned()
                 .unwrap_or_else(|| "New WhatsApp message".into());
-            let body = message.preview_text();
+            let body = crate::tray::wording::body(message, sender_name.as_deref());
             crate::tray::deliver(std::sync::Arc::downgrade(&self.hub), chat_jid, title, body);
         }
 
@@ -478,7 +478,17 @@ impl Bridge {
                 }
 
                 let mut reads = self.reads();
-                changes.extend(chats.iter().map(|chat| chat_updated(chat, &mut reads)));
+                changes.extend(chats.iter().map(|chat| {
+                    if chat.archived {
+                        // Here to tell the windows it moved. The snapshot
+                        // holds the active list, so there it leaves.
+                        Change::from_store(DaemonEvent::ChatRemoved {
+                            jid: chat.jid.clone(),
+                        })
+                    } else {
+                        chat_updated(chat, &mut reads)
+                    }
+                }));
                 changes
             }
             _ => Vec::new(),

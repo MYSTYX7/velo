@@ -50,6 +50,8 @@ pub enum PreviewGlyph {
     Audio,
     Document,
     Sticker,
+    VoiceCall,
+    VideoCall,
 }
 
 impl PreviewGlyph {
@@ -80,6 +82,8 @@ impl PreviewGlyph {
             Self::Audio => crate::tr!(VoiceMessage),
             Self::Document => crate::tr!(Document),
             Self::Sticker => crate::tr!(StickerText),
+            Self::VoiceCall => crate::tr!(VoiceCall),
+            Self::VideoCall => crate::tr!(VideoCall),
         }
     }
 }
@@ -124,6 +128,8 @@ pub struct ChatRow {
     pub avatar_key: Option<String>,
     pub timestamp: Option<DateTime<Utc>>,
     pub unread: Unread,
+    /// One of the unread messages tags this account or answers it.
+    pub for_me: bool,
     pub preview: Preview,
     pub pinned: bool,
     pub pinned_at: Option<DateTime<Utc>>,
@@ -228,6 +234,7 @@ impl ChatRow {
             } else {
                 Unread::None
             },
+            for_me: chat.unread_for_me && chat.unread_count > 0,
             preview: preview_for(chat, typing, draft, is_own_number),
             pinned: chat.pinned_at.is_some(),
             pinned_at: chat.pinned_at,
@@ -326,10 +333,22 @@ fn preview_for(
 
     Preview::Message {
         prefix: prefix_for(chat, last),
-        glyph: last.media.as_ref().map(|m| PreviewGlyph::of(&m.media_type)),
+        glyph: glyph_for(last),
         text: body_for(last),
         status: last.delivery_in(is_own_number),
     }
+}
+
+/// What kind of thing the last message is, when it is not words.
+fn glyph_for(last: &ChatMessage) -> Option<PreviewGlyph> {
+    if let Some(SystemNotice::Call(record)) = &last.system {
+        return Some(if record.is_video {
+            PreviewGlyph::VideoCall
+        } else {
+            PreviewGlyph::VoiceCall
+        });
+    }
+    last.media.as_ref().map(|m| PreviewGlyph::of(&m.media_type))
 }
 
 /// Who wrote the last message, when that is not obvious from the row itself.
@@ -377,6 +396,14 @@ fn body_for(last: &ChatMessage) -> String {
     }
     match last.media.as_ref() {
         Some(media) => {
+            // The glyph already says it is a document; its name says which.
+            if let Some(name) = media
+                .file_name
+                .as_deref()
+                .filter(|name| media.media_type == MediaType::Document && !name.trim().is_empty())
+            {
+                return single_line(name);
+            }
             let label = PreviewGlyph::of(&media.media_type).label();
             // A voice note's length is the useful part of its preview — it is
             // the difference between "worth playing now" and "later".
@@ -561,6 +588,29 @@ mod tests {
     }
 
     #[test]
+    fn a_document_is_named_by_its_file() {
+        for (name, expected) in [
+            (Some("Floor plan.pdf"), "Floor plan.pdf"),
+            (None, "Document"),
+        ] {
+            let mut chat = chat(false);
+            let mut msg = message(false, "");
+            msg.media = Some(MediaContent::document(
+                "application/pdf".into(),
+                name.map(str::to_owned),
+            ));
+            chat.messages.push(msg);
+            let Preview::Message { text, glyph, .. } =
+                ChatRow::new(&chat, None, None, false).preview
+            else {
+                panic!("expected a message preview");
+            };
+            assert_eq!(text, expected);
+            assert_eq!(glyph, Some(PreviewGlyph::Document));
+        }
+    }
+
+    #[test]
     fn a_caption_is_shown_instead_of_the_media_label() {
         let mut chat = chat(false);
         let mut msg = message(false, "olha isso");
@@ -609,6 +659,24 @@ mod tests {
             Unread::Count(3),
             "a real count wins over the sentinel"
         );
+    }
+
+    #[test]
+    fn a_row_says_when_an_unread_message_is_for_this_account() {
+        let mut group = Chat::new("group@g.us".into());
+        let mut message = ChatMessage::new_incoming(
+            "TAG".into(),
+            "member@example.invalid".into(),
+            "hello".into(),
+        );
+        message.for_me = Some(velo_core::ForMe::Mention);
+        group.add_message(message);
+        assert!(ChatRow::new(&group, None, None, false).for_me);
+        // The mark makes no sound, so a muted group shows it too.
+        group.muted_until = Some(DateTime::<Utc>::MAX_UTC);
+        assert!(ChatRow::new(&group, None, None, false).for_me);
+        group.mark_as_read();
+        assert!(!ChatRow::new(&group, None, None, false).for_me);
     }
 
     #[test]

@@ -362,6 +362,7 @@ pub(super) struct SelectableRichText {
     link_targets: Arc<[SharedString]>,
     selection_key: MessageSelection,
     document_order: u64,
+    drawn_elsewhere: bool,
 }
 
 impl SelectableRichText {
@@ -382,7 +383,16 @@ impl SelectableRichText {
             link_targets,
             selection_key: selection_key.into(),
             document_order,
+            drawn_elsewhere: false,
         }
+    }
+
+    /// For text that lies over a picture of itself: it can be selected and
+    /// shows the selection, and paints no glyphs. A transparent colour does
+    /// not do that, because the system's emoji ignore the text colour.
+    pub(super) fn drawn_elsewhere(mut self) -> Self {
+        self.drawn_elsewhere = true;
+        self
     }
 
     fn paint_selection(
@@ -870,15 +880,17 @@ impl Element for SelectableRichText {
         for range in projection.ranges().iter().flatten().cloned() {
             Self::paint_selection(&layout, &self.text, range, selection_color, window);
         }
-        self.styled_text.paint(
-            global_id,
-            inspector_id,
-            bounds,
-            &mut (),
-            &mut (),
-            window,
-            cx,
-        );
+        if !self.drawn_elsewhere {
+            self.styled_text.paint(
+                global_id,
+                inspector_id,
+                bounds,
+                &mut (),
+                &mut (),
+                window,
+                cx,
+            );
+        }
 
         if self.links.is_empty() {
             return;

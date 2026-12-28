@@ -17,7 +17,7 @@ use gpui_component::ActiveTheme as _;
 use gpui_component::{Icon, IconName};
 use velo_core::MessageStatus;
 
-use crate::theme::{ActiveProductTheme as _, Rgb, TickInks};
+use crate::theme::{ActiveProductTheme as _, TickInks};
 
 use super::ProductIcon;
 
@@ -31,7 +31,7 @@ pub fn status_ticks(
     ticks: TickInks,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    ticks_for(status, size, ticks.delivered, ticks.read, cx)
+    ticks_for(status, size, ticks, cx.theme().danger, cx)
 }
 
 /// As [`status_ticks`], for a tick sitting on an outgoing bubble.
@@ -41,27 +41,42 @@ pub fn bubble_status_ticks(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let ticks = cx.product().ticks.sent;
-    ticks_for(status, size, ticks.delivered, ticks.read, cx)
+    ticks_for(status, size, ticks, cx.theme().danger, cx)
+}
+
+/// As [`status_ticks`], for a tick on the dark backing over a picture. The
+/// theme's red is not picked for that ground, so a failure keeps its shape and
+/// takes the light ink; the bubble's edge and the retry button carry the red.
+pub fn picture_status_ticks(
+    status: MessageStatus,
+    size: Pixels,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let ticks = cx.product().ticks.picture;
+    ticks_for(status, size, ticks, cx.product().hsla(ticks.delivered), cx)
 }
 
 fn ticks_for(
     status: MessageStatus,
     size: Pixels,
-    quiet: Rgb,
-    read: Rgb,
+    ticks: TickInks,
+    failed: Hsla,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let product = cx.product();
     let (icon, colour): (Icon, Hsla) = match status {
-        MessageStatus::Pending => (ProductIcon::Clock.into(), product.hsla(quiet)),
-        MessageStatus::Sent => (Icon::new(IconName::Check), product.hsla(quiet)),
-        MessageStatus::Delivered => (ProductIcon::CheckCheck.into(), product.hsla(quiet)),
+        MessageStatus::Pending => (ProductIcon::Clock.into(), product.hsla(ticks.delivered)),
+        MessageStatus::Sent => (Icon::new(IconName::Check), product.hsla(ticks.delivered)),
+        MessageStatus::Delivered => (
+            ProductIcon::CheckCheck.into(),
+            product.hsla(ticks.delivered),
+        ),
         // The one state that earns colour: it is the answer to "did they see
         // it", which is the question the ticks exist for.
         MessageStatus::Read | MessageStatus::Played => {
-            (ProductIcon::CheckCheck.into(), product.hsla(read))
+            (ProductIcon::CheckCheck.into(), product.hsla(ticks.read))
         }
-        MessageStatus::Failed => (Icon::new(IconName::TriangleAlert), cx.theme().danger),
+        MessageStatus::Failed => (Icon::new(IconName::TriangleAlert), failed),
     };
 
     icon.size(size).flex_shrink_0().text_color(colour)

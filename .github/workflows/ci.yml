@@ -112,6 +112,9 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: Run tests
         run: cargo nextest run --workspace --all-features
+      # Enforce allocation bounds without depending on runner speed.
+      - name: Check timeline allocations through 5,000 messages
+        run: cargo nextest run --locked --workspace --all-features --run-ignored only --no-tests fail --no-capture app::frame_cost::tests
       - name: Test call playout statistics
         run: |
           CARGO_TARGET_DIR=target/call-playout-tests cargo test \

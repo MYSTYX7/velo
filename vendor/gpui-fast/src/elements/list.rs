@@ -64,6 +64,9 @@ impl std::fmt::Debug for ListState {
 pub(crate) struct StateInner {
     pub(crate) last_layout_bounds: Option<Bounds<Pixels>>,
     pub(crate) last_padding: Option<Edges<Pixels>>,
+    /// The first item the last layout placed, and where its top came to lie in
+    /// the window.
+    placed_from: Option<(usize, Pixels)>,
     pub(crate) items: SumTree<ListItem>,
     pub(crate) scroll_anchor: Option<ScrollAnchor>,
     alignment: ListAlignment,
@@ -318,6 +321,7 @@ impl ListState {
         let state = Self(Rc::new(RefCell::new(StateInner {
             last_layout_bounds: None,
             last_padding: None,
+            placed_from: None,
             items: SumTree::default(),
             scroll_anchor: None,
             alignment,
@@ -754,6 +758,39 @@ impl ListState {
             }
         }
         None
+    }
+
+    /// The items the last layout placed in the viewport, from the top, with
+    /// their bounds in window coordinates.
+    ///
+    /// Unlike [`Self::bounds_for_item`] this also knows them while the list
+    /// rests at its end, and gives the very place they are painted at.
+    pub fn placed_items(&self) -> Vec<(usize, Bounds<Pixels>)> {
+        let state = &*self.0.borrow();
+        crate::fast::layers::invalidate::note_offset_read(&state.version);
+        let (Some(viewport), Some((first, mut top))) =
+            (state.last_layout_bounds, state.placed_from)
+        else {
+            return Vec::new();
+        };
+        let mut placed = Vec::new();
+        let mut cursor = state.items.cursor::<Count>(());
+        cursor.seek(&Count(first), Bias::Right);
+        while top < viewport.bottom()
+            && let Some(size) = cursor.item().and_then(|item| item.size_hint())
+        {
+            let bottom = top + size.height;
+            placed.push((
+                cursor.start().0,
+                Bounds::from_corners(
+                    point(viewport.left(), top),
+                    point(viewport.right(), bottom),
+                ),
+            ));
+            top = bottom;
+            cursor.next();
+        }
+        placed
     }
 
     /// Call this method when the user starts dragging the scrollbar.
@@ -1364,6 +1401,7 @@ impl StateInner {
                     &layout_response.scroll_top,
                     &mut item_origin,
                 );
+                self.placed_from = Some((layout_response.scroll_top.item_ix, item_origin.y));
                 for item in &mut layout_response.item_layouts {
                     crate::fast::layers::lists::place_list_item(
                         window,
@@ -1461,6 +1499,7 @@ impl StateInner {
                 }
             } else {
                 layout_response.item_layouts.clear();
+                self.placed_from = None;
             }
 
             Ok(layout_response)

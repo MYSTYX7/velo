@@ -5,6 +5,7 @@
 //! side asks it to add, cancel or list, and draws its answer.
 
 use super::*;
+use crate::components::parts;
 use crate::theme::Metrics;
 use chrono::{Datelike as _, Local, TimeZone as _, Timelike as _};
 use gpui_component::ActiveTheme as _;
@@ -258,39 +259,11 @@ impl WhatsAppApp {
     }
 }
 
-fn card(id: &'static str, metrics: Metrics, cx: &App) -> gpui::Stateful<gpui::Div> {
-    div()
+fn card(id: &'static str, cx: &App) -> gpui::Stateful<gpui::Div> {
+    parts::dialog_card(cx)
         .id(id)
-        .w_full()
-        .max_w(metrics.bubble_max_width())
         .max_h_full()
         .overflow_y_scroll()
-        .p(metrics.space_xxl())
-        .rounded(metrics.radius_xl())
-        .bg(cx.theme().background)
-        .flex()
-        .flex_col()
-        .gap(metrics.space_lg())
-}
-
-fn scrim(
-    id: &'static str,
-    focus: &FocusHandle,
-    metrics: Metrics,
-    cx: &App,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .track_focus(focus)
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(metrics.space_xxl())
-        .bg(crate::components::parts::scrim(cx).opacity(0.92))
-        .on_scroll(|_, _, cx| cx.stop_propagation())
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 fn title(text: &'static str, metrics: Metrics, cx: &App) -> impl IntoElement + use<> {
@@ -303,12 +276,7 @@ fn title(text: &'static str, metrics: Metrics, cx: &App) -> impl IntoElement + u
                 .size(metrics.scaled(22.))
                 .text_color(cx.theme().primary),
         )
-        .child(
-            div()
-                .text_size(metrics.text_title())
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(text),
-        )
+        .child(parts::dialog_title(text, cx))
 }
 
 pub(super) fn render_schedule_picker(
@@ -323,10 +291,10 @@ pub(super) fn render_schedule_picker(
     let preview: String = picker.text.chars().take(140).collect();
     let cancel = app.clone();
     let custom = app.clone();
-    scrim("schedule-modal", focus, metrics, cx)
+    parts::dialog_cover("schedule-modal", focus, cx)
         .debug_selector(|| "schedule-picker".into())
         .child(crate::motion::rise_in(
-            card("schedule-card", metrics, cx)
+            card("schedule-card", cx)
                 .child(title(crate::tr!(ScheduleMessage), metrics, cx))
                 .child(
                     div()
@@ -425,10 +393,7 @@ pub(super) fn render_schedule_picker(
                         .child(div().flex_1().child(Input::new(&picker.time))),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap(metrics.space_lg())
+                    parts::dialog_actions(cx)
                         .child(
                             Button::new("schedule-cancel")
                                 .label(crate::tr!(Cancel))
@@ -471,10 +436,10 @@ pub(super) fn render_scheduled_list(
         .cloned()
         .collect();
     let empty = here.is_empty();
-    scrim("scheduled-modal", focus, metrics, cx)
+    parts::dialog_cover("scheduled-modal", focus, cx)
         .debug_selector(|| "scheduled-list".into())
         .child(crate::motion::rise_in(
-            card("scheduled-card", metrics, cx)
+            card("scheduled-card", cx)
                 .child(title("Scheduled messages", metrics, cx))
                 .when(empty, |el| {
                     el.child(
@@ -518,7 +483,7 @@ pub(super) fn render_scheduled_list(
                         )
                 }))
                 .child(
-                    div().flex().justify_end().child(
+                    parts::dialog_actions(cx).child(
                         Button::new("scheduled-done")
                             .label("Done")
                             .disabled(false)

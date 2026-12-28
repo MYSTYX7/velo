@@ -377,6 +377,49 @@ pub fn mark_read_event(chat: &str, read: bool, ts_secs: i64) -> Event {
     )
 }
 
+/// The same decision as the server's snapshot repeats it on a full re-read.
+pub fn replayed_mark_read_event(chat: &str, read: bool, ts_secs: i64) -> Event {
+    let Event::MarkChatAsReadUpdate(mut update) = mark_read_event(chat, read, ts_secs) else {
+        unreachable!("the builder above makes this event")
+    };
+    update.from_full_sync = true;
+    Event::MarkChatAsReadUpdate(update)
+}
+
+/// A chat archived, or taken out of the archive, at a known second.
+pub fn archive_event(chat: &str, archived: bool, ts_secs: i64) -> Event {
+    Event::ArchiveUpdate(
+        wacore::types::events::ArchiveUpdate::builder()
+            .jid(jid(chat))
+            .timestamp(ts(ts_secs))
+            .maybe_action_timestamp(Some(ts(ts_secs)))
+            .action(Box::new({
+                let mut constructed: wa::sync_action_value::ArchiveChatAction = Default::default();
+                constructed.archived = Some(archived);
+                constructed
+            }))
+            .from_full_sync(false)
+            .build(),
+    )
+}
+
+/// The phone's "Keep chats archived" setting; `unarchive` is it switched off.
+pub fn unarchive_setting_event(unarchive: bool, ts_secs: i64) -> Event {
+    Event::UnarchiveChatsSettingUpdate(
+        wacore::types::events::UnarchiveChatsSettingUpdate::builder()
+            .unarchive_chats(unarchive)
+            .timestamp(ts(ts_secs))
+            .action(Box::new({
+                let mut constructed: wa::sync_action_value::UnarchiveChatsSetting =
+                    Default::default();
+                constructed.unarchive_chats = Some(unarchive);
+                constructed
+            }))
+            .from_full_sync(false)
+            .build(),
+    )
+}
+
 /// Learn PEER <-> PEER_LID in the device store's mapping table, the alias
 /// index the chat-store resolves against.
 pub async fn add_lid_mapping(store: &SqliteStore) {

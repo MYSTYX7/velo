@@ -13,7 +13,7 @@ use gpui::{
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::switch::Switch;
-use gpui_component::{Disableable as _, Icon, IconName, Selectable as _, Sizable as _};
+use gpui_component::{Disableable as _, Icon, IconName, Sizable as _};
 
 use velo_core::LogLevel;
 
@@ -53,12 +53,14 @@ pub fn render(
 
 /// A choice chip: filled in the accent when it is the one in effect, so the
 /// current setting reads at a glance. An outline's own selected state is a
-/// shade apart from its resting one — too faint to tell on a dark theme.
+/// shade apart from its resting one — too faint to tell on a dark theme. And
+/// the filled button's selected state is its pressed one, a duller accent than
+/// the rest of the app draws, so the state is only told to a screen reader.
 pub fn chosen(button: Button, selected: bool) -> Button {
     if selected {
-        button.primary().selected(true)
+        button.primary().toggled(true)
     } else {
-        button.outline()
+        button.outline().toggled(false)
     }
 }
 
@@ -221,7 +223,7 @@ fn empty(what: &'static str, metrics: Metrics, cx: &App) -> impl IntoElement + u
         .rounded(metrics.radius_md())
         .border_1()
         .border_color(cx.theme().border)
-        .px(metrics.space_lg())
+        .px(metrics.space_xl())
         .py(metrics.space_xl())
         .text_size(metrics.text_small())
         .text_color(cx.theme().muted_foreground)
@@ -249,12 +251,11 @@ fn plugin_controls(
         .flex()
         .items_center()
         .gap(metrics.space_md())
-        .px(metrics.space_xs())
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(metrics.text_meta())
+                .text_size(metrics.text_small())
                 .text_color(cx.theme().muted_foreground)
                 .child(crate::tr!(
                     ReloadingStopsEveryPluginAndStartsWhatIsInTheFolderNow
@@ -292,50 +293,25 @@ pub fn label(text: &'static str, metrics: Metrics, cx: &App) -> impl IntoElement
         .child(text)
 }
 
-/// A block of label/value lines, drawn as one surface.
-///
-/// Bordered rather than a bare list. Three lines on the background with
-/// hairlines under them read as the leftovers of a table someone deleted;
-/// a settings pane is a set of panels, and this is one panel.
+/// A block of label/value lines, on the same card the switches sit on.
 pub fn card(lines: Vec<(String, String)>, metrics: Metrics, cx: &App) -> impl IntoElement + use<> {
-    let last = lines.len().saturating_sub(1);
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .rounded(metrics.radius_md())
-        .overflow_hidden()
-        .glass_card(cx.theme().secondary, cx)
-        .border_1()
-        .border_color(cx.theme().border)
-        .children(
-            lines
-                .into_iter()
-                .enumerate()
-                .map(|(ix, (key, value))| row(key, value, ix == last, metrics, cx)),
-        )
+    let rows = lines
+        .into_iter()
+        .map(|(key, value)| row(key, value, metrics, cx).into_any_element())
+        .collect();
+    setting_card(rows, metrics, cx)
 }
 
 /// One label/value line.
-fn row(
-    key: String,
-    value: String,
-    is_last: bool,
-    metrics: Metrics,
-    cx: &App,
-) -> impl IntoElement + use<> {
+fn row(key: String, value: String, metrics: Metrics, cx: &App) -> impl IntoElement + use<> {
     div()
         .w_full()
         .flex()
         .items_center()
         .justify_between()
         .gap(metrics.space_xl())
-        .px(metrics.space_lg())
+        .px(metrics.space_xl())
         .py(metrics.space_lg())
-        // The panel's own edge is the last line's rule.
-        .when(!is_last, |el| {
-            el.border_b_1().border_color(cx.theme().border)
-        })
         .child(
             div()
                 .flex_shrink_0()
@@ -350,15 +326,15 @@ fn row(
                 .flex_1()
                 .min_w_0()
                 .font_features(crate::components::parts::tabular())
-                .text_size(metrics.text_meta())
+                .text_size(metrics.text_secondary())
                 .text_color(cx.theme().foreground)
                 .text_right()
                 .child(value),
         )
 }
 
-/// What a section is waiting on, stated plainly.
-fn pending(text: &'static str, metrics: Metrics, cx: &App) -> impl IntoElement + use<> {
+/// A sentence on a card of its own, beside the icon that says what kind it is.
+fn note(icon: Icon, text: &'static str, metrics: Metrics, cx: &App) -> impl IntoElement + use<> {
     div()
         .w_full()
         .flex()
@@ -366,16 +342,15 @@ fn pending(text: &'static str, metrics: Metrics, cx: &App) -> impl IntoElement +
         // floating in the middle of a paragraph reads as unattached to it.
         .items_start()
         .gap(metrics.space_lg())
-        .p(metrics.space_lg())
-        .rounded(metrics.radius_md())
+        .px(metrics.space_xl())
+        .py(metrics.space_lg())
+        .rounded(metrics.radius_lg())
         .glass_card(cx.theme().secondary, cx)
-        .border_1()
-        .border_color(cx.theme().border)
         .child(
-            Icon::new(IconName::Info)
-                .size(metrics.icon_small())
+            icon.size(metrics.icon_small())
                 .flex_shrink_0()
-                .text_color(cx.theme().muted_foreground),
+                // Down to the middle of the first line, which is taller.
+                .mt(metrics.scaled(3.)),
         )
         .child(
             // Without a shrinkable flex child the sentence lays out to its
@@ -586,7 +561,12 @@ fn notifications(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> Any
     let Some(options) = notifications::desktop_options() else {
         return group(
             label(crate::tr!(Notifications), metrics, cx),
-            pending(crate::tr!(NotificationsGuidance), metrics, cx),
+            note(
+                Icon::new(IconName::Info).text_color(cx.theme().muted_foreground),
+                crate::tr!(NotificationsGuidance),
+                metrics,
+                cx,
+            ),
             metrics,
         )
         .into_any_element();
@@ -716,30 +696,12 @@ fn privacy(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> AnyElemen
         .gap(metrics.space_xxl())
         .child(group(
             label(crate::tr!(Encryption), metrics, cx),
-            div()
-                .w_full()
-                .flex()
-                .items_start()
-                .gap(metrics.space_lg())
-                .p(metrics.space_lg())
-                .rounded(metrics.radius_md())
-                .glass_card(cx.theme().secondary, cx)
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(
-                    Icon::new(ProductIcon::Lock)
-                        .size(metrics.icon_small())
-                        .flex_shrink_0()
-                        .text_color(cx.theme().success),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(metrics.text_small())
-                        .text_color(cx.theme().muted_foreground)
-                        .child(crate::tr!(PrivacyGuidance)),
-                ),
+            note(
+                Icon::new(ProductIcon::Lock).text_color(cx.theme().success),
+                crate::tr!(PrivacyGuidance),
+                metrics,
+                cx,
+            ),
             metrics,
         ))
         .child(group(
@@ -1037,7 +999,7 @@ fn advanced(
             )
             .child(
                 div()
-                    .text_size(metrics.text_meta())
+                    .text_size(metrics.text_small())
                     .text_color(cx.theme().muted_foreground)
                     .child(crate::i18n::Language::current().log_note(active)),
             )
@@ -1063,7 +1025,7 @@ fn advanced(
             .when_some(forced, |el, forced| {
                 el.child(
                     div()
-                        .text_size(metrics.text_meta())
+                        .text_size(metrics.text_small())
                         .text_color(cx.theme().muted_foreground)
                         .child(format!(
                             "{} asked for {forced} when this started; the level above is \
@@ -1102,7 +1064,7 @@ fn advanced(
             div()
                 .flex()
                 .flex_col()
-                .gap(metrics.space_md())
+                .gap(metrics.space_lg())
                 .child(
                     div()
                         .text_size(metrics.text_small())
@@ -1168,10 +1130,12 @@ fn advanced(
         .gap(metrics.space_xxl())
         .when(!cfg!(target_family = "wasm"), |el| {
             el.child(
-                Button::new("review-whats-new")
-                    .outline()
-                    .label(crate::tr!(NewsTitle))
-                    .on_click(move |_, _, cx| entity.update(cx, |app, cx| app.open_news(cx))),
+                div().flex().child(
+                    Button::new("review-whats-new")
+                        .outline()
+                        .label(crate::tr!(NewsTitle))
+                        .on_click(move |_, _, cx| entity.update(cx, |app, cx| app.open_news(cx))),
+                ),
             )
         })
         .children(updates)

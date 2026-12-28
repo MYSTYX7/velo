@@ -59,7 +59,7 @@ pub mod window_identity;
 pub use activity::application_is_active;
 pub use capabilities::{calls_belong_to_another_tab, calls_unavailable, video_decode_unavailable};
 pub use clock::{sleep, with_timeout};
-pub use deep_link::{install_url_handler, startup_link, take_queued as take_queued_links};
+pub use deep_link::{install_url_handler, next_invite, startup_link};
 pub use fonts::{fonts, with_downloaded_fonts};
 pub use identity::front_end_id;
 pub use launch::run;

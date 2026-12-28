@@ -5,6 +5,7 @@
 //! trap behave as they do there.
 
 use super::*;
+use crate::components::parts;
 use crate::theme::Metrics;
 use gpui_component::ActiveTheme as _;
 use gpui_component::Disableable as _;
@@ -155,32 +156,13 @@ pub(super) fn render_poll_composer(
     let cancel = app.clone();
     let send = app.clone();
     let toggle = app.clone();
-    div()
-        .id("poll-composer-modal")
+    parts::dialog_cover("poll-composer-modal", focus, cx)
         .debug_selector(|| "poll-composer".into())
-        .track_focus(focus)
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(metrics.space_xxl())
-        .bg(crate::components::parts::scrim(cx).opacity(0.92))
-        .on_scroll(|_, _, cx| cx.stop_propagation())
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(crate::motion::rise_in(
-            div()
+            parts::dialog_card(cx)
                 .id("poll-composer-card")
-                .w_full()
-                .max_w(metrics.bubble_max_width())
                 .max_h_full()
                 .overflow_y_scroll()
-                .p(metrics.space_xxl())
-                .rounded(metrics.radius_xl())
-                .bg(cx.theme().background)
-                .flex()
-                .flex_col()
-                .gap(metrics.space_lg())
                 .child(
                     div()
                         .flex()
@@ -191,12 +173,7 @@ pub(super) fn render_poll_composer(
                                 .size(metrics.scaled(22.))
                                 .text_color(cx.theme().yellow),
                         )
-                        .child(
-                            div()
-                                .text_size(metrics.text_title())
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("Create poll"),
-                        ),
+                        .child(parts::dialog_title("Create poll", cx)),
                 )
                 .child(
                     div()
@@ -244,10 +221,7 @@ pub(super) fn render_poll_composer(
                         ),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap(metrics.space_lg())
+                    parts::dialog_actions(cx)
                         .child(
                             Button::new("poll-cancel")
                                 .label(crate::tr!(Cancel))

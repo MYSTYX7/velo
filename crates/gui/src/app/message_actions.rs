@@ -1,6 +1,7 @@
 //! Sent-message actions, scoped to the chat and row the menu named.
 
 use super::*;
+use crate::components::parts;
 use gpui_component::ActiveTheme as _;
 use gpui_component::FocusTrapElement as _;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -429,8 +430,7 @@ impl WhatsAppApp {
         true
     }
 
-    /// Forward everything selected: the picker takes the whole set and
-    /// sends each one to the chat chosen there.
+    /// Use timeline order even when the selection started at the bottom.
     pub(super) fn forward_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.forward_picker.is_some()
             || self.delete_confirmation.is_some()
@@ -439,24 +439,41 @@ impl WhatsAppApp {
         {
             return;
         }
-        let (jid, first) = self.message_selection[0].clone();
-        let Some(message) = self
-            .find_chat(&jid)
-            .and_then(|chat| chat.messages.iter().find(|m| m.id == first))
-        else {
+        let jid = &self.message_selection[0].0;
+        let Some(chat) = self.find_chat(jid) else {
             return;
         };
-        let preview: String = message.preview_text().chars().take(90).collect();
-        let message_ids: Vec<String> = self
+        let selected: std::collections::HashSet<_> = self
             .message_selection
             .iter()
-            .filter(|(chat, _)| chat == &jid)
-            .map(|(_, id)| id.clone())
+            .map(|(_, id)| id.as_str())
             .collect();
+        let messages: Vec<_> = chat
+            .messages
+            .iter()
+            .filter(|message| selected.contains(message.id.as_str()))
+            .collect();
+        if messages.len() != selected.len() {
+            self.notify_user(
+                "Some selected messages are unavailable.",
+                notices::Tone::Problem,
+                cx,
+            );
+            return;
+        }
+        let preview = if messages.len() == 1 {
+            messages[0].preview_text().chars().take(90).collect()
+        } else {
+            crate::tr!(messages_selected, messages.len())
+        };
+        let message_ids = messages.iter().map(|message| message.id.clone()).collect();
+        let note = cx.new(|cx| InputState::new(window, cx).placeholder("Add a message"));
         self.open_picker(
             super::forward::Purpose::Forward {
-                source_jid: jid,
+                source_jid: jid.clone(),
                 message_ids,
+                recipients: Vec::new(),
+                note,
             },
             preview,
             "Search chats",
@@ -593,89 +610,69 @@ pub(super) fn render_message_delete(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let metrics = cx.product().metrics;
-    let scope = if confirmation.can_everyone {
-        crate::tr!(Delete)
-    } else if confirmation.for_everyone {
+    // The one button's label, when the scope is not a choice.
+    let scope = if confirmation.for_everyone {
         crate::tr!(DeleteForEveryone)
     } else {
         crate::tr!(DeleteForMe)
     };
     let delete_for_me = app.clone();
     let delete_for_everyone = app.clone();
-    let chat_name = &confirmation.chat_name;
-    let preview = &confirmation.message_preview;
-    let message_time = &confirmation.message_time;
     let many = confirmation.message_ids.len() > 1;
-    let count_label = crate::tr!(messages_selected, confirmation.message_ids.len());
+    // Which message it is, or how many when there is more than one.
+    let detail = if many {
+        format!(
+            "· {}",
+            crate::tr!(messages_selected, confirmation.message_ids.len())
+        )
+    } else {
+        format!("· {}", confirmation.message_time)
+    };
     let title = if many {
         crate::tr!(ConfirmDeletionOfTheseMessages)
     } else {
         crate::tr!(ConfirmDeletionOfThisMessage)
     };
     let cancel = app.clone();
-    div()
-        .id("message-delete-modal")
+    parts::dialog_cover("message-delete-modal", focus, cx)
         .debug_selector(|| "message-delete-modal".into())
-        .track_focus(focus)
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(metrics.space_xxl())
-        .bg(crate::components::parts::scrim(cx).opacity(0.92))
-        .on_scroll(|_, _, cx| cx.stop_propagation())
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
-            div()
-                .w_full()
-                .max_w(metrics.bubble_max_width())
-                .p(metrics.space_xxl())
-                .rounded(metrics.radius_lg())
-                .bg(cx.theme().background)
-                .flex()
-                .flex_col()
-                .gap(metrics.space_lg())
+            parts::dialog_card(cx)
                 .child(
-                    div()
-                        .id("message-delete-scope")
-                        .debug_selector(|| "message-delete-scope".into())
-                        .child(scope),
+                    parts::dialog_title(title, cx).debug_selector(|| "message-delete-title".into()),
                 )
-                .child(
-                    div()
-                        .id("message-delete-chat")
-                        .debug_selector(|| "message-delete-chat".into())
-                        .child(crate::tr!(conversation, chat_name)),
-                )
-                .when(many, |el| {
-                    el.child(
-                        div()
-                            .id("message-delete-count")
-                            .debug_selector(|| "message-delete-count".into())
-                            .child(count_label),
-                    )
-                })
-                .when(!many, |el| {
-                    el.child(
-                        div()
-                            .id("message-delete-preview")
-                            .debug_selector(|| "message-delete-preview".into())
-                            .child(crate::tr!(message_preview, preview)),
-                    )
-                })
-                .child(
-                    div()
-                        .id("message-delete-time")
-                        .debug_selector(|| "message-delete-time".into())
-                        .child(crate::tr!(message_time, message_time)),
-                )
-                .child(title)
                 .child(
                     div()
                         .flex()
-                        .justify_end()
-                        .gap(metrics.space_md())
+                        .gap(metrics.space_sm())
+                        .text_size(metrics.text_secondary())
+                        .text_color(cx.theme().muted_foreground)
+                        .child(
+                            parts::one_line()
+                                .min_w_0()
+                                .debug_selector(|| "message-delete-chat".into())
+                                .child(confirmation.chat_name.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .debug_selector(|| "message-delete-detail".into())
+                                .child(detail),
+                        ),
+                )
+                .when(!many, |el| {
+                    el.child(
+                        div()
+                            .debug_selector(|| "message-delete-preview".into())
+                            .p(metrics.space_md())
+                            .rounded(metrics.radius_lg())
+                            .bg(cx.theme().secondary)
+                            .text_size(metrics.text_body())
+                            .child(confirmation.message_preview.clone()),
+                    )
+                })
+                .child(
+                    parts::dialog_actions(cx)
                         .child(
                             div()
                                 .id("message-delete-cancel")
@@ -743,30 +740,44 @@ pub(super) fn render_message_delete(
         .focus_trap("message-delete-trap", focus)
 }
 
-/// The bar select mode puts over the conversation: how many are chosen,
-/// and what can be done with all of them at once.
-pub(super) fn render_selection_bar(
+/// What select mode puts in place of the conversation's header: how many are
+/// chosen, and what can be done with all of them at once. The same bar as the
+/// header, so the timeline under it does not move.
+pub(crate) fn render_selection_header(
     app: Entity<WhatsAppApp>,
     count: usize,
+    layout: crate::responsive::ResponsiveLayout,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let metrics = cx.product().metrics;
+    let metrics = *layout.metrics();
     let forward = app.clone();
     let copy = app.clone();
     let delete = app.clone();
     let cancel = app.clone();
     div()
+        .debug_selector(|| "selection-header".into())
+        .h(layout.header_height())
+        .flex_shrink_0()
         .flex()
+        .flex_wrap()
         .items_center()
-        .gap(metrics.space_md())
-        .px(metrics.space_lg())
-        .py(metrics.space_sm())
-        .rounded_full()
-        .bg(cx.theme().popover)
-        .border_1()
-        .border_color(cx.theme().border)
-        .shadow_md()
-        .child(div().child(crate::tr!(messages_selected, count)))
+        .gap(metrics.space_xs())
+        .pl(layout.padding())
+        .pr(metrics.space_lg())
+        .bg(crate::theme::material::panel(cx, cx.theme().sidebar))
+        .mx(metrics.space_sm())
+        .my(metrics.space_xs())
+        .rounded(metrics.radius_xl())
+        .shadow_sm()
+        .child(
+            crate::components::parts::one_line()
+                .flex_1()
+                .min_w_0()
+                .text_size(metrics.text_strong())
+                .text_color(cx.theme().foreground)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(crate::tr!(messages_selected, count)),
+        )
         .child(
             Button::new("selection-forward")
                 .label(crate::tr!(Forward))
@@ -866,6 +877,110 @@ mod tests {
     }
 
     #[gpui::test]
+    fn choosing_messages_takes_the_place_of_the_header(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = delete_fixture(cx);
+        assert!(cx.debug_bounds("selection-header").is_none());
+        cx.update(|_window, cx| {
+            app.update(cx, |app, cx| {
+                app.find_chat_mut("peer@example.invalid")
+                    .unwrap()
+                    .add_message(ChatMessage::new_incoming(
+                        "RECEIVED-1".into(),
+                        "peer@example.invalid".into(),
+                        "hi".into(),
+                    ));
+                app.begin_selection("peer@example.invalid", "SENT-1", cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let header = cx.debug_bounds("selection-header").unwrap();
+        let first = cx.debug_bounds("row-SENT-1").unwrap();
+        assert!(header.left() > gpui::px(0.));
+        assert!(header.bottom() <= first.top());
+        // Each side of the conversation keeps its own edge.
+        let sent = cx.debug_bounds("msg-SENT-1").unwrap();
+        let received = cx.debug_bounds("msg-RECEIVED-1").unwrap();
+        assert!(sent.left() > first.center().x);
+        assert!(received.left() > first.left());
+        assert!(received.right() < first.center().x);
+        cx.update(|_window, cx| {
+            app.update(cx, |app, cx| assert!(app.cancel_selection(cx)));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("selection-header").is_none());
+    }
+
+    #[gpui::test]
+    fn forwarding_limits_recipients_and_allows_replacement(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = delete_fixture(cx);
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.begin_selection("peer@example.invalid", "SENT-1", cx);
+                app.forward_selected(window, cx);
+                for n in 0..6 {
+                    app.pick_chat(format!("{n}@example.invalid"), window, cx);
+                }
+                app.pick_chat("0@example.invalid".into(), window, cx);
+                app.pick_chat("replacement@example.invalid".into(), window, cx);
+                let forward::Purpose::Forward { recipients, .. } =
+                    &app.forward_picker.as_ref().unwrap().purpose
+                else {
+                    panic!("expected forwarding mode")
+                };
+                assert_eq!(recipients.len(), 5);
+                assert!(!recipients.iter().any(|jid| jid == "5@example.invalid"));
+                assert_eq!(recipients.last().unwrap(), "replacement@example.invalid");
+                assert_eq!(app.message_selection.len(), 1);
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn forwarding_keeps_timeline_order_and_backs_out_one_step_at_a_time(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (mut cx, app) = delete_fixture(cx);
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                let jid = "peer@example.invalid";
+                app.begin_selection(jid, "SENT-2", cx);
+                app.toggle_selection(jid, "SENT-1", cx);
+                app.forward_selected(window, cx);
+                app.pick_chat(jid.into(), window, cx);
+                let search = app.forward_picker.as_ref().unwrap().input.clone();
+                search.update(cx, |input, cx| input.set_value("other", window, cx));
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            app.update(cx, |app, cx| {
+                let other = "other@example.invalid";
+                app.choose_highlighted(window, cx);
+                let picker = app.forward_picker.as_ref().unwrap();
+                let forward::Purpose::Forward {
+                    message_ids,
+                    recipients,
+                    ..
+                } = &picker.purpose
+                else {
+                    panic!("expected forwarding mode");
+                };
+                assert_eq!(message_ids.as_slice(), ["SENT-1", "SENT-2"]);
+                assert_eq!(recipients.as_slice(), ["peer@example.invalid", other]);
+                app.pick_chat(other.into(), window, cx);
+                app.close_overlay(window, cx);
+                assert!(app.forward_picker.is_none());
+                assert_eq!(app.message_selection.len(), 2);
+                app.close_overlay(window, cx);
+                assert!(app.message_selection.is_empty());
+            });
+        });
+    }
+
+    #[gpui::test]
     fn delete_confirmation_identifies_target_and_cancel_never_attempts_revoke(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -886,10 +1001,10 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("message-delete-modal").is_some());
-        assert!(cx.debug_bounds("message-delete-scope").is_some());
+        assert!(cx.debug_bounds("message-delete-title").is_some());
         assert!(cx.debug_bounds("message-delete-chat").is_some());
         assert!(cx.debug_bounds("message-delete-preview").is_some());
-        assert!(cx.debug_bounds("message-delete-time").is_some());
+        assert!(cx.debug_bounds("message-delete-detail").is_some());
         cx.read(|cx| {
             let app = app.read(cx);
             let confirmation = app.delete_confirmation.as_ref().unwrap();

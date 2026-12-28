@@ -2057,3 +2057,13 @@ Non-obvious behaviour, and the reasoning behind it. Read the entry before changi
   so ticks and "0:12" voice notes are the same before and after a switch.
   Nobody tells a follower *which* message was edited or deleted, so
   `Chat::follow_summary` drops a kept timeline that no longer agrees with it.
+- **A chat can leave the archive without anybody saying so.** With "Keep chats
+  archived" switched off, a new incoming message takes its chat out, and the
+  phone sends no update for it: every device is expected to work it out. So
+  the store keeps that setting and the time of each archiving, and
+  `store::archive` lets a message newer than both bring the chat back, in
+  whichever order the three arrive. An account paired before these were kept
+  never hears of them again, which is why the session replays the RegularLow
+  collection once per account. That snapshot also repeats old "mark as
+  unread" actions of chats read since, so a replayed mark never touches a
+  chat whose unread state is known.

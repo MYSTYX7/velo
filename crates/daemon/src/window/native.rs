@@ -227,9 +227,10 @@ mod tests {
             // The marker is best-effort on purpose: a test that has already
             // killed this child may have taken its directory with it, and a
             // failed `touch` printing to the test log is pure noise.
+            // Replace the shell so killing the child also closes its test pipes.
             writeln!(
                 file,
-                "#!/bin/sh\ntouch '{}' 2>/dev/null\nsleep 30",
+                "#!/bin/sh\ntouch '{}' 2>/dev/null\nexec sleep 30",
                 marker.display()
             )
             .unwrap();

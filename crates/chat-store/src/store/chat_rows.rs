@@ -334,7 +334,8 @@ pub(super) fn ensure_preference_chat(
 /// side's covered messages re-badge; sticky user prefs (pin/mute/archive,
 /// name, ephemeral) keep dest's value and fall back to src's. For mute and
 /// archive, an explicit app-state answer (including unmute/unarchive) beats a
-/// history-only value from the other alias. A manual-unread marker on either
+/// history-only value from the other alias, and of two answers about the
+/// archive the newer one holds. A manual-unread marker on either
 /// side survives; otherwise the badge is recounted.
 pub(crate) fn merge_chat_metadata(
     conn: &mut SqliteConnection,
@@ -357,6 +358,7 @@ pub(crate) fn merge_chat_metadata(
         Option<String>,
         i64,
         bool,
+        i64,
     );
     let prefs = |conn: &mut SqliteConnection, key: &str| -> QueryResult<Option<PrefRow>> {
         chat_row(device_id, key)
@@ -374,6 +376,7 @@ pub(crate) fn merge_chat_metadata(
                 dsl::address_book_fallback,
                 dsl::mute_revision,
                 dsl::unread_initialized,
+                dsl::archive_decided_ms,
             ))
             .first(conn)
             .optional()
@@ -385,7 +388,7 @@ pub(crate) fn merge_chat_metadata(
     let dest_before = prefs(conn, dest)?;
     ensure_chat(conn, device_id, dest)?;
     let dest_row = dest_before.unwrap_or((
-        0, 0, None, None, false, None, None, false, false, false, None, 0, false,
+        0, 0, None, None, false, None, None, false, false, false, None, 0, false, 0,
     ));
     let dest_state = read_state(conn, device_id, dest)?;
 
@@ -410,7 +413,9 @@ pub(crate) fn merge_chat_metadata(
     // Preserve that explicit answer even when it is false/NULL; otherwise
     // keep the established sticky fallback between history-only rows. If
     // both sides have explicit answers, the surviving (more active) row wins
-    // as it did before this provenance was tracked.
+    // for the mute as it did before this provenance was tracked. The archive
+    // knows when each side was decided, so there the newer answer wins: the
+    // phone may name either identity.
     let muted_until = if dest_row.7 {
         dest_row.3
     } else if src_row.7 {
@@ -418,10 +423,10 @@ pub(crate) fn merge_chat_metadata(
     } else {
         dest_row.3.or(src_row.3)
     };
-    let archived = if dest_row.8 {
-        dest_row.4
-    } else if src_row.8 {
+    let archived = if src_row.8 && (!dest_row.8 || src_row.13 > dest_row.13) {
         src_row.4
+    } else if dest_row.8 {
+        dest_row.4
     } else {
         dest_row.4 || src_row.4
     };
@@ -445,6 +450,7 @@ pub(crate) fn merge_chat_metadata(
             dsl::mute_appstate_seen.eq(dest_row.7 || src_row.7),
             dsl::mute_revision.eq(src_row.11.max(dest_row.11).saturating_add(1)),
             dsl::archive_appstate_seen.eq(dest_row.8 || src_row.8),
+            dsl::archive_decided_ms.eq(src_row.13.max(dest_row.13)),
             dsl::read_boundary_ms.eq(merged.watermark_ms),
             dsl::read_boundary_ids.eq(ids_json),
         ))

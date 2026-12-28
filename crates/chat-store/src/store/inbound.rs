@@ -123,6 +123,11 @@ pub(super) fn apply_inbound(
                     },
                 )?;
             }
+            // The same messages that raise the badge can take the chat out of
+            // the archive.
+            if unread_delta > 0 {
+                super::archive::message_arrived(conn, device_id, &chat, ts_ms, cs)?;
+            }
             if inserted != StoredRow::Skipped {
                 cs.message_chats.insert(chat);
             }

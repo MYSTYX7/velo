@@ -168,7 +168,7 @@ impl WhatsAppApp {
             .find_chat(chat_jid)
             .is_some_and(|chat| chat.messages.iter().any(|m| m.id == message_id));
         if loaded {
-            self.jump_to_message(message_id, cx);
+            self.point_out_message(message_id, cx);
         }
         loaded
     }

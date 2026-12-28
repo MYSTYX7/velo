@@ -39,13 +39,7 @@ pub fn run() {
         let result = if uninstall {
             system::uninstall(false, &|_| {})
         } else {
-            system::install(
-                Options {
-                    desktop_shortcut: true,
-                    start_at_sign_in: true,
-                },
-                &|_| {},
-            )
+            system::install(None, &|_| {})
         };
         if result.is_err() {
             std::process::exit(1);
@@ -221,7 +215,7 @@ impl Setup {
             let result = if uninstall {
                 system::uninstall(remove_data, &report)
             } else {
-                system::install(options, &report)
+                system::install(Some(options), &report)
             };
             let _ = tx.send(Report::Finished(result));
         });

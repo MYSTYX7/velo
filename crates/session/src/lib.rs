@@ -4,6 +4,7 @@
 //! keeping the async/network logic separate from the UI.
 
 mod exec;
+mod for_me;
 mod group_notice;
 pub mod media;
 mod mentions;
@@ -26,8 +27,8 @@ pub use velo_chat_store::set_keep_deleted_probe;
 pub use video::{CameraPreview, set_camera_preferences};
 pub use whatsapp::{
     AvatarRecorder, BackfillFile, BackfillReport, ChannelView, ContactCheckView, ContactView,
-    GroupDetails, GroupListEntry, GroupParticipantView, HistoryCoverage, JoinGroupView,
-    JoinRequestView, OutgoingFile, ParticipantChange, PollView, ProfileView, ReadBoundary,
-    UiEventReceiver, UiEventTryRecvError, WhatsAppClient, prepare_store, resolve_database_path,
-    wipe_local_state,
+    DownloadFailed, GroupDetails, GroupListEntry, GroupParticipantView, HistoryCoverage,
+    JoinGroupView, JoinRequestView, OutgoingFile, ParticipantChange, PollView, ProfileView,
+    ReadBoundary, UiEventReceiver, UiEventTryRecvError, WhatsAppClient, prepare_store,
+    resolve_database_path, wipe_local_state,
 };

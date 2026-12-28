@@ -89,7 +89,9 @@ fn same_path(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
 }
 
-pub fn install(options: Options, progress: &dyn Fn(Step)) -> Result<(), String> {
+/// Silent installs have no interactive choices. Leave the desktop and
+/// sign-in preferences untouched, including on upgrades.
+pub fn install(options: Option<Options>, progress: &dyn Fn(Step)) -> Result<(), String> {
     let entries = payload::entries()?;
     if entries.is_empty() {
         return Err("This copy of Velo Setup was built without Velo inside it.".into());
@@ -148,14 +150,18 @@ pub fn install(options: Options, progress: &dyn Fn(Step)) -> Result<(), String> 
     let window = dir.join(WINDOW_EXE);
     repoint_pins(&dir, &window);
     shortcut(&start_menu_link(), &window)?;
-    if options.desktop_shortcut {
-        shortcut(&desktop_link(), &window)?;
-    } else {
-        remove_link_into(&desktop_link(), &dir);
+    if let Some(options) = &options {
+        if options.desktop_shortcut {
+            shortcut(&desktop_link(), &window)?;
+        } else {
+            remove_link_into(&desktop_link(), &dir);
+        }
     }
 
     progress(Step::Registering);
-    set_start_at_sign_in(options.start_at_sign_in, &dir.join(DAEMON_EXE))?;
+    if let Some(options) = options {
+        set_start_at_sign_in(options.start_at_sign_in, &dir.join(DAEMON_EXE))?;
+    }
     register_uninstaller(&dir, &entries)?;
     register_whatsapp_handler(&dir);
     // Before the first toast: Settings lists Velo by name and logo, and the
@@ -221,6 +227,17 @@ pub fn uninstall(remove_data: bool, progress: &dyn Fn(Step)) -> Result<(), Strin
     stop_velo()?;
     progress(Step::Removing);
     let dir = install_dir();
+    // Only remove files shipped by this installer. Leave unrelated
+    // documents alone and keep the uninstall registration on failure.
+    for entry in payload::entries()? {
+        let file = dir.join(entry.name);
+        if let Err(error) = std::fs::remove_file(file)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("Could not remove {}: {error}", entry.name));
+        }
+    }
+    schedule_cleanup(&dir).map_err(|e| format!("Could not start uninstaller cleanup: {e}"))?;
     remove_link_into(&start_menu_link(), &dir);
     remove_link_into(&desktop_link(), &dir);
     if let Ok(key) = CURRENT_USER.create(RUN_KEY)
@@ -234,24 +251,6 @@ pub fn uninstall(remove_data: bool, progress: &dyn Fn(Step)) -> Result<(), Strin
     }
     let _ = CURRENT_USER.remove_tree(UNINSTALL_KEY);
     unregister_whatsapp_handler();
-    // Every file but the one running this; a short-lived helper takes the
-    // directory, with this program in it, once this has exited.
-    if let Ok(read) = std::fs::read_dir(&dir) {
-        for entry in read.flatten() {
-            let path = entry.path();
-            if path
-                .file_name()
-                .is_some_and(|n| n.eq_ignore_ascii_case(UNINSTALLER))
-            {
-                continue;
-            }
-            if path.is_dir() {
-                let _ = std::fs::remove_dir_all(&path);
-            } else {
-                let _ = std::fs::remove_file(&path);
-            }
-        }
-    }
     if remove_data {
         // The store, the media, the sign-in: one directory, deleted whole
         // so nothing is left orphaned behind a new device. Then Velo's own
@@ -270,18 +269,40 @@ pub fn uninstall(remove_data: bool, progress: &dyn Fn(Step)) -> Result<(), Strin
         let _ = CURRENT_USER.remove_tree(format!(r"Software\Classes\AppUserModelId\{APP_ID}"));
     }
     refresh_shell();
-    // Retried once a second for up to ten minutes: this program is still
-    // running, showing "removed", until the person closes it, and the
-    // directory cannot go while it does. One attempt after a fixed pause
-    // left the folder behind whenever the window stayed open.
-    let quoted = dir.display().to_string();
-    let _ = std::process::Command::new("cmd")
-        .raw_arg(format!(
-            "/d /c for /l %i in (1,1,600) do @(ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{quoted}\" 2>nul & if not exist \"{quoted}\" exit /b)"
-        ))
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
-        .spawn();
     Ok(())
+}
+
+/// The running uninstaller is locked until this process exits. Pass the
+/// directory as data. Only delete that one file, then an empty directory.
+/// An intervening installation or unrelated file must survive the retry.
+fn schedule_cleanup(dir: &Path) -> std::io::Result<std::process::Child> {
+    let windows = std::env::var_os("SystemRoot")
+        .ok_or_else(|| std::io::Error::other("Missing SystemRoot"))?;
+    let system = PathBuf::from(windows).join("System32");
+    std::process::Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"))
+        .current_dir(&system)
+        .env("VELO_REMOVE_DIR", dir)
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg(r"
+            $dir = $env:VELO_REMOVE_DIR
+            $file = [IO.Path]::Combine($dir, 'uninstall.exe')
+            $app = [IO.Path]::Combine($dir, 'velo.exe')
+            for ($n = 0; $n -lt 600; $n++) {
+                if ([IO.File]::Exists($app)) { exit 0 }
+                try {
+                    [IO.File]::Delete($file)
+                    if ([IO.Directory]::Exists($dir) -and [IO.Directory]::GetFileSystemEntries($dir).Length -eq 0) {
+                        [IO.Directory]::Delete($dir, $false)
+                    }
+                    exit 0
+                } catch {
+                    Start-Sleep -Seconds 1
+                }
+            }
+            exit 1
+        ")
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
 }
 
 /// Start the installed window, detached from this process.
@@ -606,6 +627,44 @@ fn refresh_shell() {
 #[cfg(test)]
 mod tests {
     use super::is_velo_data_folder;
+
+    #[test]
+    fn cleanup_waits_for_unlock_and_respects_a_reinstall() {
+        use std::fs;
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let dir =
+            std::env::temp_dir().join(format!("Velo cleanup & [test] {}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join(super::UNINSTALLER);
+        let lock = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(&file)
+            .unwrap();
+        let mut child = super::schedule_cleanup(&dir).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        assert!(child.try_wait().unwrap().is_none());
+        drop(lock);
+        assert!(child.wait().unwrap().success());
+        assert!(!dir.exists());
+
+        fs::create_dir(&dir).unwrap();
+        fs::write(&file, b"new setup").unwrap();
+        let app = dir.join(super::WINDOW_EXE);
+        fs::write(&app, b"new app").unwrap();
+        assert!(
+            super::schedule_cleanup(&dir)
+                .unwrap()
+                .wait()
+                .unwrap()
+                .success()
+        );
+        assert_eq!(fs::read(&file).unwrap(), b"new setup");
+        fs::remove_file(app).unwrap();
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn only_velos_own_folders_are_data_folders() {

@@ -4,7 +4,7 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: Thanks for taking the time. Please leave out phone numbers, names and message text.
+      value: Use test content. Do not post chats, names, phone numbers, QR codes, invite links, session files or unredacted logs. See SECURITY.md for sensitive reports.
   - type: textarea
     id: what
     attributes:
@@ -16,25 +16,40 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
+      description: Include a short sequence with test data, or say what you tried if it happens intermittently.
       placeholder: |
         1. Open a group chat
         2. Right-click a message
-        3. ...
+        3. Describe the result
+    validations:
+      required: true
   - type: input
     id: version
     attributes:
       label: Velo version
       description: Settings → About, or the installer's file name.
-      placeholder: "1.3.0"
+      placeholder: "Version or source commit"
     validations:
       required: true
   - type: input
-    id: windows
+    id: platform
     attributes:
-      label: Windows version
-      placeholder: Windows 11 24H2
+      label: Operating system and desktop
+      placeholder: Windows 11 24H2, Fedora KDE Wayland, macOS 15 Apple Silicon
+    validations:
+      required: true
+  - type: input
+    id: package
+    attributes:
+      label: How did you install Velo?
+      placeholder: Setup, portable, Scoop, Homebrew, deb, rpm, Arch, source, or unknown
+  - type: textarea
+    id: sync
+    attributes:
+      label: For sync and delivery problems
+      description: Is the problem in one chat or all chats? Old history or new messages? Which direction? Does it persist after reconnecting?
   - type: textarea
     id: screenshots
     attributes:
       label: Screenshots
-      description: Drag images here. Blur anything private.
+      description: Use synthetic data and check the entire screenshot before attaching it.

@@ -267,6 +267,7 @@ impl WhatsAppApp {
                 self.recovery.update(cx, |recovering, _| recovering.stop());
                 self.app_state = AppState::Connected;
                 self.avatar_manager.on_connected();
+                self.link_pictures.reconnected();
                 if let Some(client) = self.client.as_ref() {
                     client.set_online(self.window_focused);
                 }

@@ -32,10 +32,11 @@ mod frame_cost;
 pub(crate) mod global_search;
 pub(crate) mod group_actions;
 pub(crate) mod invite_prompt;
+pub(crate) mod link_pictures;
 mod media;
 pub(crate) mod media_ctl;
 mod media_materialization;
-mod message_actions;
+pub(crate) mod message_actions;
 pub(crate) mod message_info;
 pub(crate) mod message_menu;
 pub(crate) mod message_pins;
@@ -50,6 +51,8 @@ pub(crate) mod reactors;
 mod recording;
 mod recovery;
 pub(crate) mod reminders;
+#[cfg(test)]
+mod run_picture_tests;
 pub(crate) mod scheduling;
 mod search;
 pub(crate) mod settings;
@@ -147,6 +150,7 @@ enum KeyboardOwner {
     /// The conversation list, which owns the arrow keys that move between
     /// chats. The resting owner of a window with no conversation open.
     ChatList,
+    StatusReader,
     /// The window itself: the one surface that is always on screen, and so
     /// the only honest answer when nothing more specific is drawn. Its
     /// actions are the window-level ones — search, settings, escape — which
@@ -187,6 +191,7 @@ enum KeyboardOwner {
 pub struct KeyboardSurfaces {
     /// The conversation list.
     pub chat_list: bool,
+    pub status_reader: bool,
     /// The composer — which the offline strip replaces, and which a phone
     /// showing its list is not drawing at all.
     pub composer: bool,
@@ -853,6 +858,8 @@ pub struct WhatsAppApp {
     backdrop: crate::platform::backdrop::Backdrop,
     pub(crate) arrivals: crate::motion::Arrivals,
     pub(crate) reaction_arrivals: crate::motion::Arrivals,
+    /// The message a jump just led to: its chat, its id, and when.
+    pub(crate) pointed_out: Option<(String, String, wacore::time::Instant)>,
     pub(crate) rail_motion: crate::motion::LayoutSpring,
     pub(crate) shared_files_filter: crate::views::shared_files::Filter,
     pub(crate) shared_files_sort: crate::views::shared_files::Sort,
@@ -1063,6 +1070,8 @@ pub struct WhatsAppApp {
     /// daemon may refuse it, so the bubble marks it as requested and a tap
     /// asks again.
     pending_ballots: std::collections::HashMap<(String, String), Vec<u32>>,
+    /// The larger pictures of the links on screen.
+    link_pictures: link_pictures::LinkPictures,
     /// Where both paged lists continue, and whether either is asking. See
     /// [`paging`].
     pages: Entity<paging::Pages>,
@@ -1085,9 +1094,9 @@ pub struct WhatsAppApp {
     /// position, both of which belong to what is on screen. Switching chats
     /// resets it, which is also what puts the reader at the newest message.
     message_list: ListState,
-    /// The reader has scrolled up, away from the newest message; the
-    /// conversation shows a button back down. Set by the list's own scroll
-    /// handler, and only when it flips, so scrolling costs no extra frames.
+    /// The newest message is out of view; the conversation shows a button back
+    /// down. Set from how the timeline was last laid out, and only when it
+    /// flips, so scrolling costs no extra frames.
     pub(crate) away_from_latest: bool,
     /// Messages that arrived after the reader left the latest row.
     jump_new_count: u32,
@@ -1096,6 +1105,9 @@ pub struct WhatsAppApp {
     /// Unread snapshot for the chat currently open. Survives mark-as-read so
     /// the divider stays until the reader leaves.
     open_unread: Option<(String, UnreadMark)>,
+    /// Messages for this account in the open chat that the reader has not been
+    /// taken to yet. Outlives mark-as-read, like the unread divider.
+    for_me_waiting: std::collections::HashSet<String>,
     /// Scroll to the unread divider on the next timeline sync.
     pending_unread_scroll: bool,
     /// What `message_list` was last reset or spliced for, so a new message
@@ -1332,7 +1344,7 @@ pub struct WhatsAppApp {
     /// A chat an accepted invite asked to open once its row is hydrated.
     pending_invite_chat: Option<String>,
     invite_generation: u64,
-    /// The forward picker, while one message waits for a destination.
+    /// Shared picker for forwarding, new chats and contact sharing.
     forward_picker: Option<forward::ForwardPicker>,
     pending_message_actions: HashSet<(String, String)>,
     #[cfg(test)]
@@ -1358,6 +1370,7 @@ pub struct WhatsAppApp {
     destination_selections: HashMap<&'static str, Option<String>>,
     /// Whose status updates are open, and which one of them.
     status_pane: StatusPane,
+    pub(crate) status_focus: FocusHandle,
     /// The broadcast grouped by author, against the message count it was
     /// built from.
     status_feed_cache: RefCell<Option<(usize, velo_core::StatusFeed)>>,
@@ -1379,6 +1392,8 @@ pub struct WhatsAppApp {
     last_avatar_window_fingerprint: Option<u64>,
     /// Pictures of people this account has no chat with.
     people_pictures: people::PeoplePictures,
+    /// Where the open chat's rows keep the place of the sender's picture.
+    pub(crate) run_pictures: crate::components::RunPictures,
 }
 
 /// Store-backed conversation and attention facts delivered with a message.
@@ -1906,6 +1921,7 @@ impl WhatsAppApp {
             rail_motion: Default::default(),
             arrivals: Default::default(),
             reaction_arrivals: Default::default(),
+            pointed_out: None,
             shared_files_filter: Default::default(),
             shared_files_sort: Default::default(),
             global_search: Default::default(),
@@ -1961,40 +1977,19 @@ impl WhatsAppApp {
             archived_scan: std::collections::HashSet::new(),
             owed_reads: std::collections::HashSet::new(),
             pending_ballots: std::collections::HashMap::new(),
+            link_pictures: Default::default(),
             pages: cx.new(|_| paging::Pages::new()),
             watched_status: std::collections::HashSet::new(),
             viewer: cx.new(viewer::Viewer::new),
             viewer_focus_mode: None,
             // The window's own base font is not known until it has been laid
             // out; the reference scale is what it starts from.
-            message_list: {
-                let state = new_timeline_state(0, crate::theme::Metrics::default());
-                let weak = cx.entity().downgrade();
-                state.set_scroll_handler(move |event, _window, cx| {
-                    // A few messages of slack, so the button does not flicker
-                    // in and out at the very foot of the conversation.
-                    let away = event.visible_range.end + 2 < event.count;
-                    let _ = weak.update(cx, |app, cx| {
-                        if app.away_from_latest != away {
-                            app.away_from_latest = away;
-                            if !away {
-                                app.jump_new_count = 0;
-                                if let Some(jid) = app.selected_chat.clone()
-                                    && let Some(chat) = app.find_chat(&jid)
-                                {
-                                    app.latest_seen_messages = chat.messages.len();
-                                }
-                            }
-                            cx.notify();
-                        }
-                    });
-                });
-                state
-            },
+            message_list: new_timeline_state(0, crate::theme::Metrics::default()),
             away_from_latest: false,
             jump_new_count: 0,
             latest_seen_messages: 0,
             open_unread: None,
+            for_me_waiting: Default::default(),
             pending_unread_scroll: false,
             timeline_anchor: None,
             input_area: None,
@@ -2058,6 +2053,7 @@ impl WhatsAppApp {
             destination: Destination::default(),
             destination_selections: HashMap::new(),
             status_pane: StatusPane::default(),
+            status_focus: cx.focus_handle(),
             status_feed_cache: RefCell::new(None),
             status_muted_expanded: false,
             mobile_panel: MobilePanel::default(),
@@ -2115,6 +2111,7 @@ impl WhatsAppApp {
             avatar_manager: crate::session::avatar::AvatarManager::new(),
             last_avatar_window_fingerprint: None,
             people_pictures: Default::default(),
+            run_pictures: Default::default(),
         }
     }
 
@@ -2881,7 +2878,6 @@ impl WhatsAppApp {
         {
             self.message_list.scroll_to_reveal_item(row);
             self.pending_unread_scroll = false;
-            self.away_from_latest = true;
         }
         rows
     }
@@ -2914,6 +2910,13 @@ impl WhatsAppApp {
             .find(|message| !message.is_from_me && !message.is_read)
             .map(|message| message.id.clone());
         let count = chat.unread_count.max(u32::from(chat.manually_unread));
+        let for_me: Vec<String> = chat
+            .messages
+            .iter()
+            .filter(|message| message.for_me.is_some() && !message.is_read)
+            .map(|message| message.id.clone())
+            .collect();
+        self.for_me_waiting.extend(for_me);
         match &mut self.open_unread {
             Some((open, mark)) if open == jid => {
                 if mark.first_id.is_none() {
@@ -3393,6 +3396,7 @@ impl WhatsAppApp {
         self.scheduled_list = None;
         self.arrivals = Default::default();
         self.reaction_arrivals = Default::default();
+        self.pointed_out = None;
         self.collapsed_communities.clear();
         self.selected_chat = None;
         self.visible_chat = None;
@@ -3404,6 +3408,7 @@ impl WhatsAppApp {
         self.forget_paging(cx);
         self.owed_reads.clear();
         self.pending_ballots.clear();
+        self.link_pictures = Default::default();
         // The reader is a selection too, and a JID-keyed one. Left alone, it
         // pointed the new account at the old account's contact: at their
         // updates if that contact exists there — watched by nobody in this
@@ -3629,12 +3634,15 @@ impl WhatsAppApp {
     /// Stickers and GIFs already in this window's chats, newest first and
     /// each picture once: what the composer's panel offers to send again.
     fn picker_media(&self) -> Vec<crate::components::PickerMedia> {
-        let mut found: Vec<(
-            chrono::DateTime<chrono::Utc>,
-            crate::components::PickerMedia,
-        )> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
+        // Sort borrowed candidates before allocating GPUI images. A long
+        // history should never copy every sticker just to show one shelf.
+        let labs = crate::labs::current();
+        let mut candidates = Vec::new();
+        let mut favourites = HashSet::new();
         for chat in &self.chats {
+            if labs.is_hidden(&chat.jid) || Self::is_status_jid(&chat.jid) {
+                continue;
+            }
             for message in chat.messages.iter().rev() {
                 let Some(media) = message.media.as_ref().filter(|_| !message.revoked) else {
                     continue;
@@ -3647,39 +3655,50 @@ impl WhatsAppApp {
                 let identity = media
                     .downloadable
                     .as_ref()
-                    .map(|d| d.file_sha256.clone())
-                    .unwrap_or_else(|| message.id.as_bytes().to_vec());
-                if !seen.insert(identity) {
-                    continue;
+                    .map(|d| d.file_sha256.as_slice())
+                    .filter(|hash| !hash.is_empty())
+                    .unwrap_or(message.id.as_bytes());
+                if sticker && message.starred {
+                    favourites.insert(identity);
                 }
-                let format = if sticker {
-                    gpui::ImageFormat::Webp
-                } else {
-                    gpui::ImageFormat::Jpeg
-                };
-                let label = message
+                candidates.push((chat, message, media, sticker, identity));
+            }
+        }
+        candidates.sort_by_key(|(_, message, ..)| std::cmp::Reverse(message.timestamp));
+        let mut seen = HashSet::new();
+        let mut items = Vec::new();
+        let (mut recent, mut gifs, mut starred) = (0, 0, 0);
+        for (chat, message, media, sticker, identity) in candidates {
+            if !seen.insert((sticker, identity)) {
+                continue;
+            }
+            let favourite = sticker && favourites.contains(identity);
+            let shelf = if sticker { &mut recent } else { &mut gifs };
+            if *shelf >= 60 && !(favourite && starred < 60) {
+                continue;
+            }
+            *shelf += 1;
+            starred += usize::from(favourite);
+            let format = if sticker {
+                gpui::ImageFormat::Webp
+            } else {
+                gpui::ImageFormat::Jpeg
+            };
+            items.push(crate::components::PickerMedia {
+                chat_jid: chat.jid.clone(),
+                message_id: message.id.clone(),
+                sticker,
+                favourite,
+                builtin: None,
+                label: message
                     .sender_name
                     .clone()
                     .filter(|_| !message.is_from_me)
-                    .unwrap_or_else(|| chat.name.clone());
-                found.push((
-                    message.timestamp,
-                    crate::components::PickerMedia {
-                        chat_jid: chat.jid.clone(),
-                        message_id: message.id.clone(),
-                        sticker,
-                        builtin: None,
-                        label,
-                        image: std::sync::Arc::new(gpui::Image::from_bytes(
-                            format,
-                            media.data.to_vec(),
-                        )),
-                    },
-                ));
-            }
+                    .unwrap_or_else(|| chat.name.clone()),
+                image: Arc::new(gpui::Image::from_bytes(format, media.data.to_vec())),
+            });
         }
-        found.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        found.into_iter().take(120).map(|(_, item)| item).collect()
+        items
     }
 
     /// One of Velo's own stickers, sent as a real WhatsApp sticker.
@@ -4027,10 +4046,7 @@ impl WhatsAppApp {
     /// something — sending, or finishing a recording — where following the
     /// message down is what they expect.
     fn scroll_to_last_message(&self) {
-        let count = self.message_list.item_count();
-        if count > 0 {
-            self.message_list.scroll_to_reveal_item(count - 1);
-        }
+        self.message_list.scroll_to_end();
     }
 
     /// Back to the newest message, from the button that shows while the
@@ -4044,6 +4060,28 @@ impl WhatsAppApp {
         {
             self.latest_seen_messages = chat.messages.len();
         }
+        cx.notify();
+    }
+
+    /// The oldest message for this account the reader has not been taken to.
+    pub(crate) fn next_for_me(&self) -> Option<&str> {
+        if self.for_me_waiting.is_empty() {
+            return None;
+        }
+        self.selected_chat_data()?
+            .messages
+            .iter()
+            .map(|message| message.id.as_str())
+            .find(|id| self.for_me_waiting.contains(*id))
+    }
+
+    /// Go to that message, from the "@" button over the jump-to-latest one.
+    pub(crate) fn jump_to_next_for_me(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.next_for_me().map(str::to_owned) else {
+            return;
+        };
+        self.for_me_waiting.remove(&id);
+        self.jump_to_message(&id, cx);
         cx.notify();
     }
 
@@ -4235,6 +4273,7 @@ impl WhatsAppApp {
             self.message_selection.clear();
             self.reaction_picker_for = None;
             self.reaction_picker_full = false;
+            self.link_pictures.retry();
             // The menu was raised over this conversation's rows, so it goes
             // with them.
             self.dismiss_message_menu(window, cx);
@@ -4322,6 +4361,7 @@ impl WhatsAppApp {
         }
         if self.selected_chat.as_deref() != Some(jid.as_str()) {
             self.open_unread = None;
+            self.for_me_waiting.clear();
             self.pending_unread_scroll = false;
             self.jump_new_count = 0;
             self.away_from_latest = false;
@@ -4398,11 +4438,9 @@ impl WhatsAppApp {
         self.request_group_members(&jid);
         self.request_channel_info(&jid, cx);
 
-        if self.pending_unread_scroll {
-            // The divider is placed when the timeline is next built. Until
-            // then, stay off the latest row so the jump button can appear.
-            self.away_from_latest = true;
-        } else {
+        // With unread messages the timeline goes to their divider when it is
+        // next built, and laying it out tells whether the newest is in view.
+        if !self.pending_unread_scroll {
             self.scroll_to_last_message();
         }
         if let Some(chat) = self.find_chat(&jid) {
@@ -4467,18 +4505,20 @@ impl WhatsAppApp {
         &self,
         jid: &str,
         message_id: &str,
-        content: &str,
+        shown: &velo_core::MentionedText,
     ) -> (String, velo_core::OutgoingMentions) {
         if let Some((_, wire, mentions)) =
             self.sent_mentions.iter().find(|(id, ..)| id == message_id)
         {
             return (wire.clone(), mentions.clone());
         }
-        let Some(roster) = self.group_members(jid) else {
-            return (content.to_string(), Default::default());
+        // A name typed out without picking it tagged nobody the first time.
+        let tags_nobody = shown.mentions.as_ref().is_some_and(Vec::is_empty);
+        let Some(roster) = self.group_members(jid).filter(|_| !tags_nobody) else {
+            return (shown.text.clone(), Default::default());
         };
         let (wire, members) = crate::components::rewrite_from_roster(
-            content,
+            &shown.text,
             &crate::components::candidates_from_members(&roster.members),
         );
         (
@@ -4683,7 +4723,8 @@ impl WhatsAppApp {
                     // draft in place quoted the same message from every
                     // message that followed.
                     let quoted = self.reply_to.take().map(QuotedMessage::from);
-                    self.send_quoted(text, quoted, mentions.clone(), display, preview.clone(), cx);
+                    let preview = preview.as_deref().cloned();
+                    self.send_quoted(text, quoted, mentions.clone(), display, preview, cx);
                 }
             }
             InputAreaEvent::PreviewLink(target) => self.preview_link(target.clone(), cx),
@@ -4798,7 +4839,7 @@ impl WhatsAppApp {
         text: &str,
         quoted: Option<QuotedMessage>,
         mentions: velo_core::OutgoingMentions,
-        display: &str,
+        display: &velo_core::MentionedText,
         preview: Option<velo_core::LinkPreview>,
         cx: &mut Context<Self>,
     ) {
@@ -4844,7 +4885,8 @@ impl WhatsAppApp {
 
         // Add to local chat immediately for responsiveness; the client renames
         // it to the real id via MessageIdAssigned.
-        let mut msg = ChatMessage::new_outgoing(local_id, display.to_string());
+        let mut msg = ChatMessage::new_outgoing(local_id, display.text.clone());
+        msg.mentions.clone_from(&display.mentions);
         // The bubble shows its own quote from the moment it is drawn, the way
         // the reply will look once it comes back from the store.
         msg.quoted = quoted;
@@ -5059,12 +5101,11 @@ impl WhatsAppApp {
             && !message.is_from_me
             && !is_status)
             .then(|| {
-                let body = if is_group {
-                    format!("{}: {}", message.author_label(), message.preview_text())
-                } else {
-                    message.preview_text()
-                };
-                (message.id.clone(), message.sender.clone(), body)
+                (
+                    message.id.clone(),
+                    message.sender.clone(),
+                    notification_body(&message, is_group),
+                )
             });
 
         // Their message ends their typing, more reliably than `paused` does:
@@ -5117,9 +5158,16 @@ impl WhatsAppApp {
                 && !cx.reduce_motion()
                 && crate::motion::is_fresh(message.timestamp))
             .then(|| message.id.clone());
+            let waiting = (message.for_me.is_some()
+                && self.away_from_latest
+                && self.selected_chat.as_deref() == Some(chat_jid.as_str()))
+            .then(|| message.id.clone());
             let advanced = chat.add_message(message);
             if advanced && let Some(id) = id {
                 self.arrivals.record(&chat_jid, &id);
+            }
+            if advanced {
+                self.for_me_waiting.extend(waiting);
             }
 
             // To where its own head belongs, newest first; duplicates and
@@ -5825,6 +5873,21 @@ fn read_is_allowed(
     window_focused && application_active && chat_visible && !is_from_me
 }
 
+/// What a notification says about `message`. A group's says who wrote it, and
+/// whether they tagged the reader or answered them.
+fn notification_body(message: &ChatMessage, is_group: bool) -> String {
+    let text = message.preview_text();
+    if !is_group {
+        return text;
+    }
+    let name = message.author_label();
+    match message.for_me {
+        Some(velo_core::ForMe::Mention) => crate::tr!(mentioned_you, name, text),
+        Some(velo_core::ForMe::Reply) => crate::tr!(replied_to_you, name, text),
+        None => format!("{name}: {text}"),
+    }
+}
+
 /// Stable, opaque identity for one conversation's desktop notification.
 ///
 /// The operating system persists notification tags, so the raw address does
@@ -5972,8 +6035,10 @@ impl Render for WhatsAppApp {
         {
             window.toggle_fullscreen();
         }
-        self.search
-            .update(cx, |search, cx| search.refresh_language(window, cx));
+        let destination = self.destination;
+        self.search.update(cx, |search, cx| {
+            search.refresh_hints(destination, window, cx)
+        });
         self.reconcile_media_owner(cx);
         self.observe_window_activation(window, cx);
         self.observe_system_appearance(window, cx);
@@ -6118,8 +6183,8 @@ impl Render for WhatsAppApp {
                 app.open_new_chat(window, cx);
             }))
             .on_action(
-                cx.listener(|app, forward: &forward::ForwardMessage, window, cx| {
-                    app.open_forward_picker(&forward.jid, &forward.id, window, cx);
+                cx.listener(|app, forward: &forward::ForwardMessage, _, cx| {
+                    app.begin_selection(&forward.jid, &forward.id, cx);
                 }),
             )
             .on_action(
@@ -6357,16 +6422,6 @@ impl Render for WhatsAppApp {
                 })
             });
 
-        let selection_bar =
-            (message_delete.is_none() && !self.message_selection.is_empty()).then(|| {
-                message_actions::render_selection_bar(
-                    cx.entity().clone(),
-                    self.message_selection.len(),
-                    cx,
-                )
-                .into_any_element()
-            });
-
         // Above the conversation and below the modals: the menu and its pill
         // are drawn at window level by `message_menu::render`.
         let show_message_menu = connected && !self.showing_settings(cx);
@@ -6418,6 +6473,12 @@ impl Render for WhatsAppApp {
             && self.destination.has_conversations()
             && self.responsive_layout(window, cx).show_chat_area()
             && self.selected_destination_jid().is_some();
+        // The message box keeps its corner: its buttons are there, and a
+        // notice over them blocks sending for as long as it is up.
+        let notice_lift = self
+            .input_area()
+            .filter(|_| conversation_strip)
+            .map_or(gpui::Pixels::ZERO, |input| input.read(cx).drawn_height());
         let offline_banner =
             self.offline_recovery()
                 .filter(|_| !conversation_strip)
@@ -6464,17 +6525,6 @@ impl Render for WhatsAppApp {
         .children(message_delete.map(|modal| {
             crate::motion::fade_in(div().absolute().inset_0().child(modal), "modal-in")
         }))
-        .children(selection_bar.map(|bar| {
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .top_0()
-                .flex()
-                .justify_center()
-                .p(cx.product().metrics.space_sm())
-                .child(bar)
-        }))
         .children(message_menu)
         .children(call_overlay.map(|card| {
             // A fade, not a rise: the wrapper is absolutely placed over the
@@ -6482,7 +6532,17 @@ impl Render for WhatsAppApp {
             crate::motion::fade_in(div().absolute().inset_0().child(card), "call-card-in")
         }))
         .children(news)
-        .child(self.notices().clone())
+        .child(
+            div()
+                .absolute()
+                .bottom(notice_lift)
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_end()
+                .p(cx.product().metrics.space_lg())
+                .child(self.notices().clone()),
+        )
         // Cached views report their surfaces in prepaint. Move focus after
         // drawing, when focus can schedule the frame that delivers blur/focus.
         .child(
@@ -6601,6 +6661,45 @@ fn timeline_may_page(visible: Option<&str>, anchored: Option<&str>, chat_jid: &s
 mod tests {
     use super::*;
 
+    #[gpui::test]
+    fn picker_keeps_older_favourites_and_excludes_status_and_revoked_media(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::theme::init(cx);
+            let app = cx.new(WhatsAppApp::new);
+            app.update(cx, |app, _| {
+                let now = wacore::time::now_utc();
+                let mut chat = Chat::new("peer@example.invalid".into());
+                for n in 0..100 {
+                    let mut msg = velo_core::fixtures::message(
+                        &format!("item-{n}"),
+                        "peer@example.invalid",
+                        "sticker",
+                    );
+                    msg.timestamp = now - chrono::Duration::seconds(n);
+                    msg.starred = n == 99;
+                    msg.revoked = n == 0;
+                    let mut media = velo_core::fixtures::media(velo_core::MediaType::Sticker);
+                    media.data = Arc::new(vec![1; 8]);
+                    msg.media = Some(media);
+                    chat.messages.push(msg);
+                }
+                let mut status = Chat::new(velo_core::STATUS_BROADCAST_JID.into());
+                let mut post = chat.messages[1].clone();
+                post.id = "status-only".into();
+                status.messages.push(post);
+                app.chats.extend([Arc::new(status), Arc::new(chat)]);
+                let items = app.picker_media();
+                assert_eq!(items.len(), 61);
+                assert_eq!(items[0].message_id, "item-1");
+                assert_eq!(items[60].message_id, "item-99");
+                assert!(items[60].favourite);
+            });
+        });
+    }
+
     struct SelectionExitTestView {
         focus_handle: FocusHandle,
         selection_key: crate::components::rich_text_selection::MessageSelection,
@@ -6608,6 +6707,8 @@ mod tests {
 
     impl Render for SelectionExitTestView {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            use gpui_component::ActiveTheme as _;
+
             let text = crate::components::BubbleText::of("alpha beta");
             div().track_focus(&self.focus_handle).size_full().child(
                 div()
@@ -6618,6 +6719,7 @@ mod tests {
                         &text,
                         self.selection_key.clone(),
                         self.selection_key.document_order(0),
+                        cx.theme().link,
                         cx,
                     )),
             )
@@ -7235,6 +7337,61 @@ mod tests {
             })
         });
         assert!(cx.shown_system_notifications().is_empty());
+    }
+
+    #[test]
+    fn a_group_notification_says_when_it_is_for_the_reader() {
+        use crate::i18n::Language;
+        use velo_core::ForMe;
+        let mut message = ChatMessage::new_incoming(
+            "TAG".into(),
+            "559900000002@s.whatsapp.net".into(),
+            "hi".into(),
+        );
+        message.sender_name = Some("Mira".into());
+        assert_eq!(notification_body(&message, true), "Mira: hi");
+        assert_eq!(notification_body(&message, false), "hi");
+        message.for_me = Some(ForMe::Mention);
+        assert_eq!(notification_body(&message, true), "Mira mentioned you: hi");
+        message.for_me = Some(ForMe::Reply);
+        assert_eq!(notification_body(&message, true), "Mira replied to you: hi");
+        assert_eq!(
+            Language::Portuguese.mentioned_you("Mira", "oi"),
+            "Mira mencionou você: oi"
+        );
+        assert_eq!(
+            Language::Hindi.replied_to_you("Mira", "hi"),
+            "Mira ने आपको जवाब दिया: hi"
+        );
+    }
+
+    #[gpui::test]
+    fn the_for_me_button_takes_the_oldest_first(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let app = cx.new(WhatsAppApp::new);
+            app.update(cx, |app, cx| {
+                let mut group = Chat::new("group@g.us".into());
+                for (id, tagged) in [("A", true), ("B", false), ("C", true)] {
+                    let mut message = ChatMessage::new_incoming(
+                        id.into(),
+                        "member@example.invalid".into(),
+                        "hello".into(),
+                    );
+                    message.for_me = tagged.then_some(velo_core::ForMe::Reply);
+                    group.add_message(message);
+                }
+                app.chats.push(Arc::new(group));
+                app.selected_chat = Some("group@g.us".into());
+                app.capture_open_unread("group@g.us");
+                // Reading the chat must not take the button away.
+                app.find_chat_mut("group@g.us").unwrap().mark_as_read();
+                assert_eq!(app.next_for_me(), Some("A"));
+                app.jump_to_next_for_me(cx);
+                assert_eq!(app.next_for_me(), Some("C"));
+                app.jump_to_next_for_me(cx);
+                assert_eq!(app.next_for_me(), None);
+            });
+        });
     }
 
     #[gpui::test]

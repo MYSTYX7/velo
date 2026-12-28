@@ -72,6 +72,24 @@ use paging::{participant_keyed_chat, read_message_range};
 use ui_queue::Sender as UiEventSender;
 pub use ui_queue::{Receiver as UiEventReceiver, TryRecvError as UiEventTryRecvError};
 
+/// Why media could not be fetched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadFailed {
+    pub detail: String,
+    /// The media servers refused the address itself, also after asking for a
+    /// new one: what it named is not there any more.
+    pub gone: bool,
+}
+
+impl From<String> for DownloadFailed {
+    fn from(detail: String) -> Self {
+        Self {
+            detail,
+            gone: false,
+        }
+    }
+}
+
 /// How far back a read receipt reaches: the last row a front end was shown,
 /// and the ids it is bounded by. Written in `paging`, beside the cursors.
 pub use groups::{
@@ -1701,6 +1719,8 @@ impl WhatsAppClient {
             stopping.clone(),
         );
 
+        Self::spawn_archive_replay(bot.client(), chat_store.clone(), stopping.clone());
+
         Self::spawn_chat_name_resolver(
             bot.client(),
             chat_store.clone(),
@@ -2657,7 +2677,14 @@ impl WhatsAppClient {
             Some((&info.source.sender, info.push_name.as_str())),
         )
         .await;
-        let content = crate::mentions::apply_to(&mention_names, content);
+        let velo_core::MentionedText {
+            text: content,
+            mentions,
+        } = crate::mentions::name_body(
+            crate::mentions::mention_list(Some(base_msg)).as_ref(),
+            &mention_names,
+            content,
+        );
         if let Some(business) = business.as_mut() {
             crate::mentions::apply_business_to(&mention_names, business, &content);
         }
@@ -2673,6 +2700,7 @@ impl WhatsAppClient {
             sender: info.source.sender.to_string(),
             sender_name: None, // Will be set in handle_message_received for groups
             content,
+            mentions,
             is_text: velo_chat_store::message_kind(base_msg) == "text",
             timestamp: info.timestamp,
             is_from_me: info.source.is_from_me,
@@ -2696,6 +2724,9 @@ impl WhatsAppClient {
             location: velo_chat_store::location_content(base_msg),
             link_preview: velo_chat_store::link_preview(base_msg),
             album: velo_chat_store::album_part(msg),
+            for_me: (info.source.chat.is_group() && !info.source.is_from_me)
+                .then(|| crate::for_me::for_me(msg, &history::own_jids(client)))
+                .flatten(),
         };
 
         if let Some(media) = media_result {
@@ -2775,11 +2806,10 @@ impl WhatsAppClient {
         // message. GUI hydration is paged and can lag this event (or omit an
         // archived chat entirely); its in-memory Chat cannot decide mute or
         // archive policy. Offline drains are history, not new attention.
-        // Explicit mentions only affect the title. Muted conversations never
-        // alert, including when a message mentions this account.
-        let mentions_me = info.source.chat.is_group()
-            && !info.source.is_from_me
-            && crate::mentions::mentions_own_account(Some(msg), &history::own_jids(client));
+        // Muted conversations never alert, including when a message mentions
+        // this account or answers it. The message itself says which of the
+        // two it is, for the front end to word.
+        let mentions_me = chat_message.for_me == Some(velo_core::ForMe::Mention);
         let (
             mut notification_allowed,
             mut notification_title,
@@ -2815,20 +2845,7 @@ impl WhatsAppClient {
                         )
                         .await;
                     let chat_name = (priority > 0).then_some(resolved_name.clone());
-                    let title = if allowed {
-                        if mentions_me {
-                            let group = if priority > 0 {
-                                resolved_name.as_str()
-                            } else {
-                                "group"
-                            };
-                            Some(format!("Mentioned in {group}"))
-                        } else {
-                            (priority > 0).then_some(resolved_name)
-                        }
-                    } else {
-                        None
-                    };
+                    let title = (allowed && priority > 0).then_some(resolved_name);
                     (
                         allowed,
                         title,
@@ -2888,18 +2905,7 @@ impl WhatsAppClient {
                             metadata.archived,
                             mentions_me,
                         );
-                    notification_title = if notification_allowed {
-                        if mentions_me {
-                            Some(format!(
-                                "Mentioned in {}",
-                                chat_name.as_deref().unwrap_or("group")
-                            ))
-                        } else {
-                            chat_name.clone()
-                        }
-                    } else {
-                        None
-                    };
+                    notification_title = notification_allowed.then(|| chat_name.clone()).flatten();
                 }
                 Ok(None) | Err(_) => {
                     notification_allowed = false;
@@ -3034,7 +3040,7 @@ impl WhatsAppClient {
     pub fn download_downloadable_media(
         &self,
         downloadable: DownloadableMedia,
-    ) -> tokio::sync::oneshot::Receiver<Result<Vec<u8>, String>> {
+    ) -> tokio::sync::oneshot::Receiver<Result<Vec<u8>, DownloadFailed>> {
         self.download_observed(downloadable, None)
     }
 
@@ -3044,7 +3050,7 @@ impl WhatsAppClient {
         &self,
         downloadable: DownloadableMedia,
         progress: Option<Box<dyn Fn(u32, u64) + Send>>,
-    ) -> tokio::sync::oneshot::Receiver<Result<Vec<u8>, String>> {
+    ) -> tokio::sync::oneshot::Receiver<Result<Vec<u8>, DownloadFailed>> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let session = self.session.clone();
 
@@ -3060,7 +3066,9 @@ impl WhatsAppClient {
                     "Downloading media: {} bytes expected",
                     downloadable.file_length
                 );
-                let limits = if downloadable.is_channel_preview_candidate() {
+                let limits = if downloadable.is_channel_preview_candidate()
+                    || downloadable.is_link_picture()
+                {
                     crate::net::channel_image_limits(if downloadable.is_thumbnail {
                         DownloadableMedia::CHANNEL_THUMBNAIL_BYTES
                     } else {
@@ -3090,11 +3098,17 @@ impl WhatsAppClient {
                     }
                     Err(e) => {
                         error!("Failed to download media: {}", e);
-                        let _ = tx.send(Err(e.to_string()));
+                        let _ = tx.send(Err(DownloadFailed {
+                            gone: matches!(
+                                e,
+                                whatsapp_rust::download::ClientDownloadError::ReferenceRejected(_)
+                            ),
+                            detail: e.to_string(),
+                        }));
                     }
                 }
             } else {
-                let _ = tx.send(Err("Client not available".to_string()));
+                let _ = tx.send(Err("Client not available".to_string().into()));
             }
         });
 

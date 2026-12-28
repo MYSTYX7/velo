@@ -323,10 +323,17 @@ use std::path::PathBuf;
 /// that ballot and never say who voted, and a v56 window would fail to read
 /// the event.
 ///
-/// 58 puts each account's name, connection and unread count in the account
-/// list, and adds `RenameAccount` and `FocusAccount`. A v57 window would not
+/// 58 adds `LinkPreview.picture`, the larger picture of a link on WhatsApp's
+/// media servers. A v57 daemon would never name one, and would not say when
+/// one is gone for good.
+///
+/// 59 also requires group mention and reply indicators. Both changes were
+/// developed against v57, so reject either partial v58 implementation.
+///
+/// 60 puts each account's name, connection and unread count in the account
+/// list, and adds `RenameAccount` and `FocusAccount`. A v59 window would not
 /// follow a clicked notification into the account it belongs to.
-pub const PROTOCOL_VERSION: u32 = 58;
+pub const PROTOCOL_VERSION: u32 = 60;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

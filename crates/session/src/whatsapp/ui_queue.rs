@@ -610,6 +610,9 @@ fn message_bytes(message: &velo_core::ChatMessage) -> usize {
             .map(string_bytes)
             .unwrap_or_default()
         + string_bytes(&message.content)
+        + message.mentions.as_ref().map_or(0, |mentions| {
+            mentions.capacity() * std::mem::size_of::<std::ops::Range<usize>>()
+        })
         + message.business.as_ref().map_or(0, |business| {
             string_bytes(&business.header)
                 + string_bytes(&business.body)
@@ -635,6 +638,13 @@ fn message_bytes(message: &velo_core::ChatMessage) -> usize {
                 + string_bytes(&preview.title)
                 + string_bytes(&preview.description)
                 + preview.thumbnail.capacity()
+                + preview.picture.as_ref().map_or(0, |picture| {
+                    std::mem::size_of::<velo_core::DownloadableMedia>()
+                        + string_bytes(&picture.direct_path)
+                        + picture.media_key.capacity()
+                        + picture.file_enc_sha256.capacity()
+                        + picture.file_sha256.capacity()
+                })
         })
         + message.poll.as_ref().map_or(0, |poll| {
             string_bytes(&poll.question)
@@ -1153,7 +1163,7 @@ mod tests {
                 next: None,
             };
             assert!(
-                estimated_bytes(&event) < 2048,
+                estimated_bytes(&event) < 3072,
                 "small body fits before adding {field}"
             );
             let mut business = BusinessContent {
@@ -1186,7 +1196,7 @@ mod tests {
             let recovery = Arc::new(Notify::new());
             let budget = Arc::new(HistoryBudget::new());
             let (sender, mut receiver) =
-                channel_with_limits(recovery, budget.clone(), 4, 4, 2048, MAX_DATA_AGE);
+                channel_with_limits(recovery, budget.clone(), 4, 4, 3072, MAX_DATA_AGE);
             assert!(
                 sender.send(event).is_err(),
                 "{field} must count towards the queue budget"
