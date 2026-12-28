@@ -316,6 +316,12 @@ pub(super) fn photo_tools(
     ]
 }
 
+/// To the nearest even pixel: a small icon keeps its shape only when it sits
+/// on whole pixels in the middle of its button.
+fn even(size: Pixels) -> Pixels {
+    px((size.as_f32() / 2.).round() * 2.)
+}
+
 /// A round control on a picture.
 fn on_picture(id: SharedString, label: String, metrics: Metrics, cx: &App) -> Button {
     let selector = id.to_string();
@@ -323,7 +329,9 @@ fn on_picture(id: SharedString, label: String, metrics: Metrics, cx: &App) -> Bu
         .debug_selector(move || selector)
         .ghost()
         .rounded_full()
-        .size(metrics.scaled(28.))
+        .size(even(metrics.scaled(28.)))
+        // Its own padding would leave the icon a slit to be drawn in.
+        .p_0()
         .cursor_pointer()
         .bg(parts::picture_backing(cx))
         .text_color(parts::on_scrim(cx))
@@ -353,8 +361,8 @@ fn tile_size(file: &WaitingFile, alone: bool, layout: ResponsiveLayout) -> (Pixe
     let width = (height * ratio).clamp(least, most);
     (
         // Never too narrow for its two controls.
-        metrics.scaled((width * room).max(76.)),
-        metrics.scaled(height * room),
+        metrics.scaled((width * room).max(76.)).round(),
+        metrics.scaled(height * room).round(),
     )
 }
 
@@ -493,7 +501,7 @@ fn render_tile(
                         .on_click(open)
                 } else {
                     on_picture(badge, show, metrics, cx)
-                        .child(Icon::new(ProductIcon::Expand).size(metrics.scaled(15.)))
+                        .child(Icon::new(ProductIcon::Expand).size(even(metrics.scaled(16.))))
                         .on_click(open)
                 }),
         )
@@ -554,7 +562,8 @@ fn render_card(
             .debug_selector(move || format!("waiting-remove-{id}"))
             .ghost()
             .rounded_full()
-            .size(metrics.scaled(28.))
+            .size(even(metrics.scaled(28.)))
+            .p_0()
             .cursor_pointer()
             .text_color(parts::subtle(cx))
             .accessibility_label(remove.clone())
