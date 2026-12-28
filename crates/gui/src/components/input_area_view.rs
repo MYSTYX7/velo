@@ -293,12 +293,8 @@ impl InputAreaView {
         let emoji_search =
             cx.new(|cx| InputState::new(window, cx).placeholder(super::emoji_grid::placeholder()));
         cx.subscribe(&emoji_search, |view, _, event: &InputEvent, cx| {
-            if view.picker_tab == PickerTab::Giphy {
-                match event {
-                    InputEvent::PressEnter { shift: false, .. } => view.search_giphy(cx),
-                    InputEvent::Change => view.online = Default::default(),
-                    _ => {}
-                }
+            if view.picker_tab == PickerTab::Giphy && matches!(event, InputEvent::Change) {
+                view.online = Default::default();
             }
             cx.notify();
         })
@@ -2274,7 +2270,7 @@ mod tests {
             input.update(cx, |view, cx| {
                 assert_eq!(view.online.notice, Some(crate::tr!(GiphyLength)));
                 assert!(view.online.task.is_none());
-                assert!(view.input.read(cx).text().is_empty());
+                assert_eq!(view.input.read(cx).text(), "");
                 view.forget_recent_media(cx);
                 assert!(view.online.notice.is_none());
                 assert!(!view.emoji_open);

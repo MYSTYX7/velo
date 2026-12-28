@@ -105,7 +105,22 @@ impl InputAreaView {
                     }))
             })
             .collect::<Vec<_>>();
+        let field = self.emoji_search.clone();
+        let view = cx.weak_entity();
         div()
+            .capture_key_down(move |event, window, cx| {
+                if event.keystroke.key == "enter"
+                    && event.keystroke.modifiers == gpui::Modifiers::default()
+                    && field.read(cx).focus_handle(cx).is_focused(window)
+                    && !field.update(cx, |state, cx| {
+                        state.marked_text_range(window, cx).is_some()
+                    })
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    let _ = view.update(cx, |v, cx| v.search_giphy(cx));
+                }
+            })
             .flex()
             .flex_col()
             .gap(m.space_sm())

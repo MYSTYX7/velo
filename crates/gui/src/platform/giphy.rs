@@ -180,6 +180,20 @@ mod imp {
     mod tests {
         use super::*;
         #[test]
+        #[ignore = "requires an explicitly configured GIPHY key and network access"]
+        fn giphy_live_preview_and_attachment() {
+            let item = search("wave".into())
+                .expect("search")
+                .into_iter()
+                .next()
+                .expect("result");
+            assert!(preview(item.preview).is_some());
+            let files = download(item.clip).expect("clip").files;
+            assert_eq!(files.len(), 1);
+            assert_eq!(files[0].kind, velo_core::OutgoingMedia::Gif);
+        }
+
+        #[test]
         fn giphy_rejects_foreign_hosts_and_non_clips() {
             for host in [
                 "media.giphy.com.evil.test",
