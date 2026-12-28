@@ -460,6 +460,7 @@ pub fn render_connected_view(
                     .when(!layout.is_mobile(), |sidebar| {
                         let drag_entity = entity.clone();
                         let reset_entity = entity.clone();
+                        let dragged_entity = entity.clone();
                         sidebar
                             .on_drag_move(
                                 move |event: &DragMoveEvent<ResizeSidebar>, window, cx| {
@@ -468,9 +469,7 @@ pub fn render_connected_view(
                                         if !layout.is_mobile() {
                                             let width =
                                                 event.event.position.x - layout.rail_width();
-                                            let wanted = Some(
-                                                f32::from(width) / layout.metrics().rem_size(),
-                                            );
+                                            let wanted = Some(layout.dragged_sidebar_rem(width));
                                             if app.sidebar_preference_rem != wanted {
                                                 app.sidebar_preference_rem = wanted;
                                                 cx.notify();
@@ -489,10 +488,21 @@ pub fn render_connected_view(
                                             .child(div().flex_none().w(crate::theme::ActiveProductTheme::product(cx).metrics.space_xxs()).h(gpui::relative(0.10)).rounded_full().bg(accent).opacity(if active {1.} else {0.}).group_hover("handle",|s|s.opacity(0.7)))
                                             .into_any_element())
                                     }))
-                                    .on_drag(ResizeSidebar, |_, _, _, cx| cx.new(|_| ResizeSidebar))
+                                    .on_drag(ResizeSidebar, move |_, _, _, cx| {
+                                        // Let go of when the drag ends, however it ends.
+                                        let drag = cx.new(|_| ResizeSidebar);
+                                        let app = dragged_entity.clone();
+                                        cx.observe_release(&drag, move |_, cx| {
+                                            let width = app.read(cx).sidebar_preference_rem;
+                                            crate::theme::remember_chat_list_width(width, cx);
+                                        })
+                                        .detach();
+                                        drag
+                                    })
                                     .on_double_click(move |_, _, cx| {
                                         reset_entity.update(cx, |app, cx| {
                                             app.sidebar_preference_rem = None;
+                                            crate::theme::remember_chat_list_width(None, cx);
                                             cx.notify();
                                         });
                                     }),

@@ -245,6 +245,16 @@ impl ResponsiveLayout {
             .clamp(minimum, maximum)
     }
 
+    /// The list's width in rems once its edge is dragged to `width`: the one
+    /// this window can draw, so a pointer that went on past the limit is not
+    /// remembered as a wish for more.
+    pub fn dragged_sidebar_rem(self, width: Pixels) -> f32 {
+        let rem = self.metrics.rem_size();
+        let show_details = self.show_details;
+        let drawn = self.with_panes(Some(f32::from(width) / rem), show_details);
+        f32::from(drawn.sidebar_width()) / rem
+    }
+
     pub fn rail_width(&self) -> Pixels {
         if self.is_mobile() {
             Pixels::ZERO
@@ -522,6 +532,27 @@ mod sticker_tests {
         assert!(narrow.max_media_size() <= narrow.message_list_width());
         assert!(narrow.max_video_size() >= narrow.max_media_size());
         assert!(narrow.max_video_size() <= f32::from(narrow.max_bubble_width()));
+    }
+
+    #[test]
+    fn a_narrow_window_limits_the_list_but_not_the_width_it_was_given() {
+        let metrics = Metrics::default();
+        let at = |width: f32, wish| {
+            ResponsiveLayout::new(size(px(width), px(850.0)), MobilePanel::Chat, metrics)
+                .with_panes(Some(wish), false)
+        };
+        let wide = at(1600.0, 20.0);
+        let wish = wide.dragged_sidebar_rem(px(500.0));
+        assert_eq!(at(1600.0, wish).sidebar_width(), px(500.0));
+        assert!(at(740.0, wish).sidebar_width() < px(500.0));
+        assert_eq!(at(1600.0, wish).sidebar_width(), px(500.0));
+
+        // Dragged past either end, it is the width on screen that counts.
+        for beyond in [-300.0, 3000.0] {
+            let wish = at(900.0, 20.0).dragged_sidebar_rem(px(beyond));
+            let shown = at(900.0, wish).sidebar_width();
+            assert!((f32::from(shown) / metrics.rem_size() - wish).abs() < 0.001);
+        }
     }
 
     #[test]

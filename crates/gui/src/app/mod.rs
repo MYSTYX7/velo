@@ -839,6 +839,8 @@ pub struct WhatsAppApp {
     /// Phone numbers learned for privacy-ID chats, digits only; `None` once
     /// asked and found unknown, so the panel asks only once.
     pub(crate) phones: std::collections::HashMap<String, Option<String>>,
+    /// The width the chat list was dragged to, read from the theme file at
+    /// start and written back when a drag ends.
     pub(crate) sidebar_preference_rem: Option<f32>,
     /// The side rail shows labels as well as icons. Read from the theme
     /// file at start; Ctrl+B and the rail's own button change it.
@@ -1861,6 +1863,7 @@ impl WhatsAppApp {
             cx.background_spawn(async { crate::platform::download::prune_cache() })
                 .detach();
         }
+        let saved_look = crate::theme::config::load();
         Self {
             calls_open: false,
             call_history_view: None,
@@ -1869,8 +1872,8 @@ impl WhatsAppApp {
             member_search: None,
             group_panel: None,
             phones: std::collections::HashMap::new(),
-            sidebar_preference_rem: None,
-            rail_expanded: crate::theme::config::load().rail_expanded,
+            sidebar_preference_rem: saved_look.chat_list_width,
+            rail_expanded: saved_look.rail_expanded,
             backdrop: Default::default(),
             rail_motion: Default::default(),
             arrivals: Default::default(),

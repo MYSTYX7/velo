@@ -84,6 +84,10 @@ pub struct ThemeFile {
     pub see_through: Option<String>,
     /// `compact` (icons) or `expanded` (icons and labels).
     pub rail: Option<String>,
+    /// How wide the chat list was dragged, in rems, so it follows the font
+    /// size like everything else. Absent for the usual width.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_list_width: Option<f32>,
     pub favourites: Vec<String>,
     pub recent: Vec<String>,
     /// Follow the system's light/dark appearance with the two presets below.
@@ -96,6 +100,10 @@ pub struct ThemeFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dark_theme: Option<String>,
 }
+
+/// The widths in rems that can be a chat list's at all. The window narrows
+/// this further each time it is drawn.
+const CHAT_LIST_WIDTHS: std::ops::RangeInclusive<f32> = 1.0..=200.0;
 
 /// The defaults for the two follow-system slots.
 pub const DEFAULT_LIGHT_THEME: Preset = Preset::ClassicLight;
@@ -121,6 +129,9 @@ pub struct ThemeSettings {
     pub see_through: SeeThrough,
     /// The side rail shows labels beside its icons.
     pub rail_expanded: bool,
+    /// The width the chat list was dragged to, in rems. What is drawn also
+    /// depends on the room there is; see `ResponsiveLayout::sidebar_width`.
+    pub chat_list_width: Option<f32>,
     pub favourites: Vec<Preset>,
     pub recent: Vec<Preset>,
     /// `preset` and `palette` are the manual choice; while this is on, the
@@ -151,6 +162,7 @@ impl Default for ThemeSettings {
             window_material: WindowMaterial::default(),
             see_through: SeeThrough::default(),
             rail_expanded: false,
+            chat_list_width: None,
             favourites: Vec::new(),
             recent: Vec::new(),
             follow_system: false,
@@ -333,6 +345,18 @@ impl ThemeSettings {
             }
         };
 
+        let chat_list_width = file.chat_list_width.filter(|width| {
+            let usable = CHAT_LIST_WIDTHS.contains(width);
+            if !usable {
+                problems.push(format!(
+                    "chat_list_width {width} is outside {}–{}; using the usual width",
+                    CHAT_LIST_WIDTHS.start(),
+                    CHAT_LIST_WIDTHS.end()
+                ));
+            }
+            usable
+        });
+
         let window_material = choice(file.window_material.as_deref(), &mut problems);
         let see_through = choice(file.see_through.as_deref(), &mut problems);
 
@@ -373,6 +397,7 @@ impl ThemeSettings {
             window_material,
             see_through,
             rail_expanded,
+            chat_list_width,
             favourites: known_presets(&file.favourites, Preset::ALL.len()),
             recent: known_presets(&file.recent, 5),
             follow_system: file.follow_system.unwrap_or_default(),
@@ -475,6 +500,8 @@ impl ThemeSettings {
                 .then(|| self.light_theme.id().to_string()),
             dark_theme: (self.dark_theme != DEFAULT_DARK_THEME)
                 .then(|| self.dark_theme.id().to_string()),
+            // Older readers reject a document with a key they do not know.
+            chat_list_width: self.chat_list_width,
             rail: Some(
                 if self.rail_expanded {
                     "expanded"
@@ -766,6 +793,7 @@ mod tests {
             window_material: WindowMaterial::MicaAlt,
             see_through: SeeThrough::Everything,
             rail_expanded: true,
+            chat_list_width: Some(31.5),
             favourites: vec![Preset::ClassicDark],
             recent: vec![Preset::TokyoNightStorm],
             follow_system: false,
@@ -792,6 +820,26 @@ mod tests {
         assert_eq!(reloaded.language, settings.language);
         assert_eq!(reloaded.wallpaper, settings.wallpaper);
         assert_eq!(reloaded.doodle_size, settings.doodle_size);
+        assert_eq!(reloaded.chat_list_width, settings.chat_list_width);
+    }
+
+    /// Older versions refuse a file with a key they do not know, so a list
+    /// that was never dragged, or was put back, must not be in it.
+    #[test]
+    fn the_usual_chat_list_width_leaves_the_file_as_it_was() {
+        let json = serde_json::to_string(&ThemeSettings::default().to_file()).unwrap();
+        assert!(!json.contains("chat_list_width"), "{json}");
+        assert_eq!(parse(&json).chat_list_width, None);
+    }
+
+    #[test]
+    fn an_impossible_chat_list_width_is_reported_and_not_used() {
+        for width in ["0", "-20", "1e9"] {
+            let settings = parse(&format!(r#"{{"chat_list_width":{width},"font_size":18}}"#));
+            assert_eq!(settings.chat_list_width, None);
+            assert_eq!(settings.font_size, 18.0);
+            assert_eq!(settings.problems.len(), 1);
+        }
     }
 
     /// Older versions refuse a file with a key they do not know, so an opaque
