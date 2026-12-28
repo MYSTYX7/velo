@@ -95,23 +95,32 @@ impl WhatsAppApp {
         }
     }
 
-    /// Keep what the last layout of `jid`'s timeline said about its newest
-    /// message: whether it is out of view, which is when the button back to it
-    /// shows.
+    /// Whether the last layout of `jid`'s timeline said something new about its
+    /// newest message.
+    pub(crate) fn latest_changed(&self, jid: &str, away: bool) -> bool {
+        self.away_from_latest != away
+            // On its way to the unread divider, which is not yet laid out.
+            || (!away && !self.pending_unread_scroll && !self.has_seen_newest(jid))
+    }
+
+    /// Keep what that layout said: whether the newest message is out of view,
+    /// which is when the button back to it shows, and otherwise that the
+    /// reader has seen it.
     pub(crate) fn note_away_from_latest(&mut self, jid: &str, away: bool, cx: &mut Context<Self>) {
         // The reader may have opened another chat since that layout.
-        if self.away_from_latest == away || self.selected_chat.as_deref() != Some(jid) {
+        if self.selected_chat.as_deref() != Some(jid) || !self.latest_changed(jid, away) {
             return;
         }
-        self.away_from_latest = away;
         if !away {
-            self.for_me_waiting.clear();
-            self.jump_new_count = 0;
-            if let Some(chat) = self.find_chat(jid) {
-                self.latest_seen_messages = chat.messages.len();
-            }
+            self.note_newest_seen(jid);
         }
-        cx.notify();
+        if self.away_from_latest != away {
+            self.away_from_latest = away;
+            if !away {
+                self.for_me_waiting.clear();
+            }
+            cx.notify();
+        }
     }
 
     /// [`Self::jump_to_message`], and mark the message for a moment.
@@ -726,6 +735,65 @@ mod jump_button_tests {
             scroll_to_row(&mut cx, &app, row);
             assert_eq!(cx.debug_bounds("jump-to-latest").is_some(), shown);
         }
+    }
+
+    fn count(cx: &mut gpui::VisualTestContext, app: &Entity<WhatsAppApp>) -> u32 {
+        cx.read(|cx| app.read(cx).jump_badge_count())
+    }
+
+    fn receive(cx: &mut gpui::VisualTestContext, app: &Entity<WhatsAppApp>, message: ChatMessage) {
+        app.update(cx, |app, cx| {
+            assert!(app.add_message_to_chat(JID, message, cx));
+            cx.notify();
+        });
+        settle(cx);
+    }
+
+    #[gpui::test]
+    fn older_messages_are_not_counted_as_new(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = open_chat(cx, 60, 0);
+        scroll_to_row(&mut cx, &app, 20);
+        app.update(&mut cx, |app, cx| {
+            let chat = Arc::make_mut(&mut app.chats[0]);
+            for i in 0..92 {
+                let mut older =
+                    ChatMessage::new_incoming(format!("older-{i}"), JID.into(), "Older".into());
+                older.is_read = true;
+                older.timestamp =
+                    chat.messages[0].timestamp - chrono::TimeDelta::seconds(1 + i as i64);
+                chat.messages.insert(0, older);
+            }
+            app.invalidate_message_cache(JID, cx);
+            cx.notify();
+        });
+        settle(&mut cx);
+        assert!(cx.debug_bounds("jump-to-latest").is_some());
+        assert!(cx.debug_bounds("jump-to-latest-count").is_none());
+
+        // Of what arrives now, only what others wrote is new.
+        let new = |id: &str| ChatMessage::new_incoming(id.into(), JID.into(), "New".into());
+        receive(&mut cx, &app, new("new-1"));
+        let own = ChatMessage::new_outgoing("own".into(), "From the phone".into());
+        receive(&mut cx, &app, own);
+        receive(&mut cx, &app, new("new-2"));
+        assert_eq!(count(&mut cx, &app), 2);
+    }
+
+    #[gpui::test]
+    fn what_was_read_at_the_foot_is_not_counted_again(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = open_chat(cx, 60, 40);
+        let new = |id: &str| ChatMessage::new_incoming(id.into(), JID.into(), "New".into());
+        receive(&mut cx, &app, new("while-above"));
+        assert_eq!(count(&mut cx, &app), 41);
+
+        app.update(&mut cx, |app, cx| app.jump_to_latest(cx));
+        settle(&mut cx);
+        receive(&mut cx, &app, new("while-at-the-foot"));
+        assert!(cx.debug_bounds("jump-to-latest").is_none());
+
+        scroll_to_row(&mut cx, &app, 20);
+        assert!(cx.debug_bounds("jump-to-latest").is_some());
+        assert_eq!(count(&mut cx, &app), 0);
     }
 
     /// Most of the rows on the way have never been measured.

@@ -1088,8 +1088,9 @@ pub struct WhatsAppApp {
     pub(crate) away_from_latest: bool,
     /// Messages that arrived after the reader left the latest row.
     jump_new_count: u32,
-    /// Message count when the reader last sat on the latest row.
-    latest_seen_messages: usize,
+    /// The newest message when the reader last sat on the latest row. None
+    /// from opening a chat at its unread divider until they get there.
+    newest_seen: Option<String>,
     /// Unread snapshot for the chat currently open. Survives mark-as-read so
     /// the divider stays until the reader leaves.
     open_unread: Option<(String, UnreadMark)>,
@@ -1941,7 +1942,7 @@ impl WhatsAppApp {
             message_list: new_timeline_state(0, crate::theme::Metrics::default()),
             away_from_latest: false,
             jump_new_count: 0,
-            latest_seen_messages: 0,
+            newest_seen: None,
             open_unread: None,
             for_me_waiting: Default::default(),
             pending_unread_scroll: false,
@@ -2878,25 +2879,40 @@ impl WhatsAppApp {
         }
     }
 
+    /// How many messages from others are below the newest one the reader has
+    /// seen. Counted from that message and not from how many are loaded: older
+    /// messages are loaded while scrolling up, and are not new.
     pub(crate) fn jump_badge_count(&self) -> u32 {
-        let arrived = self
-            .selected_chat
-            .as_deref()
-            .and_then(|jid| self.find_chat(jid))
-            .map(|chat| {
-                chat.messages
-                    .len()
-                    .saturating_sub(self.latest_seen_messages) as u32
-            })
-            .unwrap_or(0);
-        let mut count = self.jump_new_count.max(arrived);
-        if let Some((jid, mark)) = &self.open_unread
-            && self.selected_chat.as_deref() == Some(jid.as_str())
-            && self.away_from_latest
-        {
-            count = count.max(mark.count);
+        let Some(chat) = self.selected_chat_data() else {
+            return 0;
+        };
+        let Some(seen) = &self.newest_seen else {
+            let unread = self.unread_mark_for(&chat.jid).map_or(0, |mark| mark.count);
+            return unread.saturating_add(self.jump_new_count);
+        };
+        let mut arrived = 0;
+        for message in chat.messages.iter().rev() {
+            if message.id == *seen {
+                return arrived;
+            }
+            arrived += u32::from(!message.is_from_me);
         }
-        count
+        // The message has left the chat since.
+        self.jump_new_count
+    }
+
+    /// Whether the newest message of `jid` is the one last seen.
+    pub(crate) fn has_seen_newest(&self, jid: &str) -> bool {
+        let newest = self.find_chat(jid).and_then(|chat| chat.messages.last());
+        newest.map(|message| &message.id) == self.newest_seen.as_ref()
+    }
+
+    fn note_newest_seen(&mut self, jid: &str) {
+        self.jump_new_count = 0;
+        self.newest_seen = self
+            .find_chat(jid)
+            .and_then(|chat| chat.messages.last())
+            .map(|message| message.id.clone());
     }
 
     /// Whether the reader is close enough to the head of the timeline to want
@@ -3792,11 +3808,15 @@ impl WhatsAppApp {
         if let Some(index) = self.chats.iter().position(|c| c.jid == jid) {
             let animate = self.visible_chat.as_deref() == Some(jid) && !cx.reduce_motion();
             let id = animate.then(|| message.id.clone());
+            let from_others = !message.is_from_me;
             if Arc::make_mut(&mut self.chats[index]).add_message(message) {
                 if let Some(id) = id {
                     self.arrivals.record(jid, &id);
                 }
-                if self.away_from_latest && self.selected_chat.as_deref() == Some(jid) {
+                if from_others
+                    && self.away_from_latest
+                    && self.selected_chat.as_deref() == Some(jid)
+                {
                     self.jump_new_count = self.jump_new_count.saturating_add(1);
                 }
                 self.reposition_chat(index);
@@ -3995,11 +4015,8 @@ impl WhatsAppApp {
     pub(crate) fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
         self.scroll_to_last_message();
         self.away_from_latest = false;
-        self.jump_new_count = 0;
-        if let Some(jid) = self.selected_chat.clone()
-            && let Some(chat) = self.find_chat(&jid)
-        {
-            self.latest_seen_messages = chat.messages.len();
+        if let Some(jid) = self.selected_chat.clone() {
+            self.note_newest_seen(&jid);
         }
         cx.notify();
     }
@@ -4296,6 +4313,7 @@ impl WhatsAppApp {
             self.for_me_waiting.clear();
             self.pending_unread_scroll = false;
             self.jump_new_count = 0;
+            self.newest_seen = None;
             self.away_from_latest = false;
         }
         self.selected_chat = Some(jid.clone());
@@ -4374,9 +4392,7 @@ impl WhatsAppApp {
         // next built, and laying it out tells whether the newest is in view.
         if !self.pending_unread_scroll {
             self.scroll_to_last_message();
-        }
-        if let Some(chat) = self.find_chat(&jid) {
-            self.latest_seen_messages = chat.messages.len();
+            self.note_newest_seen(&jid);
         }
         cx.notify();
     }
