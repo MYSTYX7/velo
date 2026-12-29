@@ -295,11 +295,16 @@ pub(super) fn quote_context(quoted: &velo_core::QuotedMessage) -> wa::ContextInf
             constructed
         }
     };
-    whatsapp_rust::wacore::proto_helpers::build_quote_context(
+    let mut context = whatsapp_rust::wacore::proto_helpers::build_quote_context(
         quoted.message_id.clone(),
         quoted.sender.clone(),
         &original,
-    )
+    );
+    // Where the original is, when it is not in the chat the answer goes to.
+    if quoted.from_status {
+        context.remote_jid = Some(velo_core::STATUS_BROADCAST_JID.to_owned());
+    }
+    context
 }
 
 /// Who this device is linked as, off the device store.
@@ -320,6 +325,27 @@ pub(super) fn account_event(client: &Arc<Client>) -> UiEvent {
 mod tests {
     use super::*;
     use whatsapp_rust::buffa::MessageField;
+
+    #[test]
+    fn an_answer_to_a_status_says_where_the_original_is() {
+        let mut quote = velo_core::QuotedMessage {
+            message_id: "UPDATE".into(),
+            sender: "559900000002@s.whatsapp.net".into(),
+            sender_name: String::new(),
+            preview: "At the beach".into(),
+            kind: None,
+            from_status: true,
+        };
+        let read_back = |quote: &velo_core::QuotedMessage| {
+            let mut message = wa::Message::default();
+            let body = message.extended_text_message.get_or_insert_default();
+            body.context_info = MessageField::some(quote_context(quote));
+            quoted_from(&message).unwrap()
+        };
+        assert_eq!(read_back(&quote), quote);
+        quote.from_status = false;
+        assert_eq!(read_back(&quote), quote);
+    }
 
     #[test]
     fn channel_pack_live_projection_and_legacy_reload_agree_and_revocation_erases_it() {
@@ -568,6 +594,7 @@ mod tests {
             sender_name: String::new(),
             preview: "Onde jantamos?".into(),
             kind: Some(velo_core::QuotedKind::Poll),
+            from_status: false,
         };
         let mut reply: wa::Message = Default::default();
         reply.extended_text_message = MessageField::some({

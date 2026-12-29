@@ -26,6 +26,11 @@ pub fn render_quote(
         .quote_author(quoted, sender_is_self)
         .to_owned()
         .into();
+    let name = if quoted.from_status {
+        format!("{name} · {}", crate::tr!(Status)).into()
+    } else {
+        name
+    };
 
     // Jumping to the original is a command, so it is a `Button` — that is
     // what carries focus and keyboard activation. Styled flat and full width,

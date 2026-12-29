@@ -2666,6 +2666,7 @@ mod tests {
             sender_name: "quem quer que seja".into(),
             preview: "a linha citada".into(),
             kind: None,
+            from_status: false,
         };
         // Read back rather than constructed: the download type is spelled in a
         // crate this one does not depend on, and the bytes are the subject

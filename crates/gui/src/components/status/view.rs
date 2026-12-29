@@ -15,6 +15,7 @@ use gpui::{
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _};
 
 use crate::app::WhatsAppApp;
@@ -43,6 +44,10 @@ pub struct StatusViewProps {
     pub count: usize,
     /// Whether the bytes for this update are on their way.
     pub is_loading: bool,
+    /// Where an answer to the author is written. None under our own updates.
+    pub reply: Option<Entity<TextareaState>>,
+    /// Whether we reacted to this update.
+    pub liked: bool,
 }
 
 pub fn render_status_view(
@@ -86,10 +91,19 @@ pub fn render_status_view(
     let prev_entity = entity.clone();
     let next_entity = entity.clone();
     let keys = entity.clone();
-    let close_entity = entity;
+    let close_entity = entity.clone();
+    let focus = props.focus.clone();
+    let answer = props
+        .reply
+        .clone()
+        .map(|input| render_answer(&input, props.liked, entity, metrics, cx));
 
     base.track_focus(&props.focus)
-        .on_key_down(move |event, _, cx| {
+        .on_key_down(move |event, window, cx| {
+            // In the box under the update an arrow moves the caret.
+            if !focus.is_focused(window) {
+                return;
+            }
             let Some(forward) =
                 status_direction(&event.keystroke.key, event.keystroke.modifiers.modified())
             else {
@@ -138,6 +152,70 @@ pub fn render_status_view(
                         next_entity.update(cx, |app, cx| app.step_status(true, cx));
                     },
                 )),
+        )
+        .children(answer)
+}
+
+/// The box and the heart under somebody else's update.
+fn render_answer(
+    input: &Entity<TextareaState>,
+    liked: bool,
+    entity: Entity<WhatsAppApp>,
+    metrics: Metrics,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let empty = input.read(cx).value().trim().is_empty();
+    let like = entity.clone();
+    let label = if liked {
+        crate::tr!(RemoveLike)
+    } else {
+        crate::tr!(LikeStatus)
+    };
+    div()
+        .debug_selector(|| "status-answer".into())
+        .flex_shrink_0()
+        .flex()
+        .justify_center()
+        .px(metrics.space_xl())
+        .pb(metrics.space_xl())
+        .child(
+            div()
+                .flex()
+                .items_end()
+                .gap(metrics.space_md())
+                .w_full()
+                .max_w(metrics.reading_width())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Textarea::new(input).w_full()),
+                )
+                .when(!empty, |el| {
+                    el.child(
+                        Button::new("status-send")
+                            .primary()
+                            .label(crate::tr!(Send))
+                            .cursor_pointer()
+                            .on_click(move |_, window, cx| {
+                                entity.update(cx, |app, cx| app.send_status_reply(window, cx));
+                            }),
+                    )
+                })
+                .child(
+                    Button::new("status-like")
+                        .icon(
+                            Icon::new(IconName::Heart)
+                                .when(liked, |icon| icon.text_color(cx.theme().primary)),
+                        )
+                        .ghost()
+                        .tooltip(label)
+                        .accessibility_label(label)
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| {
+                            like.update(cx, |app, cx| app.like_shown_status(cx));
+                        }),
+                ),
         )
 }
 
@@ -220,6 +298,20 @@ fn render_header(
                         .child(when),
                 ),
         )
+        .when(props.message.media.is_some(), |el| {
+            let save = close_entity.clone();
+            el.child(
+                Button::new("status-save")
+                    .icon(Icon::new(IconName::ArrowDown))
+                    .ghost()
+                    .tooltip(crate::tr!(DownloadToFolder))
+                    .accessibility_label(crate::tr!(DownloadToFolder))
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| {
+                        save.update(cx, |app, cx| app.save_shown_status(cx));
+                    }),
+            )
+        })
         .child(
             Button::new("status-close")
                 .icon(Icon::new(IconName::Close))

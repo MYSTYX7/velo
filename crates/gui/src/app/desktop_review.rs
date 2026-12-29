@@ -989,6 +989,7 @@ fn seed_files_review_chat(app: &mut WhatsAppApp, mode: &str, cx: &mut App) -> St
                 sender_name: "Mira".into(),
                 preview: "This is the poster".into(),
                 kind: None,
+                from_status: false,
             });
         }
         _ => {
@@ -1217,6 +1218,7 @@ fn seed_poll_review_chat(app: &mut WhatsAppApp) {
             sender_name: "Mira".into(),
             preview: preview.into(),
             kind,
+            from_status: false,
         });
         group.messages.push(message);
     }
@@ -1339,6 +1341,7 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, mode: &str) {
                     sender_name: "Mira".into(),
                     preview: "Lunch?".into(),
                     kind: None,
+                    from_status: false,
                 });
             }
             "business" => {
@@ -1368,6 +1371,7 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, mode: &str) {
                     sender_name: "Mira".into(),
                     preview: "Lunch?".into(),
                     kind: None,
+                    from_status: false,
                 });
             }
             "🔥" => {
@@ -2754,6 +2758,7 @@ impl PhotoSheet {
                 sender_name: "Mira".into(),
                 preview: "Which one shall we print for the entrance?".into(),
                 kind: None,
+                from_status: false,
             });
         };
 

@@ -391,6 +391,8 @@ catalog! {
     SelectOneOrMore => ("Select one or more", "Selecione uma ou mais opções");
     TakeBackVote => ("Take back your vote", "Retirar seu voto");
     ViewVotes => ("View votes", "Ver votos");
+    LikeStatus => ("Like", "Curtir");
+    RemoveLike => ("Remove like", "Remover curtida");
     RepliesTitle => ("Replies", "Respostas");
     OneReply => ("1 reply", "1 resposta");
     WriteAReply => ("Write a reply", "Escreva uma resposta");

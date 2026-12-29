@@ -377,6 +377,8 @@ hindi_catalog! {
     SelectOneOrMore => "एक या ज़्यादा चुनें";
     TakeBackVote => "अपना वोट वापस लें";
     ViewVotes => "वोट देखें";
+    LikeStatus => "पसंद करें";
+    RemoveLike => "पसंद हटाएँ";
     RepliesTitle => "जवाब";
     OneReply => "1 जवाब";
     WriteAReply => "जवाब लिखें";

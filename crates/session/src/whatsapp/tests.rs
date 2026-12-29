@@ -1841,6 +1841,7 @@ async fn a_quote_of_your_own_message_is_left_for_the_chat_to_name() {
         sender: TEST_PEER.to_string(),
         preview: "ping".to_string(),
         kind: None,
+        from_status: false,
     });
     WhatsAppClient::hydrate_quoted_authors(
         &client,

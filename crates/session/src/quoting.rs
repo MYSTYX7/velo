@@ -40,6 +40,7 @@ pub fn quoted_from(message: &wa::Message) -> Option<QuotedMessage> {
         sender,
         preview,
         kind,
+        from_status: context.remote_jid.as_deref() == Some(velo_core::STATUS_BROADCAST_JID),
     })
 }
 

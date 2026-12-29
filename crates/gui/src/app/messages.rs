@@ -728,6 +728,7 @@ mod tests {
                     sender_name: "a".into(),
                     preview: "which?".into(),
                     kind: None,
+                    from_status: false,
                 })
             },
             |m| m.revoked = true,
@@ -1197,6 +1198,7 @@ mod tests {
             sender_name: "Mira".into(),
             preview: "Lunch?".into(),
             kind: None,
+            from_status: false,
         });
         let mut sticker = said("STICKER", "");
         sticker.2.media = Some(velo_core::MediaContent::sticker(
@@ -1558,6 +1560,7 @@ mod tests {
             sender_name: "Mira".into(),
             preview: long.into(),
             kind: None,
+            from_status: false,
         });
         let mut card = received("CARD", "It is at the front desk.", photo(1600, 1000));
         card.business = Some(BusinessContent {

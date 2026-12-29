@@ -1418,6 +1418,8 @@ pub struct WhatsAppApp {
     /// Whose status updates are open, and which one of them.
     status_pane: StatusPane,
     pub(crate) status_focus: FocusHandle,
+    /// What is being written to the author of the update on screen.
+    status_reply: Option<status::StatusReply>,
     /// The broadcast grouped by author, against the message count it was
     /// built from.
     status_feed_cache: RefCell<Option<(usize, velo_core::StatusFeed)>>,
@@ -2156,6 +2158,7 @@ impl WhatsAppApp {
             destination_selections: HashMap::new(),
             status_pane: StatusPane::default(),
             status_focus: cx.focus_handle(),
+            status_reply: None,
             status_feed_cache: RefCell::new(None),
             status_muted_expanded: false,
             mobile_panel: MobilePanel::default(),

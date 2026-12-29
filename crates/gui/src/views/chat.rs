@@ -325,6 +325,7 @@ pub fn render_connected_view(
     if destination == Destination::Status {
         app.ensure_status_page(cx);
         app.reconcile_status_pane(cx);
+        app.ensure_status_reply(window, cx);
     }
     let status_feed = (destination == Destination::Status).then(|| app.status_feed());
     let status_view = status_feed.as_ref().and_then(|feed| {
@@ -351,6 +352,7 @@ pub fn render_connected_view(
                 || app
                     .video_player_state(&message.id)
                     .is_some_and(|state| state.is_loading()));
+        let liked = !app.own_reaction(&message).is_empty();
         Some(StatusViewProps {
             focus: app.status_focus.clone(),
             author_jid: author.jid.clone(),
@@ -361,6 +363,8 @@ pub fn render_connected_view(
             index: at,
             count: author.count(),
             is_loading: is_loading_update,
+            reply: app.status_reply_input(),
+            liked,
         })
     });
     app.note_media_surface(cx);
