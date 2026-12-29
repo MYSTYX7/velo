@@ -458,7 +458,7 @@ mod tests {
                 caller_jid: caller.into(),
                 is_video: true,
                 is_offline: false,
-                received_at: wacore::time::now_utc(),
+                received_at: velo_core::clock::now_utc(),
             });
             app.follow_event(work, FromDaemon::Calls(Box::new(calls.clone())), cx);
             let ringing = |app: &WhatsAppApp| {
