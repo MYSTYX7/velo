@@ -405,7 +405,6 @@ tokens! {
         reason = "a step nothing draws today is still the step between the ones that do"
     )]
     search_field_height = dense(38.0);
-    filter_chip_height = dense(26.0);
     /// A quiet icon button in a header or toolbar.
     icon_button = dense(34.0);
     /// One of the two icons beside the message under the pointer, lower than
