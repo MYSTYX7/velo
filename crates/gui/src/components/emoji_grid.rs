@@ -137,7 +137,7 @@ pub(crate) fn placeholder() -> &'static str {
     match Language::current() {
         Language::Hindi => "भावना या इमोजी खोजें…",
         Language::Portuguese => "Busque por emoção ou emoji…",
-        Language::English => "Search by mood or emoji…",
+        _ => "Search by mood or emoji…",
     }
 }
 

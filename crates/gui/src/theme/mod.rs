@@ -398,10 +398,9 @@ fn install_resolved(
     crate::platform::locale::apply(settings.language.code());
     // GPUI Kit ships its own translated control strings under regional tags.
     gpui_component::set_locale(match settings.language {
-        crate::i18n::Language::English => "en",
         crate::i18n::Language::Portuguese => "pt-BR",
-        // The toolkit has no Hindi; its few strings stay English.
-        crate::i18n::Language::Hindi => "en",
+        // The toolkit's few strings stay English until it is told otherwise.
+        _ => "en",
     });
     let metrics = Metrics::new(settings.font_size * fit, settings.density)
         .with_message_scale(settings.message_scale);

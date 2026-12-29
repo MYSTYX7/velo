@@ -118,15 +118,15 @@ Would you use Velo in your own language? [Add a translation](docs/localization.m
 
 ## Performance
 
-**168 MB. That’s Velo, freshly opened, on my own laptop.** I built Velo because my chat app was eating my memory, so I measured both.
+**226 MB for Velo. 757 MB for WhatsApp Desktop. Same laptop: mine.** I built Velo because my chat app was eating my memory, so I measured both.
 
 | Private memory on Windows, all processes | |
 | --- | ---: |
-| WhatsApp Desktop, in the background | 754 MB |
-| Velo 1.8, in the background after an hour | **236 MB** |
-| Velo 1.8, window just opened | **168 MB** |
+| WhatsApp Desktop, in the background | 757 MB |
+| Velo 1.8.1, in the background after an hour and a half | **226 MB** |
+| Velo 1.8.0, window just opened | **168 MB** |
 
-Even after an hour, that is under a third of WhatsApp Desktop. And I’m not done: making Velo lighter still is next.
+Even after an hour and a half, that is under a third of WhatsApp Desktop. And I’m not done: making Velo lighter still is next.
 
 Median of ten samples each, 29 December 2026. Everyday use, not a controlled test, so yours will vary. Voice typing was not in use: its model loads while you speak and leaves memory when you stop. [How I measured it, the limits and more tests](docs/benchmarks.md)
 
@@ -217,7 +217,7 @@ Thanks to [@wachi35676](https://github.com/wachi35676) for much of 1.8 and 1.8.1
 
 If Velo helps you stay in touch, you can sponsor the work behind it. Sponsorships help fund time spent fixing sync issues, improving accessibility and testing updates on Windows, macOS and Linux. **Velo stays free and open source for everyone.**
 
-To discuss a one-time or ongoing sponsorship, [message Ruchin on X](https://x.com/itsRuchin) with “Support Velo”. Please keep payment details out of public issues and comments.
+[Support Velo via UPI](https://ruchin-audichya.github.io/velo/#support) or, to discuss ongoing sponsorship, [message Ruchin on X](https://x.com/itsRuchin) with “Support Velo”. Please keep payment details out of public issues and comments.
 
 ## Credits
 

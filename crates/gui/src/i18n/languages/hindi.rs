@@ -1,6 +1,6 @@
-// Hindi (हिन्दी). A string not listed here falls back to English, so a new
-// message never shows up blank: translate it here when there is time.
-hindi_catalog! {
+//! Hindi, हिन्दी. How a language file works: `docs/localization.md`.
+
+translation! {
     Accounts => "खाते";
     AllAccounts => "सभी खाते";
     AddAccount => "खाता जोड़ें";
@@ -740,4 +740,60 @@ hindi_catalog! {
     ReactionNotSent => "आपकी प्रतिक्रिया नहीं भेजी गई। फिर से कोशिश करें।";
     StickersFromChats => "चैट से";
     NoStickersHere => "यहाँ अभी कोई स्टिकर नहीं है। जो आप भेजते या पाते हैं, वे चैट से में दिखेंगे।";
+}
+
+sentences! {
+    switch_account_title => "{name} पर जाएँ";
+    remove_account_title => "{name} को Velo से हटाएँ?";
+    removing_account => "{name} को इस कंप्यूटर से हटाया जा रहा है।";
+    account_not_removed => "{name} को हटाया नहीं जा सका: {error}";
+    account_not_added => "खाता जोड़ा नहीं जा सका: {error}";
+    account_not_renamed => "नाम सहेजा नहीं जा सका: {error}";
+    labs_active => "{value} चालू";
+    labs_chats => "{value} चैट";
+    labs_pins => "{value} पिन · सभी हटाएँ";
+    labs_hidden => "{value} छिपी हैं";
+    labs_reminders => "{value} तय";
+    labs_waiting => "{value} बाकी";
+    labs_until => "घोस्ट मोड {value} तक चालू है।";
+    to_chat => "{name} को";
+    remove_file => "{name} हटाएँ";
+    select_up_to => "ज़्यादा से ज़्यादा {count} चुनें";
+    people_voted => "{count} लोगों ने वोट दिया";
+    forward_chat_limit => "अधिकतम {limit} चैट चुनें। किसी और को भेजने के लिए एक चैट हटाएँ।";
+    forward_summary => "संदेश: {messages} · चैट: {chats}/{limit}";
+    unread_messages => "{count} अपठित संदेश";
+    mentioned_you => "{name} ने आपका ज़िक्र किया: {text}";
+    replied_to_you => "{name} ने आपको जवाब दिया: {text}";
+    notification_minutes => "{count} मिनट";
+    more_messages => "{count} और संदेश";
+    messages_from_chats => "{chats} चैट से {messages} संदेश";
+    jump_new_messages => "{count} नए संदेश";
+    last_seen => "पिछली बार {time} देखा गया";
+    transferred_of => "{total} में से {moved}";
+    seen_by_count => "{count} लोगों ने देखा";
+    seen_by_of => "{total} में से {count} ने देखा";
+    seen_by_person => "{name} ने देखा";
+    played_at => "{time} सुना";
+    change_group_permission => "{group} · {setting} → {audience}?";
+    reset_group_invite => "{group} का आमंत्रण लिंक रीसेट करें?";
+    approve_group_request => "{name} को {group} में शामिल होने की अनुमति दें?";
+    decline_group_request => "{name} का {group} में शामिल होने का अनुरोध अस्वीकार करें?";
+    leave_named_group => "{group} छोड़ें?";
+    confirm_add_member => "{name} को {group} में जोड़ें?";
+    confirm_remove_member => "{name} को {group} से हटाएँ?";
+    confirm_promote_member => "{name} को {group} का एडमिन बनाएँ?";
+    confirm_demote_member => "{group} में {name} के एडमिन अधिकार हटाएँ?";
+    directory_total => "सदस्य · {total} में से {count}";
+    group_member_total => "सदस्य · {count}";
+    channel_subscriber_total => "{count} सब्सक्राइबर";
+    channel_reaction_total => "{count} रिएक्शन";
+    more_people => "+{count} और";
+    voice_typing_download => "पहले एक बार {size} MB डाउनलोड करना होगा।";
+    voice_typing_progress => "वॉइस मॉडल डाउनलोड हो रहा है: {total} में से {done} MB";
+    voice_typing_installed => "वॉइस मॉडल इस कंप्यूटर पर है और {size} MB लेता है।";
+    confirm_block => "{name} को ब्लॉक करें?";
+    reply_to_name => "{name} को जवाब दें";
+    reply_sent_to => "{name} को जवाब भेजा गया";
+    replies_count => "{count} जवाब";
 }
