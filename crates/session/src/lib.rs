@@ -28,7 +28,7 @@ pub use video::{CameraPreview, set_camera_preferences};
 pub use whatsapp::{
     AvatarRecorder, BackfillFile, BackfillReport, ChannelView, ContactCheckView, ContactView,
     DownloadFailed, GroupDetails, GroupListEntry, GroupParticipantView, HistoryCoverage,
-    JoinGroupView, JoinRequestView, OutgoingFile, ParticipantChange, PollView, ProfileView,
-    ReactionSticker, ReadBoundary, UiEventReceiver, UiEventTryRecvError, WhatsAppClient,
-    prepare_store, resolve_database_path, wipe_local_state,
+    JoinGroupView, JoinRequestView, MessageProto, OutgoingFile, ParticipantChange, PollView,
+    ProfileView, ReactionSticker, ReadBoundary, UiEventReceiver, UiEventTryRecvError,
+    WhatsAppClient, prepare_store, resolve_database_path, wipe_local_state,
 };

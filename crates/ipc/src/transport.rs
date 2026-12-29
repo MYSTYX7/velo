@@ -358,7 +358,10 @@ use std::path::PathBuf;
 ///
 /// 69 adds `LargePicture`. A window on Windows also announces the calls to the
 /// accounts it is not showing, which a v68 window would leave unannounced.
-pub const PROTOCOL_VERSION: u32 = 69;
+///
+/// 70 adds `ForwardMessage.source_account`. An older daemon would drop it, and
+/// look for the message in the account it is being sent from.
+pub const PROTOCOL_VERSION: u32 = 70;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

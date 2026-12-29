@@ -2531,9 +2531,11 @@ impl SessionHandle {
         rx
     }
 
-    /// Forward one stored message to another chat.
+    /// Forward one stored message to another chat of this account. The
+    /// message may be in `source_account` instead.
     pub fn forward_message(
         &self,
+        source_account: Option<velo_core::AccountId>,
         source_jid: String,
         message_id: String,
         target_jid: String,
@@ -2544,6 +2546,7 @@ impl SessionHandle {
                 source_jid,
                 message_id,
                 target_jid,
+                source_account,
             },
             Awaiting::ChatActed(tx),
         );

@@ -449,6 +449,8 @@ translation! {
     Copy => "कॉपी करें";
     CopyText => "टेक्स्ट कॉपी करें";
     Forward => "फ़ॉरवर्ड करें";
+    ForwardTo => "इन्हें फ़ॉरवर्ड करें";
+    AddAMessage => "संदेश जोड़ें";
     RemindMe => "याद दिलाएँ";
     DeleteForEveryone => "सबके लिए हटाएँ";
     DeleteForMe => "मेरे लिए हटाएँ";
@@ -761,7 +763,6 @@ sentences! {
     select_up_to => "ज़्यादा से ज़्यादा {count} चुनें";
     people_voted => "{count} लोगों ने वोट दिया";
     forward_chat_limit => "अधिकतम {limit} चैट चुनें। किसी और को भेजने के लिए एक चैट हटाएँ।";
-    forward_summary => "संदेश: {messages} · चैट: {chats}/{limit}";
     unread_messages => "{count} अपठित संदेश";
     mentioned_you => "{name} ने आपका ज़िक्र किया: {text}";
     replied_to_you => "{name} ने आपको जवाब दिया: {text}";

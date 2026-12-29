@@ -466,6 +466,8 @@ catalog! {
     Copy => ("Copy", "Copiar");
     CopyText => ("Copy text", "Copiar texto");
     Forward => ("Forward", "Encaminhar");
+    ForwardTo => ("Forward to", "Encaminhar para");
+    AddAMessage => ("Add a message", "Adicione uma mensagem");
     RemindMe => ("Remind me", "Lembrar-me");
     DeleteForEveryone => ("Delete for everyone", "Apagar para todos");
     DeleteForMe => ("Delete for me", "Apagar para mim");
