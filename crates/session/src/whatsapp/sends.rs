@@ -637,7 +637,7 @@ mod announcement_tests {
                 constructed
             };
             if mode == "full" {
-                for index in 0..1024 {
+                for index in 0..1024 + 64 {
                     store
                         .record_outgoing(
                             &chat,
