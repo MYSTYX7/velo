@@ -123,7 +123,7 @@ pub(super) fn render(
     let close = app.clone();
     let advance = app.clone();
     let rows = [
-        (ProductIcon::Users, crate::tr!(NewsDocument)),
+        (ProductIcon::Flask, crate::tr!(NewsDocument)),
         (ProductIcon::Image, crate::tr!(NewsSave)),
         (ProductIcon::Reply, crate::tr!(NewsGroup)),
         (ProductIcon::CircleDashed, crate::tr!(NewsTheme)),

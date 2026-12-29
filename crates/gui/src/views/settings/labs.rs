@@ -10,7 +10,7 @@ use gpui_component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable
 use super::panes::{setting_card, setting_row};
 use crate::app::WhatsAppApp;
 use crate::components::ProductIcon;
-use crate::labs::Labs;
+use crate::labs::{Labs, Trial};
 use crate::theme::Metrics;
 
 fn hour_label(hour: u8) -> String {
@@ -243,6 +243,50 @@ pub fn render(
         }
     };
     let mut modules: Vec<AnyElement> = Vec::new();
+
+    let trials: Vec<Trial> = Trial::ALL
+        .into_iter()
+        .filter(|trial| trial.offered())
+        .collect();
+    if shows(
+        "new trial test early accounts polls votes sticker reactions block status notifications",
+    ) || shows(crate::tr!(LabsTrials))
+        || trials.iter().any(|trial| shows(trial_text(*trial).0))
+    {
+        let rows = trials
+            .iter()
+            .map(|&trial| {
+                let (title, hint) = trial_text(trial);
+                let entity = entity.clone();
+                setting_row(
+                    title,
+                    Some(hint),
+                    Switch::new(SharedString::from(format!("labs-trial-{trial:?}")))
+                        .checked(labs.trials.contains(&trial))
+                        .disabled(!on)
+                        .when(on, |switch| switch.cursor_pointer())
+                        .on_click(move |checked, _, cx| {
+                            let checked = *checked;
+                            entity.update(cx, |app, cx| {
+                                app.change_labs(move |labs| labs.set_trial(trial, checked), cx)
+                            });
+                        }),
+                    metrics,
+                    cx,
+                )
+            })
+            .collect();
+        let active: Vec<bool> = trials.iter().map(|trial| labs.tries(*trial)).collect();
+        modules.push(module(
+            Icon::new(ProductIcon::Flask),
+            crate::tr!(LabsTrials),
+            crate::tr!(LabsTrialsHint),
+            count(&active),
+            setting_card(rows, metrics, cx).into_any_element(),
+            metrics,
+            cx,
+        ));
+    }
 
     if shows("ghost mode read receipts blue ticks typing reply privacy")
         || [
@@ -785,6 +829,19 @@ pub fn render(
             )
         }))
         .into_any_element()
+}
+
+/// What a feature on trial is called, and what its switch changes.
+fn trial_text(trial: Trial) -> (&'static str, &'static str) {
+    match trial {
+        Trial::Accounts => (crate::tr!(TrialAccounts), crate::tr!(TrialAccountsHint)),
+        Trial::EarlierVotes => (crate::tr!(TrialVotes), crate::tr!(TrialVotesHint)),
+        Trial::StickerReactions => (crate::tr!(TrialStickers), crate::tr!(TrialStickersHint)),
+        Trial::AnnouncementReplies => (crate::tr!(TrialReplies), crate::tr!(TrialRepliesHint)),
+        Trial::StatusReplies => (crate::tr!(TrialStatus), crate::tr!(TrialStatusHint)),
+        Trial::Block => (crate::tr!(TrialBlock), crate::tr!(TrialBlockHint)),
+        Trial::OwnNotifications => (crate::tr!(TrialNotices), crate::tr!(TrialNoticesHint)),
+    }
 }
 
 /// Said once, above every experiment.

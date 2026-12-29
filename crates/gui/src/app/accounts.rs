@@ -878,6 +878,14 @@ impl WhatsAppApp {
         }
     }
 
+    /// Whether to offer one more account. A page's own daemon keeps the one it
+    /// started with.
+    pub fn may_add_account(&self) -> bool {
+        !cfg!(target_family = "wasm")
+            && !self.accounts.list.is_empty()
+            && crate::labs::tries(crate::labs::Trial::Accounts)
+    }
+
     /// Make room for one more account and show its pairing code.
     pub fn request_new_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.accounts.adding {

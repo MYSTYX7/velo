@@ -103,9 +103,66 @@ pub struct Labs {
     /// Show what each message was sent from, beside its time.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub show_sender_device: bool,
+    /// Features still being tried on real accounts, by [`Trial`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub trials: Vec<Trial>,
+}
+
+/// A feature that works in tests and has not been used on enough real
+/// accounts. Off, Velo does what it did before the feature came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trial {
+    /// Adding another account. Accounts already added stay in reach.
+    Accounts,
+    /// Asking the phone for votes cast before Velo followed a poll.
+    EarlierVotes,
+    /// Reacting with a sticker. Those of others are always drawn.
+    StickerReactions,
+    /// Writing under an announcement. Replies are always readable.
+    AnnouncementReplies,
+    /// Replying to a status and liking it.
+    StatusReplies,
+    /// Blocking somebody. Unblocking is always offered.
+    Block,
+    /// Velo's own notifications on Windows, answered in place.
+    OwnNotifications,
+}
+
+impl Trial {
+    pub const ALL: [Self; 7] = [
+        Self::Accounts,
+        Self::EarlierVotes,
+        Self::StickerReactions,
+        Self::AnnouncementReplies,
+        Self::StatusReplies,
+        Self::Block,
+        Self::OwnNotifications,
+    ];
+
+    /// Whether this build has the feature at all.
+    pub fn offered(self) -> bool {
+        match self {
+            Self::Accounts => !cfg!(target_family = "wasm"),
+            Self::OwnNotifications => cfg!(windows),
+            _ => true,
+        }
+    }
 }
 
 impl Labs {
+    /// Whether a feature on trial is in force.
+    pub fn tries(&self, trial: Trial) -> bool {
+        self.on(self.trials.contains(&trial))
+    }
+
+    pub fn set_trial(&mut self, trial: Trial, on: bool) {
+        self.trials.retain(|chosen| *chosen != trial);
+        if on {
+            self.trials.push(trial);
+        }
+    }
+
     fn on(&self, flag: bool) -> bool {
         self.enabled && flag
     }
@@ -277,6 +334,14 @@ pub fn hidden_by_delete(message: &velo_core::ChatMessage) -> bool {
     message.revoked && !(message.kept_after_delete() && shows_deleted_now())
 }
 
+/// Whether a feature on trial is in force, without cloning the settings.
+pub fn tries(trial: Trial) -> bool {
+    CURRENT
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .tries(trial)
+}
+
 pub fn current() -> Labs {
     CURRENT.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
@@ -326,6 +391,27 @@ mod tests {
         assert!(labs.shows_sender_device());
         let saved = serde_json::to_string(&labs).unwrap();
         assert_eq!(serde_json::from_str::<Labs>(&saved).unwrap(), labs);
+    }
+
+    #[test]
+    fn every_trial_is_off_until_it_and_labs_are_on() {
+        let mut labs: Labs = serde_json::from_str("{}").unwrap();
+        assert!(Trial::ALL.iter().all(|trial| !labs.tries(*trial)));
+        labs.enabled = true;
+        assert!(Trial::ALL.iter().all(|trial| !labs.tries(*trial)));
+
+        labs.set_trial(Trial::Block, true);
+        labs.set_trial(Trial::Block, true);
+        assert_eq!(labs.trials, [Trial::Block]);
+        assert!(labs.tries(Trial::Block) && !labs.tries(Trial::Accounts));
+        let saved = serde_json::to_string(&labs).unwrap();
+        assert_eq!(serde_json::from_str::<Labs>(&saved).unwrap(), labs);
+
+        labs.enabled = false;
+        assert!(!labs.tries(Trial::Block));
+        labs.enabled = true;
+        labs.set_trial(Trial::Block, false);
+        assert!(!labs.tries(Trial::Block));
     }
 
     #[test]

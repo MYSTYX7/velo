@@ -46,6 +46,11 @@ impl Row {
     }
 }
 
+/// Whether a reply may be written here: on trial in Velo Labs.
+pub(crate) fn may_reply() -> bool {
+    crate::labs::tries(crate::labs::Trial::AnnouncementReplies)
+}
+
 /// Whether this is a community's announcement group.
 pub(crate) fn is_announcements(chat: &Chat) -> bool {
     matches!(
@@ -59,15 +64,20 @@ pub(crate) fn is_announcements(chat: &Chat) -> bool {
 
 /// The number a message's reply button shows, or `None` for no button.
 ///
-/// Every announcement has one, since that is where a reply is written. A
+/// Every announcement has one while a reply may be written there. A
 /// message anywhere else has one only if it was replied to.
-pub(crate) fn button_count(announcements: bool, message: &ChatMessage) -> Option<u32> {
+pub(crate) fn button_count(
+    announcements: bool,
+    may_reply: bool,
+    message: &ChatMessage,
+) -> Option<u32> {
     let unsent = message.is_from_me
         && matches!(
             message.status,
             MessageStatus::Pending | MessageStatus::Failed
         );
-    let repliable = announcements && !message.revoked && message.system.is_none() && !unsent;
+    let repliable =
+        announcements && may_reply && !message.revoked && message.system.is_none() && !unsent;
     (message.replies > 0 || repliable).then_some(message.replies)
 }
 
@@ -489,35 +499,37 @@ pub(super) fn render_thread_replies(
                 .py(metrics.space_xl())
                 .children(rows),
         )
-        .child(
-            div()
-                .flex()
-                .flex_shrink_0()
-                .items_end()
-                .gap(metrics.space_md())
-                .px(metrics.space_xl())
-                .py(metrics.space_lg())
-                .border_t_1()
-                .border_color(cx.theme().border)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Textarea::new(&panel.input).disabled(panel.sending).w_full()),
-                )
-                .child(
-                    Button::new("thread-replies-send")
-                        .primary()
-                        .label(crate::tr!(Send))
-                        .loading(panel.sending)
-                        .disabled(empty || panel.sending)
-                        .tab_stop(true)
-                        .cursor_pointer()
-                        .on_click(move |_, window, cx| {
-                            send.update(cx, |app, cx| app.send_thread_reply(window, cx));
-                        }),
-                ),
-        );
+        .when(may_reply(), |el| {
+            el.child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_end()
+                    .gap(metrics.space_md())
+                    .px(metrics.space_xl())
+                    .py(metrics.space_lg())
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Textarea::new(&panel.input).disabled(panel.sending).w_full()),
+                    )
+                    .child(
+                        Button::new("thread-replies-send")
+                            .primary()
+                            .label(crate::tr!(Send))
+                            .loading(panel.sending)
+                            .disabled(empty || panel.sending)
+                            .tab_stop(true)
+                            .cursor_pointer()
+                            .on_click(move |_, window, cx| {
+                                send.update(cx, |app, cx| app.send_thread_reply(window, cx));
+                            }),
+                    ),
+            )
+        });
     div()
         .id("thread-replies-modal")
         .track_focus(focus)
@@ -571,15 +583,17 @@ mod tests {
     #[test]
     fn only_an_announcement_offers_a_first_reply() {
         let mut message = ChatMessage::new_incoming("m".into(), "a@lid".into(), "hi".into());
-        assert_eq!(button_count(true, &message), Some(0));
-        assert_eq!(button_count(false, &message), None);
+        assert_eq!(button_count(true, true, &message), Some(0));
+        assert_eq!(button_count(false, true, &message), None);
+        assert_eq!(button_count(true, false, &message), None);
         message.replies = 3;
-        assert_eq!(button_count(false, &message), Some(3));
+        assert_eq!(button_count(false, true, &message), Some(3));
+        assert_eq!(button_count(true, false, &message), Some(3));
         message.replies = 0;
         message.revoked = true;
-        assert_eq!(button_count(true, &message), None);
+        assert_eq!(button_count(true, true, &message), None);
         let unsent = ChatMessage::new_outgoing("o".into(), "hi".into());
-        assert_eq!(button_count(true, &unsent), None);
+        assert_eq!(button_count(true, true, &unsent), None);
     }
 
     /// The button under a post opens its replies, a new count asks for them
@@ -596,7 +610,10 @@ mod tests {
                 let mut app = WhatsAppApp::new(cx);
                 app.app_state = AppState::Connected;
                 app.destination = Destination::Chats;
-                app.chats.push(Arc::new(announcements()));
+                // Writing the first reply is a Labs switch, and off here.
+                let mut chat = announcements();
+                chat.messages[0].replies = 1;
+                app.chats.push(Arc::new(chat));
                 app
             });
             held = Some(app.clone());
@@ -624,11 +641,11 @@ mod tests {
                     velo_core::UiEvent::RepliesChanged {
                         chat_jid: GROUP.into(),
                         message_id: "post".into(),
-                        count: 1,
+                        count: 2,
                     },
                     cx,
                 );
-                assert_eq!(app.find_chat(GROUP).unwrap().messages[0].replies, 1);
+                assert_eq!(app.find_chat(GROUP).unwrap().messages[0].replies, 2);
                 let panel = app.thread_replies.as_ref().unwrap();
                 assert!(matches!(&panel.answer, Some(Ok(rows)) if rows.len() == 1));
             });

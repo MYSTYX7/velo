@@ -108,6 +108,7 @@
 | Allow chats through Focus | ✅ | |
 | Hide call buttons | ✅ | |
 | Sender's device beside the time | 🟡 | Android, Apple or a computer, from the shape of the message ID. Not official: an unknown shape shows nothing |
+| New in 1.8.1: several accounts, earlier poll votes, sticker reactions, replies to announcements, status replies and likes, blocking, Velo's own Windows notifications | 🟡 | Each has its own switch. Tested with made-up chats, not on a real account |
 | Focus mode, quiet hours | ✅ | Unit tested; badges still count |
 | Unlimited pins (local) | ✅ | Only this computer sees them |
 | Hidden chats | ✅ | Shown again from Labs |
