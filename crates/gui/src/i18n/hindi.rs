@@ -426,7 +426,7 @@ hindi_catalog! {
     PickerGifs => "GIF";
     GifPickerEmpty => "आपके भेजे या मिले GIF यहाँ दिखेंगे। भेजने के लिए अटैच → GIF या लूपिंग वीडियो चुनें।";
     AttachGif => "GIF या लूपिंग वीडियो";
-    MentionSomeone => "किसी का उल्लेख करें";
+    MentionEveryone => "सभी";
     EmojiGifsStickers => "इमोजी, GIF और स्टिकर";
     NoGroups => "कोई ग्रुप नहीं";
     NoArchivedChats => "कोई आर्काइव चैट नहीं";

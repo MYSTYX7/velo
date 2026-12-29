@@ -7,6 +7,7 @@ mod dictation;
 mod giphy;
 mod link_preview;
 mod mentions;
+mod typed_at;
 
 pub(crate) use dictation::{language_choices, megabytes, save_language, voice};
 
@@ -255,6 +256,7 @@ pub struct InputAreaView {
     /// Voice-effect chips stay behind this control until asked for.
     voice_fx_open: bool,
     dictation: dictation::Dictation,
+    place: typed_at::BoxPlace,
 }
 
 impl EventEmitter<InputAreaEvent> for InputAreaView {}
@@ -335,6 +337,7 @@ impl InputAreaView {
             can_record: velo_audio::can_record(),
             voice_fx_open: false,
             dictation: Default::default(),
+            place: Default::default(),
         }
     }
 
@@ -732,6 +735,7 @@ impl Render for InputAreaView {
                 .absolute()
                 .inset_0(),
             )
+            .child(self.place.measure())
             // A floor, not a ceiling: the layout's slot is what an empty
             // composer occupies, and the field grows the strip from there.
             .min_h(height)
@@ -2030,9 +2034,11 @@ mod tests {
             details: None,
         };
         for (keys, expected) in [
-            (vec!["enter"], "@all "),
-            (vec!["down", "enter"], "@Heet "),
-            (vec!["down", "up", "enter"], "@all "),
+            (vec!["enter"], "@Heet "),
+            (vec!["down", "enter"], "@all "),
+            (vec!["down", "up", "enter"], "@Heet "),
+            (vec!["tab"], "@Heet "),
+            (vec!["down", "tab"], "@all "),
         ] {
             cx.update_window(*window, |_, window, cx| {
                 input.update(cx, |view, cx| {
