@@ -2404,6 +2404,16 @@ impl WhatsAppApp {
             + self.unread_elsewhere(destination)
     }
 
+    /// How many conversations the taskbar button counts: the unread ones that
+    /// are not muted, by the rule of `ChatSummary::counts_toward_attention`.
+    pub(crate) fn unread_on_taskbar(&self) -> usize {
+        let now = wacore::time::now_utc();
+        self.conversations()
+            .filter(|chat| Destination::Chats.matches(chat) && ChatFilter::Unread.matches(chat))
+            .filter(|chat| chat.muted_until.is_none_or(|until| until <= now))
+            .count()
+    }
+
     /// The chats that are conversations.
     ///
     /// Every list of people to talk to goes through here, so the status
@@ -6146,7 +6156,7 @@ impl Render for WhatsAppApp {
         }
         self.ensure_labs_inputs(window, cx);
         self.ensure_caption(window, cx);
-        let unread = self.unread_chat_count();
+        let unread = self.unread_on_taskbar();
         let theme = gpui_component::ActiveTheme::theme(&**cx);
         let (fill, ink) = (theme.primary.to_rgb(), theme.primary_foreground.to_rgb());
         crate::platform::taskbar::show(
