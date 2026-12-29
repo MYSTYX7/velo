@@ -217,7 +217,7 @@ Thanks to [@wachi35676](https://github.com/wachi35676) for much of 1.8 and 1.8.1
 
 If Velo helps you stay in touch, you can sponsor the work behind it. Sponsorships help fund time spent fixing sync issues, improving accessibility and testing updates on Windows, macOS and Linux. **Velo stays free and open source for everyone.**
 
-[Support Velo via UPI](https://ruchin-audichya.github.io/velo/#support) or, to discuss ongoing sponsorship, [message Ruchin on X](https://x.com/itsRuchin) with “Support Velo”. Please keep payment details out of public issues and comments.
+**[Say thanks on Just a Thanks](https://justathanks.com/roozinoddy)** with a card or any UPI app. You don’t need an account. You can also [pay by UPI directly](https://ruchin-audichya.github.io/velo/#support) or, to sponsor Velo another way, [message Ruchin on X](https://x.com/itsRuchin) with “Support Velo”. Please keep payment details out of public issues and comments.
 
 ## Credits
 
