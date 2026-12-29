@@ -212,7 +212,7 @@ pub fn render_message_list(
             // chat, a new message and a resized window move the foot too.
             let away = newest_row
                 .is_some_and(|row| !newest_in_view(&media_state, row, list_gap, underlap));
-            if media_entity.read(cx).away_from_latest != away {
+            if media_entity.read(cx).latest_changed(&media_chat, away) {
                 let entity = media_entity.clone();
                 let jid = media_chat.clone();
                 cx.defer(move |cx| {
