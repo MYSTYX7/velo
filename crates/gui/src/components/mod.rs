@@ -49,7 +49,7 @@ pub use conversation_search::render_conversation_search;
 pub use empty_state::EmptyState;
 pub use icons::ProductIcon;
 pub use input_area_view::{InputAreaEvent, InputAreaView, PickerMedia, ReplyDraft};
-pub use media_viewer::{ViewerProps, render_media_viewer};
+pub use media_viewer::{ViewerProps, ViewerThumbnail, render_media_viewer};
 pub(crate) use mentions::{candidates_from_members, jid_user, member_label, rewrite_from_roster};
 pub use message_bubble::render_message_bubble;
 pub use message_list::{new_timeline_state, render_chat_backdrop, render_message_list};

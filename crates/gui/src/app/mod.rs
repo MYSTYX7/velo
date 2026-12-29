@@ -64,6 +64,7 @@ mod status;
 pub(crate) mod sticker_hub;
 mod timeline_ctl;
 mod viewer;
+mod viewer_video;
 mod whats_new;
 
 pub use accounts::AccountRow;
@@ -349,6 +350,7 @@ pub use settings::{SettingsSection, SettingsState};
 pub use status::{Destination, StatusPane};
 pub use timeline_ctl::StickerPage;
 pub use viewer::MediaViewer;
+pub use viewer_video::{PlayerBar, ViewerVideoProps};
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -402,6 +404,14 @@ actions!(
         ViewerPrev,
         /// The next picture in the fullscreen viewer.
         ViewerNext,
+        /// Play or pause the video in the fullscreen viewer.
+        ViewerPlay,
+        /// Five seconds back in the video.
+        ViewerSeekBack,
+        /// Five seconds on in the video.
+        ViewerSeekOn,
+        /// Sound off and on again.
+        ViewerMute,
         ViewerFullscreen,
         ViewerCopy,
         ViewerDownload,
@@ -556,7 +566,11 @@ pub const CALL_CONTEXT: &str = "Call";
 /// there and still move the caret in the composer everywhere else.
 pub const VIEWER_CONTEXT: &str = "MediaViewer";
 
-/// Maximum number of video players to keep cached (each holds decoded frames)
+/// Added to [`VIEWER_CONTEXT`] while the viewer plays a video: the arrow keys
+/// move within it, and Space plays and pauses.
+pub const VIEWER_VIDEO_CONTEXT: &str = "MediaViewer ViewerVideo";
+
+/// Maximum number of video players to keep cached (one put away holds a poster)
 const MAX_VIDEO_PLAYERS: usize = 10;
 
 /// How many bytes of decoded images to keep cached.
@@ -803,6 +817,17 @@ pub fn init_app_bindings(cx: &mut gpui::App) {
         KeyBinding::new("left", ViewerPrev, Some(VIEWER_CONTEXT)),
         KeyBinding::new("f", ViewerFullscreen, Some(VIEWER_CONTEXT)),
         KeyBinding::new("right", ViewerNext, Some(VIEWER_CONTEXT)),
+        // These walk the album whatever it shows, the arrows alone being a
+        // video's to seek with.
+        KeyBinding::new("pageup", ViewerPrev, Some(VIEWER_CONTEXT)),
+        KeyBinding::new("pagedown", ViewerNext, Some(VIEWER_CONTEXT)),
+        viewer_binding("secondary-left", ViewerPrev, cx),
+        viewer_binding("secondary-right", ViewerNext, cx),
+        KeyBinding::new("left", ViewerSeekBack, Some("ViewerVideo")),
+        KeyBinding::new("right", ViewerSeekOn, Some("ViewerVideo")),
+        KeyBinding::new("space", ViewerPlay, Some("ViewerVideo")),
+        KeyBinding::new("k", ViewerPlay, Some("ViewerVideo")),
+        KeyBinding::new("m", ViewerMute, Some("ViewerVideo")),
         viewer_binding("secondary-c", ViewerCopy, cx),
         viewer_binding("secondary-s", ViewerDownload, cx),
         viewer_binding("secondary-shift-s", ViewerSaveAs, cx),
@@ -1098,6 +1123,8 @@ pub struct WhatsAppApp {
     /// The picture being looked at full screen, and the keyboard it takes
     /// while it is. See [`viewer`].
     viewer: Entity<viewer::Viewer>,
+    /// The video in it. See [`viewer_video`].
+    viewer_video: viewer_video::ViewerVideo,
     // Some while controls are hidden, true if the viewer entered fullscreen.
     pub(crate) viewer_focus_mode: Option<bool>,
     /// The sidebar's filter and the conversation's search, with the fields
@@ -1956,6 +1983,10 @@ impl WhatsAppApp {
                 .detach();
         }
         let saved_look = crate::theme::config::load();
+        let viewer = cx.new(viewer::Viewer::new);
+        // Whatever closes it or moves it on, its video follows.
+        cx.observe(&viewer, |app, _, cx| app.sync_viewer_video(cx))
+            .detach();
         Self {
             calls_open: false,
             call_history_view: None,
@@ -2035,7 +2066,8 @@ impl WhatsAppApp {
             quick_reaction_editor: None,
             pages: cx.new(|_| paging::Pages::new()),
             watched_status: std::collections::HashSet::new(),
-            viewer: cx.new(viewer::Viewer::new),
+            viewer,
+            viewer_video: Default::default(),
             viewer_focus_mode: None,
             // The window's own base font is not known until it has been laid
             // out; the reference scale is what it starts from.
@@ -5074,7 +5106,7 @@ impl WhatsAppApp {
             .and_then(|id| self.video_players.get_mut(id))
             .map(|player| player.on_complete());
 
-        // Spawn update loop (~30 fps) with completion handling
+        // Spawn update loop with completion handling
         self.video_update_task = Some(cx.spawn(async move |entity: WeakEntity<Self>, cx| {
             // Create a fused future for completion (handles None case)
             let mut completion_rx = completion_rx;
@@ -5086,7 +5118,7 @@ impl WhatsAppApp {
             // and a loop that ended immediately left the poster frame
             // nowhere to arrive. A third of a second, after which the last
             // frame is what the video is worth showing anyway.
-            const SETTLING_POLLS: u8 = 10;
+            const SETTLING_POLLS: u8 = 22;
             let mut settling = 0u8;
 
             loop {
@@ -5124,8 +5156,9 @@ impl WhatsAppApp {
                     }
                 }
 
-                // Wait for next frame (~30 fps)
-                crate::platform::sleep(std::time::Duration::from_millis(33)).await;
+                // Often enough for 60 frames a second. A poll that finds the
+                // same picture repaints nothing.
+                crate::platform::sleep(std::time::Duration::from_millis(15)).await;
 
                 // Update frame
                 let should_stop = entity

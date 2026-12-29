@@ -228,6 +228,16 @@ hindi_catalog! {
     SaveAs => "इस रूप में सहेजें…";
     Close => "बंद करें";
     LoadingImage => "तस्वीर लोड हो रही है...";
+    LoadingVideo => "वीडियो लोड हो रहा है…";
+    CouldNotPlayThatVideo => "यह वीडियो नहीं चल सका";
+    VideoPosition => "वीडियो में जगह";
+    VideoVolume => "आवाज़";
+    SoundOff => "आवाज़ बंद करें · M";
+    SoundOn => "आवाज़ चालू करें · M";
+    FullScreen => "फ़ुल स्क्रीन · F";
+    LeaveFullScreen => "फ़ुल स्क्रीन से बाहर · F";
+    PreviousInAlbum => "पिछला · Page Up";
+    NextInAlbum => "अगला · Page Down";
     Edited => "बदला गया";
     LoadingFullQuality => "पूरी क्वालिटी लोड हो रही है…";
     ZoomIn => "ज़ूम इन करें";

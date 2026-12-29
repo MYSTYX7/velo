@@ -54,6 +54,9 @@ pub use recovery::RecoverySink;
 pub use player::{VideoPlayer, VideoPlayerState};
 pub use texture::video_image;
 
+#[cfg(all(test, not(target_family = "wasm")))]
+pub(crate) use platform::tests::synthetic_clip;
+
 /// Build a decoder wherever this platform can build one.
 ///
 /// The desktop's is plain Rust and belongs on the background executor:

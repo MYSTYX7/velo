@@ -4,20 +4,23 @@
 //! not a panel, and a scrim that leaves the conversation half-readable
 //! underneath invites clicking through to it by accident.
 
+mod player;
 mod zoom;
 use crate::retained_image::RetainedImage;
-use std::sync::Arc;
 
 use gpui::StyledImage as _;
 use gpui::{
-    App, Entity, InteractiveElement, IntoElement, ParentElement, RenderImage, SharedString,
+    App, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, img, prelude::FluentBuilder as _,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::spinner::Spinner;
 use gpui_component::{Disableable as _, FocusTrapElement as _, Icon, IconName, Sizable as _};
 
-use crate::app::{MediaViewer, VIEWER_CONTEXT, ViewerNext, ViewerPrev, WhatsAppApp};
+use crate::app::{
+    MediaViewer, VIEWER_CONTEXT, VIEWER_VIDEO_CONTEXT, ViewerNext, ViewerPrev, ViewerVideoProps,
+    WhatsAppApp,
+};
 use crate::components::ProductIcon;
 use crate::components::parts;
 use crate::theme::Metrics;
@@ -32,18 +35,25 @@ use crate::utils::format_list_time;
 pub(crate) const CAPTION_LINES: f32 = 9.0;
 use velo_core::{ChatMessage, MediaType};
 
+/// One picture of the strip under the viewer.
+pub struct ViewerThumbnail {
+    pub id: String,
+    pub picture: Option<gpui::ImageSource>,
+    pub is_video: bool,
+}
+
 /// What the viewer needs that only the app can resolve.
 pub struct ViewerProps {
     pub immersive: bool,
-    pub thumbnails: Vec<(String, Option<gpui::ImageSource>)>,
+    pub thumbnails: Vec<ViewerThumbnail>,
     pub message: ChatMessage,
-    /// The decoded image, when the app's cache has one. Video shows its
-    /// current frame instead.
+    /// The decoded image, when the app's cache has one.
     pub image: Option<RetainedImage>,
     /// The message's thumbnail, shown large while the full picture is still
     /// on its way — a preview before anything is saved.
     pub preview: Option<RetainedImage>,
-    pub frame: Option<Arc<RenderImage>>,
+    /// The video, where the message is one.
+    pub video: Option<ViewerVideoProps>,
     pub is_loading: bool,
     pub author: SharedString,
 }
@@ -160,22 +170,29 @@ pub fn render_media_viewer(
     let key_full = entity.clone();
     let navigate = entity.clone();
     let immersive = props.immersive;
+    let [key_play, key_back, key_on, key_mute, moved] = std::array::from_fn(|_| entity.clone());
+    let video_entity = entity.clone();
     let save_entity = entity;
     let message_id = props.message.id.clone();
     let fade_key = message_id.clone();
     let can_step = viewer.can_step();
     let position: Option<SharedString> = viewer.position().map(Into::into);
-    let is_video = props
+    let controlled = props.video.as_ref().is_some_and(|video| !video.looping);
+    let shape = props
         .message
         .media
         .as_ref()
-        .is_some_and(|media| media.media_type == MediaType::Video);
+        .and_then(|media| Some((media.width? as f32, media.height? as f32)));
     let caption: Option<SharedString> = caption_text(&props.message).map(|v| v.to_owned().into());
     let when: SharedString = format_list_time(&props.message.timestamp).into();
 
     div()
         .id("media-viewer")
-        .key_context(VIEWER_CONTEXT)
+        .key_context(if controlled {
+            VIEWER_VIDEO_CONTEXT
+        } else {
+            VIEWER_CONTEXT
+        })
         .track_focus(focus_handle)
         // The viewer is modal, so it has to actually *be* a lid. It covers
         // the window, but covering is only paint: a wheel event over the
@@ -196,6 +213,23 @@ pub fn render_media_viewer(
         .occlude()
         .on_action(move |_: &crate::app::ViewerFullscreen, window, cx| {
             fullscreen(&key_full, window, cx)
+        })
+        .when(controlled, |view| {
+            view.on_action(move |_: &crate::app::ViewerPlay, _, cx| {
+                key_play.update(cx, |app, cx| app.toggle_viewer_video(cx));
+            })
+            .on_action(move |_: &crate::app::ViewerSeekBack, _, cx| {
+                key_back.update(cx, |app, cx| app.step_viewer_video(false, cx));
+            })
+            .on_action(move |_: &crate::app::ViewerSeekOn, _, cx| {
+                key_on.update(cx, |app, cx| app.step_viewer_video(true, cx));
+            })
+            .on_action(move |_: &crate::app::ViewerMute, _, cx| {
+                key_mute.update(cx, |app, cx| app.toggle_viewer_mute(cx));
+            })
+            .on_mouse_move(move |event, _, cx| {
+                moved.update(cx, |app, cx| app.viewer_pointer_moved(event.position, cx));
+            })
         })
         .on_action(move |_: &ViewerPrev, _window, cx| {
             key_prev_entity.update(cx, |app, cx| app.step_media_viewer(false, cx));
@@ -239,6 +273,7 @@ pub fn render_media_viewer(
                 close_entity,
                 save_entity,
                 image_format(&props.message).is_some(),
+                controlled,
                 metrics,
                 cx,
             ))
@@ -255,7 +290,11 @@ pub fn render_media_viewer(
                     el.px(metrics.space_xl()).child(step_button(
                         "viewer-prev",
                         IconName::ChevronLeft,
-                        crate::tr!(Previous),
+                        if controlled {
+                            crate::tr!(PreviousInAlbum)
+                        } else {
+                            crate::tr!(Previous)
+                        },
                         can_step,
                         parts::on_scrim(cx),
                         move |cx| {
@@ -282,38 +321,54 @@ pub fn render_media_viewer(
                                 app.close_media_viewer(cx);
                             });
                         })
-                        .child(
-                            // The picture swallows its own clicks. Without
-                            // this they bubble to the scrim and dismiss the
-                            // viewer, so a mis-aimed drag on the photo closes
-                            // the thing being looked at.
-                            div()
-                                .id(SharedString::from(format!("viewer-frame-{fade_key}")))
-                                .flex()
-                                .max_w_full()
-                                .max_h_full()
-                                .on_click(|_, _window, cx| cx.stop_propagation())
-                                // Faded in per picture, so stepping to the
-                                // next one settles rather than snaps.
-                                .child(crate::motion::fade_in(
-                                    div().flex().size_full().child(render_frame(
-                                        props.image.map(|image| (image, immersive)),
-                                        props.preview,
-                                        props.frame,
-                                        is_video,
-                                        props.is_loading,
-                                        metrics,
-                                        cx,
-                                    )),
-                                    gpui::ElementId::Name(format!("viewer-in-{fade_key}").into()),
-                                )),
-                        ),
+                        .child(match props.video {
+                            // As large as the pane, and it tells a click on
+                            // the picture from one beside it by itself.
+                            Some(video) => player::Player {
+                                video,
+                                shape,
+                                immersive,
+                                entity: video_entity,
+                            }
+                            .into_any_element(),
+                            None => {
+                                // The picture swallows its own clicks. Without
+                                // this they bubble to the scrim and dismiss the
+                                // viewer, so a mis-aimed drag on the photo closes
+                                // the thing being looked at.
+                                div()
+                                    .id(SharedString::from(format!("viewer-frame-{fade_key}")))
+                                    .flex()
+                                    .max_w_full()
+                                    .max_h_full()
+                                    .on_click(|_, _window, cx| cx.stop_propagation())
+                                    // Faded in per picture, so stepping to the
+                                    // next one settles rather than snaps.
+                                    .child(crate::motion::fade_in(
+                                        div().flex().size_full().child(render_frame(
+                                            props.image.map(|image| (image, immersive)),
+                                            props.preview,
+                                            props.is_loading,
+                                            metrics,
+                                            cx,
+                                        )),
+                                        gpui::ElementId::Name(
+                                            format!("viewer-in-{fade_key}").into(),
+                                        ),
+                                    ))
+                                    .into_any_element()
+                            }
+                        }),
                 )
                 .when(!immersive, |el| {
                     el.child(step_button(
                         "viewer-next",
                         IconName::ChevronRight,
-                        crate::tr!(Next),
+                        if controlled {
+                            crate::tr!(NextInAlbum)
+                        } else {
+                            crate::tr!(Next)
+                        },
                         can_step,
                         parts::on_scrim(cx),
                         move |cx| {
@@ -322,7 +377,8 @@ pub fn render_media_viewer(
                     ))
                 }),
         )
-        .when(immersive, |el| {
+        // A video has its way out of full screen among its controls.
+        .when(immersive && !controlled, |el| {
             el.child(
                 div()
                     .absolute()
@@ -350,12 +406,19 @@ pub fn render_media_viewer(
                             .thumbnails
                             .into_iter()
                             .enumerate()
-                            .map(|(i, (id, source))| {
+                            .map(|(i, thumbnail)| {
+                                let ViewerThumbnail {
+                                    id,
+                                    picture: source,
+                                    is_video,
+                                } = thumbnail;
                                 let active = id == message_id;
+                                let has_picture = source.is_some();
                                 let navigate = navigate.clone();
                                 div()
                                     .id(("viewer-thumb", i))
                                     .size(metrics.avatar_row())
+                                    .relative()
                                     .rounded(metrics.radius_md())
                                     .overflow_hidden()
                                     .cursor_pointer()
@@ -374,9 +437,29 @@ pub fn render_media_viewer(
                                             .size_full()
                                             .object_fit(gpui::ObjectFit::Cover)
                                             .into_any_element(),
-                                        None => Icon::new(ProductIcon::Image)
-                                            .text_color(parts::on_scrim(cx))
-                                            .into_any_element(),
+                                        None => Icon::new(if is_video {
+                                            ProductIcon::Film
+                                        } else {
+                                            ProductIcon::Image
+                                        })
+                                        .text_color(parts::on_scrim(cx))
+                                        .into_any_element(),
+                                    })
+                                    .when(is_video && has_picture, |tile| {
+                                        tile.child(
+                                            div()
+                                                .absolute()
+                                                .inset_0()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .bg(parts::scrim(cx).opacity(0.3))
+                                                .child(
+                                                    Icon::new(ProductIcon::Play)
+                                                        .size(metrics.icon_small())
+                                                        .text_color(parts::on_scrim(cx)),
+                                                ),
+                                        )
                                     })
                                     .on_click(move |_, window, cx| {
                                         navigate.update(cx, |app, cx| {
@@ -453,6 +536,8 @@ fn render_bar(
     close_entity: Entity<WhatsAppApp>,
     save_entity: Entity<WhatsAppApp>,
     can_copy: bool,
+    // A video, which has its own full screen button among its controls.
+    controlled: bool,
     metrics: Metrics,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -496,13 +581,15 @@ fn render_bar(
                 .text_color(on_scrim.opacity(0.7))
                 .child(position)
         }))
-        .child({
+        .when(!controlled, |bar| {
             let entity = save_entity.clone();
-            Button::new("viewer-fullscreen")
-                .label("Full screen")
-                .rounded_full()
-                .tooltip("Hide controls · F")
-                .on_click(move |_, window, cx| fullscreen(&entity, window, cx))
+            bar.child(
+                Button::new("viewer-fullscreen")
+                    .label("Full screen")
+                    .rounded_full()
+                    .tooltip("Hide controls · F")
+                    .on_click(move |_, window, cx| fullscreen(&entity, window, cx)),
+            )
         })
         .when(can_copy, |bar| {
             let entity = save_entity.clone();
@@ -553,25 +640,10 @@ fn render_bar(
 fn render_frame(
     image: Option<(RetainedImage, bool)>,
     preview: Option<RetainedImage>,
-    frame: Option<Arc<RenderImage>>,
-    is_video: bool,
     is_loading: bool,
     metrics: Metrics,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    // The decoded frame first. A video's own bytes decode to its poster
-    // image, so asking the still first would draw a frozen picture over a
-    // player that is running — the same ordering mistake the status reader
-    // made. The viewer only opens pictures today, which is what keeps this
-    // from being visible rather than what makes it right.
-    if let Some(frame) = frame {
-        return img(crate::video::video_image(frame))
-            .max_w_full()
-            .max_h_full()
-            .object_fit(gpui::ObjectFit::Contain)
-            .rounded(metrics.radius_md())
-            .into_any_element();
-    }
     if let Some(image) = image {
         return zoom::Photo(image.0, image.1).into_any_element();
     }
@@ -653,13 +725,9 @@ fn render_frame(
         .items_center()
         .gap(metrics.space_lg())
         .child(
-            Icon::new(if is_video {
-                ProductIcon::Film
-            } else {
-                ProductIcon::Image
-            })
-            .size(metrics.icon())
-            .text_color(parts::on_scrim(cx).opacity(0.6)),
+            Icon::new(ProductIcon::Image)
+                .size(metrics.icon())
+                .text_color(parts::on_scrim(cx).opacity(0.6)),
         )
         .child(
             div()
@@ -694,6 +762,7 @@ mod tests {
     use super::*;
     use crate::theme::ActiveProductTheme as _;
     use gpui::{Context, Render, Window};
+    use std::sync::Arc;
 
     #[test]
     fn copy_separates_original_image_from_caption() {
@@ -721,15 +790,7 @@ mod tests {
     }
     impl Render for Fixture {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            render_frame(
-                None,
-                None,
-                None,
-                false,
-                self.loading,
-                cx.product().metrics,
-                cx,
-            )
+            render_frame(None, None, self.loading, cx.product().metrics, cx)
         }
     }
 

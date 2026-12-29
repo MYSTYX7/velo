@@ -1672,7 +1672,9 @@ fn synthetic_desktop() {
                 if std::env::var_os("VELO_REVIEW_DOWNLOADS").is_some() {
                     app.review_transfers(cx);
                 }
-                if std::env::var_os("VELO_REVIEW_VIEWER").is_some()
+                if let Some(path) = std::env::var_os("VELO_REVIEW_VIDEO") {
+                    review_video(app, std::path::Path::new(&path), window, cx);
+                } else if std::env::var_os("VELO_REVIEW_VIEWER").is_some()
                     && let Some(id) = app
                         .find_chat("fixture0@example.invalid")
                         .and_then(|c| c.messages.iter().find(|m| m.media.is_some()))
@@ -1884,6 +1886,139 @@ fn simulate_progress(senders: Vec<crate::session::ByteSender>, window: &Window, 
 }
 
 // Exercise the same viewer commands used by arrow keys and Escape.
+/// A clip between two photos, open in the viewer.
+///
+/// `VELO_REVIEW_VIDEO_STATE` holds it at one state: `paused`, `loading`,
+/// `error`, `gif`, `awake` with its controls up, or `chat`, which leaves the viewer shut.
+/// `VELO_REVIEW_VIDEO_POSTER` is its thumbnail while there is no file.
+fn review_video(
+    app: &mut WhatsAppApp,
+    path: &std::path::Path,
+    window: &mut Window,
+    cx: &mut Context<WhatsAppApp>,
+) {
+    use velo_core::MediaContent;
+    const CHAT: &str = "fixture0@example.invalid";
+    let state = std::env::var("VELO_REVIEW_VIDEO_STATE").unwrap_or_default();
+    let read = |path: &std::path::Path| Arc::new(std::fs::read(path).expect("review media"));
+    let poster = std::env::var_os("VELO_REVIEW_VIDEO_POSTER").map(|path| read(path.as_ref()));
+    let shape = std::env::var("VELO_REVIEW_VIDEO_SHAPE")
+        .ok()
+        .and_then(|shape| {
+            let (width, height) = shape.split_once('x')?;
+            Some((width.parse().ok()?, height.parse().ok()?))
+        });
+    let mut clip = match (state.as_str(), &poster) {
+        ("loading" | "error" | "chat", Some(poster)) => {
+            let mut clip = MediaContent::video(poster.clone(), Some(75));
+            clip.downloadable = Some(velo_core::DownloadableMedia {
+                direct_path: "/synthetic".into(),
+                media_key: vec![],
+                file_enc_sha256: vec![],
+                file_sha256: vec![],
+                static_url: None,
+                is_thumbnail: false,
+                file_length: 18_400_000,
+                mime_type: "video/mp4".into(),
+                duration_secs: Some(75),
+                download_type: wacore::download::MediaType::Video,
+            });
+            clip
+        }
+        _ => {
+            let mut clip = MediaContent::video(read(path), Some(75));
+            clip.mime_type = "video/mp4".into();
+            clip.data_is_preview = false;
+            clip
+        }
+    };
+    clip.is_animated = state == "gif";
+    clip = clip.with_size(
+        shape.map(|(width, _)| width),
+        shape.map(|(_, height)| height),
+    );
+    let mut rows = Vec::new();
+    let photo = || {
+        poster
+            .clone()
+            .map(|poster| MediaContent::image(poster, "image/jpeg".into(), false))
+    };
+    for (id, media) in [
+        ("video-before", photo()),
+        ("video-clip", Some(clip)),
+        ("video-after", photo()),
+    ] {
+        let mut message = velo_core::fixtures::message(id, CHAT, "");
+        message.timestamp = wacore::time::now_utc();
+        message.media = media;
+        rows.push(message);
+    }
+    if let Some(chat) = app.chats.iter_mut().find(|chat| chat.jid == CHAT) {
+        let chat = Arc::make_mut(chat);
+        for row in rows {
+            chat.messages.push(row);
+        }
+    }
+    if state == "chat" {
+        return;
+    }
+    app.open_media_viewer("video-clip", window, cx);
+    match state.as_str() {
+        "loading" => app.review_video_loading("video-clip", cx),
+        "paused" | "awake" => {
+            cx.spawn(async move |entity: WeakEntity<WhatsAppApp>, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(4))
+                    .await;
+                let _ = entity.update(cx, |app, cx| {
+                    if state == "paused" {
+                        app.toggle_viewer_video(cx);
+                        app.step_viewer_video(true, cx);
+                    } else {
+                        app.viewer_controls_hovered(true, cx);
+                    }
+                });
+            })
+            .detach();
+        }
+        _ => {}
+    }
+    if std::env::var_os("VELO_REVIEW_VIDEO_TRACE").is_some() {
+        trace_video(cx);
+    }
+}
+
+/// Note how late the window's thread is for a 5 ms timer while a video plays
+/// (to 8 s), is sought in (to 12 s) and has been closed (to 20 s).
+fn trace_video(cx: &mut Context<WhatsAppApp>) {
+    cx.spawn(async move |app: WeakEntity<WhatsAppApp>, cx| {
+        let start = wacore::time::Instant::now();
+        let mut due = vec![0];
+        while let Some(&last) = due.last().filter(|last| **last < 20_000) {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(5))
+                .await;
+            let now = start.elapsed().as_millis();
+            due.push(now);
+            let _ = app.update(cx, |app, cx| {
+                if (8000..12_000).contains(&now) && now / 250 != last / 250 {
+                    app.step_viewer_video((now / 1000).is_multiple_of(2), cx);
+                }
+                if now >= 12_000 && last < 12_000 {
+                    app.close_media_viewer(cx);
+                }
+            });
+        }
+        let lines: Vec<String> = due.iter().map(u128::to_string).collect();
+        std::fs::write(
+            std::env::temp_dir().join("velo-video-frames-ms.txt"),
+            lines.join("\n"),
+        )
+        .expect("trace written");
+    })
+    .detach();
+}
+
 fn cycle_photos(app: Entity<WhatsAppApp>, window: &Window, n: usize) {
     window.on_next_frame(move |window, cx| {
         if n.is_multiple_of(5) {
@@ -2088,18 +2223,11 @@ impl PhotoSheet {
                 row(MIRA, "", Some(remote(photo(120, 90), true))),
             ];
 
-            let mut buffering = row(ME, "", Some(video()));
-            buffering.adjust = |props| {
-                props.video_player_state = Some(VideoPlayerState::Downloading);
-            };
-            let mut broken = row(ME, "", Some(remote(video(), true)));
-            broken.adjust = |props| props.video_player_state = Some(VideoPlayerState::Error);
             let mut gif = video();
             gif.is_animated = true;
             let clips = vec![
                 row(ME, "", Some(remote(video(), true))),
-                buffering,
-                broken,
+                row(ME, "", Some(video())),
                 row(ME, "The moment itself", Some(gif)),
             ];
 
@@ -2209,8 +2337,7 @@ impl Render for PhotoSheet {
                             picture_place: None,
                             meets_above: ix > 0 && from(ix - 1) == from(ix),
                             meets_below: from(ix + 1) == from(ix),
-                            video_player_state: None,
-                            video_frame: None,
+                            video_poster: None,
                             decoded_image: row.picture.clone(),
                             card_image: None,
                             link_picture: None,

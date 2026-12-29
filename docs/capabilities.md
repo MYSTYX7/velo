@@ -71,6 +71,7 @@
 | Media hub (all chats): photos, videos, stickers | ✅ | Files → Media; search by chat |
 | Documents across all chats, by name | ✅ | Files → Files, from the search index |
 | Fullscreen viewer, zoom, keyboard navigation | ✅ | Existing viewer |
+| Videos and GIFs in the fullscreen viewer | ✅ | Seek, volume, full screen; Space or K plays, arrows seek, M mutes, Page Up and Page Down change item |
 | Save to Downloads, Save as, open, show in folder | ✅ | |
 | Batch selection and download | ⬜ | |
 | Native previews for DOCX / XLSX / PPTX | ⬜ | Opens in the system app instead |

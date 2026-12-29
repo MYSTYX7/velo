@@ -2475,6 +2475,10 @@ impl WhatsAppApp {
     pub fn video_player_state(&self, message_id: &str) -> Option<VideoPlayerState> {
         self.video_players.get(message_id).map(|p| p.state())
     }
+    /// The small first picture of a video that has been played.
+    pub fn video_poster(&self, message_id: &str) -> Option<Arc<gpui::RenderImage>> {
+        self.video_players.get(message_id).and_then(|p| p.poster())
+    }
     /// Get current video frame for a message (if playing).
     /// Returns an `Arc<RenderImage>` — YUV→RGBA was already converted when
     /// the frame was decoded (same pattern Zed uses on Linux).
@@ -2750,7 +2754,7 @@ impl WhatsAppApp {
         // under a transient user activation, and the first play of a video
         // downloads and demuxes the attachment before any sound starts, so
         // the click that authorised it has long expired by the time
-        // `play_samples` calls `resume`. What that looks like is a video that
+        // `play_track` calls `resume`. What that looks like is a video that
         // plays with no sound at all. Free where a sound card needs no
         // permission, and harmless on the paths that turn out not to need it.
         self.audio_player.unlock();
@@ -2783,62 +2787,22 @@ impl WhatsAppApp {
                 }
                 self.pending_media_request = Some(message_id.clone());
 
-                let (needs_audio, audio_data) =
-                    if let Some(player) = self.video_players.get_mut(&message_id) {
-                        let resume_pos = player.current_time();
-                        let needs = player.play();
-                        let data = if needs {
-                            // A refcount, not the track: `samples` is shared.
-                            player
-                                .get_audio()
-                                .map(|a| (a.samples.clone(), 0, a.sample_rate))
-                        } else if !owns_audio {
-                            // Another media's start stole the paused sink, so a
-                            // plain resume() would leave this video silent;
-                            // re-feed its audio from the pause position
-                            // (samples are mono, so offset is seconds * rate).
-                            player.get_audio().map(|a| {
-                                let offset = ((resume_pos.as_secs_f64() * a.sample_rate as f64)
-                                    as usize)
-                                    .min(a.samples.len());
-                                // Where to start, rather than a copy of
-                                // everything from there on.
-                                (a.samples.clone(), offset, a.sample_rate)
-                            })
-                        } else {
-                            None
-                        };
-                        (needs, data)
-                    } else {
-                        return;
-                    };
+                let Some(player) = self.video_players.get_mut(&message_id) else {
+                    return;
+                };
+                let needs_audio = player.play();
 
                 self.active_media = ActiveMedia::Video {
                     message_id: message_id.clone(),
                 };
                 self.start_video_update_task(cx);
 
-                if let Some((samples, from, sample_rate)) = audio_data {
-                    info!(
-                        "Playing video audio: {} samples at {} Hz",
-                        samples.len() - from,
-                        sample_rate
-                    );
-                    if let Err(e) = self
-                        .audio_player
-                        .play_samples(&samples[from..], sample_rate)
-                    {
-                        warn!("Failed to play video audio: {}", e);
-                    } else {
-                        // Ownership only on success: recording it for a dead
-                        // sink would turn every later resume into a silent
-                        // no-op resume().
-                        self.audio = AudioHolder::VideoTrack {
-                            message_id: message_id.clone(),
-                        };
-                    }
-                } else if !needs_audio && self.audio.message_id() == Some(message_id.as_str()) {
-                    // Only resume if audio belongs to this video
+                // Another media's start stole the paused sink, or the sound
+                // ran out before the picture: a plain resume() would leave
+                // this video silent.
+                if needs_audio || !owns_audio || self.audio_player.is_finished() {
+                    self.start_video_sound(&message_id, cx);
+                } else {
                     self.audio_player.resume();
                 }
             }
@@ -2881,7 +2845,7 @@ impl WhatsAppApp {
         })
     }
 
-    fn video_media(&self, message_id: &str) -> Option<&velo_core::MediaContent> {
+    pub(super) fn video_media(&self, message_id: &str) -> Option<&velo_core::MediaContent> {
         let selected = self.selected_chat.as_deref().and_then(|jid| {
             self.find_chat(jid).and_then(|chat| {
                 chat.messages
@@ -2922,6 +2886,9 @@ impl WhatsAppApp {
 
         let local = self.local_video_bytes(&message_id);
         let cache_key = self.video_cache_key(&message_id);
+        let gif = self
+            .video_media(&message_id)
+            .is_some_and(|media| media.is_animated);
         let cache = self.media_cache();
         if local.is_none() && cache_key.is_none() && downloadable.is_none() {
             warn!("Cannot play video: no local bytes and nothing to download");
@@ -2969,13 +2936,18 @@ impl WhatsAppApp {
         // Create or get player and set to downloading
         let player = self.video_players.entry(message_id.clone()).or_default();
         let preparation = player.set_downloading();
+        player.set_looping(gif);
 
         let msg_id = message_id.clone();
-        let download_rx = downloadable.and_then(|downloadable| {
-            self.client
-                .as_ref()
-                .map(|client| client.download_downloadable_media(downloadable))
-        });
+        let download_rx = downloadable
+            .filter(|_| local.is_none())
+            .zip(self.client.as_ref())
+            .map(|(downloadable, client)| {
+                let (meter, progress) =
+                    super::transfer_meter::Meter::subscribe(downloadable.file_length, cx);
+                self.viewer_video.meter = Some(meter);
+                client.download_with_progress(downloadable, Some(progress))
+            });
 
         // Spawn a GPUI task to reuse local bytes or await the download.
         cx.spawn(async move |entity: WeakEntity<Self>, cx| {
@@ -3044,7 +3016,23 @@ impl WhatsAppApp {
                         return;
                     }
 
-                    let decode_result = crate::video::build_decoder(cx, data).await;
+                    let mut decode_result = crate::video::build_decoder(cx, data).await;
+                    let audio = decode_result
+                        .as_mut()
+                        .ok()
+                        .and_then(|decoder| decoder.take_audio())
+                        .filter(|_| !gif);
+                    // Still in the background: a long track is converted for
+                    // the speaker before the window hears about it.
+                    let track = match audio.clone() {
+                        Some(audio) => {
+                            cx.background_spawn(async move {
+                                AudioPlayer::prepare_track(&audio.samples, audio.sample_rate).ok()
+                            })
+                            .await
+                        }
+                        None => None,
+                    };
 
                     // Update only the opening that requested this preparation.
                     let _ = entity.update(cx, |app, cx| {
@@ -3056,22 +3044,20 @@ impl WhatsAppApp {
                             return;
                         }
                         match decode_result {
-                            Ok(mut decoder) => {
+                            Ok(decoder) => {
                                 info!(
                                     "Video decoded: {} frames, {:.1}s",
                                     decoder.frame_count(),
                                     decoder.duration().as_secs_f64()
                                 );
 
-                                // Extract audio before loading decoder into player
-                                let audio = decoder.take_audio();
-
                                 if let Some(player) = app.video_players.get_mut(&msg_id) {
                                     player.load(decoder);
 
                                     // Store audio in player for replay capability
-                                    if let Some(ref audio_data) = audio {
-                                        player.set_audio(audio_data.clone());
+                                    if let Some(audio) = audio {
+                                        player.set_audio(audio);
+                                        player.set_track(track);
                                     }
                                     // Don't call play() here - let the first frame render first
                                     // so GPUI can decode the WebP image before playback starts
@@ -3084,7 +3070,6 @@ impl WhatsAppApp {
 
                                 // Schedule play() for the next frame to allow GPUI to decode the image
                                 let msg_id_for_play = msg_id.clone();
-                                let audio_for_play = audio;
                                 cx.spawn(async move |entity: WeakEntity<Self>, cx| {
                                     // Wait one frame (~16ms at 60fps) for GPUI to decode the first frame
                                     crate::platform::sleep(std::time::Duration::from_millis(16))
@@ -3106,22 +3091,8 @@ impl WhatsAppApp {
                                             };
                                             app.start_video_update_task(cx);
 
-                                            if needs_audio && let Some(audio) = audio_for_play {
-                                                info!(
-                                                    "Playing video audio: {} samples at {} Hz",
-                                                    audio.samples.len(),
-                                                    audio.sample_rate
-                                                );
-                                                if let Err(e) = app
-                                                    .audio_player
-                                                    .play_samples(&audio.samples, audio.sample_rate)
-                                                {
-                                                    warn!("Failed to play video audio: {}", e);
-                                                } else {
-                                                    app.audio = AudioHolder::VideoTrack {
-                                                        message_id: msg_id_for_play.clone(),
-                                                    };
-                                                }
+                                            if needs_audio {
+                                                app.start_video_sound(&msg_id_for_play, cx);
                                             }
                                         }
                                         cx.notify();

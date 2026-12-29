@@ -254,8 +254,12 @@ impl StreamingVideoDecoder {
         // what has to be redone is a picture and not a position: the decoder
         // is re-entered at the keyframe before the target and walked to it,
         // which is exactly what a backward seek already does.
-        let start = if !refused && target_decode as i32 > self.last_fed_index {
-            (self.last_fed_index + 1) as usize
+        // So does a target with a later keyframe in front of it: a seek two
+        // minutes on would otherwise decode every picture of those minutes.
+        let next = (self.last_fed_index + 1) as usize;
+        let keyframe = self.track.keyframe_for(target_rank);
+        let start = if !refused && target_decode >= next && keyframe <= next {
+            next
         } else {
             // Backwards: the decoder's reference chain only runs forwards, so
             // the stream is re-entered at the keyframe at or before the
@@ -266,7 +270,7 @@ impl StreamingVideoDecoder {
             self.last_fed_index = -1;
             self.needs_parameter_sets = true;
             self.shown_stamp = None;
-            self.track.keyframe_for(target_rank)
+            keyframe
         };
 
         for index in start..=target_decode {
@@ -353,6 +357,13 @@ impl StreamingVideoDecoder {
         self.rebuild_failed
             .clone()
             .or_else(|| self.decoder.as_ref().and_then(webcodecs::Decoder::failure))
+    }
+
+    /// Whether the picture for `time` is the one in hand.
+    pub fn shows(&self, time: Duration) -> bool {
+        self.current_frame
+            .as_ref()
+            .is_some_and(|frame| frame.index == self.track.index_at(time))
     }
 
     /// The newest decoded frame, if one has arrived yet.

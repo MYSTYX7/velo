@@ -14,10 +14,10 @@ use gpui_component::{Icon, IconName};
 use crate::app::{Destination, MessageListCache, OfflineRecovery, WhatsAppApp};
 use crate::components::{
     ChatListProps, EmptyState, InputAreaView, PluginContext, ProductIcon, StatusListProps,
-    StatusSelection, StatusViewProps, ViewerProps, parts, plugin_ui, render_call_card,
-    render_chat_backdrop, render_chat_header, render_chat_list, render_conversation_search,
-    render_media_viewer, render_message_list, render_nav_rail, render_status_list,
-    render_status_view,
+    StatusSelection, StatusViewProps, ViewerProps, ViewerThumbnail, parts, plugin_ui,
+    render_call_card, render_chat_backdrop, render_chat_header, render_chat_list,
+    render_conversation_search, render_media_viewer, render_message_list, render_nav_rail,
+    render_status_list, render_status_view,
 };
 use crate::responsive::ResponsiveLayout;
 use crate::theme::{Metrics, material};
@@ -229,7 +229,6 @@ pub fn render_connected_view(
         let preview = (image.is_none() && media.data_is_preview && !media.data.is_empty())
             .then(|| app.get_decoded_image(&message.id, media, cx))
             .flatten();
-        let frame = app.video_current_frame(&message.id);
         let author = if message.is_from_me {
             SharedString::from(crate::tr!(You))
         } else {
@@ -243,6 +242,7 @@ pub fn render_connected_view(
                 viewer,
                 ViewerProps {
                     immersive: app.viewer_focus_mode.is_some(),
+                    video: app.viewer_video_props(),
                     thumbnails: if app.viewer_focus_mode.is_none() && viewer.can_step() {
                         let start = viewer
                             .current
@@ -263,23 +263,30 @@ pub fn render_connected_view(
                                 if msg.revoked || crate::labs::hidden_by_delete(msg) {
                                     continue;
                                 }
-                                let source = msg
-                                    .media
-                                    .as_ref()
-                                    .filter(|m| {
-                                        !m.data.is_empty()
-                                            && m.media_type == velo_core::MediaType::Image
+                                let Some(media) = msg.media.as_ref() else {
+                                    continue;
+                                };
+                                let is_video = media.media_type == velo_core::MediaType::Video;
+                                // A video that has been fetched holds its file
+                                // where the thumbnail was.
+                                let picture = if is_video && !media.has_still_image() {
+                                    app.video_poster(&msg.id).map(crate::video::video_image)
+                                } else if media.data.is_empty() {
+                                    None
+                                } else {
+                                    app.get_decoded_image(&msg.id, media, cx).map(|image| {
+                                        if media.data_is_preview {
+                                            image.preview_source(true)
+                                        } else {
+                                            image.tile_source(true)
+                                        }
                                     })
-                                    .and_then(|m| {
-                                        app.get_decoded_image(&msg.id, m, cx).map(|image| {
-                                            if m.data_is_preview {
-                                                image.preview_source(true)
-                                            } else {
-                                                image.tile_source(true)
-                                            }
-                                        })
-                                    });
-                                strip.push((msg.id.clone(), source));
+                                };
+                                strip.push(ViewerThumbnail {
+                                    id: msg.id.clone(),
+                                    picture,
+                                    is_video,
+                                });
                             }
                         }
                         strip
@@ -289,7 +296,6 @@ pub fn render_connected_view(
                     message,
                     image,
                     preview,
-                    frame,
                     is_loading,
                     author,
                 },

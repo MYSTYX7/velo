@@ -1680,6 +1680,113 @@ pub(super) mod tests {
         cx.read(|cx| assert!(app.read(cx).call_state(cx).stage().is_none()));
     }
 
+    /// A click in the conversation, then the whole keyboard.
+    #[cfg(not(target_family = "wasm"))]
+    #[gpui::test]
+    fn a_video_opens_large_and_answers_the_keyboard(cx: &mut gpui::TestAppContext) {
+        use crate::video::VideoPlayerState;
+        use std::time::Duration;
+        cx.executor().allow_parking();
+        let (mut cx, app) = connected_app_fixture(cx);
+        cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1100.)));
+        cx.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                for id in ["clip-one", "clip-two"] {
+                    let mut clip = ChatMessage::new_incoming(
+                        id.into(),
+                        "peer@example.invalid".into(),
+                        String::new(),
+                    );
+                    let mut media = velo_core::MediaContent::video(
+                        std::sync::Arc::new(crate::video::synthetic_clip(2000)),
+                        Some(1),
+                    );
+                    media.data_is_preview = false;
+                    clip.media = Some(media.with_size(Some(320), Some(240)));
+                    Arc::make_mut(&mut app.chats[0]).messages.push(clip);
+                }
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let bubble = cx.debug_bounds("video-open-clip-two").expect("a bubble");
+        // Beside the play button: the whole picture opens it.
+        cx.simulate_click(
+            bubble.origin + gpui::point(gpui::px(12.), gpui::px(12.)),
+            gpui::Modifiers::default(),
+        );
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            app.read_with(cx, |app, cx| {
+                let id = app.media_viewer(cx).and_then(|viewer| viewer.current_id());
+                (
+                    id.unwrap_or_default().to_owned(),
+                    app.viewer_video_props().expect("a video is shown"),
+                )
+            })
+        };
+        let plays = |cx: &mut gpui::VisualTestContext, id: &str| {
+            for _ in 0..500 {
+                cx.run_until_parked();
+                let (current, video) = shown(cx);
+                assert_eq!(current, id);
+                if video.state == VideoPlayerState::Playing {
+                    cx.update(|window, cx| window.draw(cx).clear(cx));
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("{id} never played");
+        };
+        plays(&mut cx, "clip-two");
+        assert!(cx.debug_bounds("viewer-video-controls").is_some());
+
+        cx.simulate_keystrokes("space");
+        let (_, video) = shown(&mut cx);
+        assert_eq!(video.state, VideoPlayerState::Paused);
+        let start = video.position;
+        cx.simulate_keystrokes("right");
+        let (id, video) = shown(&mut cx);
+        assert_eq!(id, "clip-two", "an arrow seeks");
+        let moved = video.position - start;
+        assert!((4.9..5.1).contains(&moved.as_secs_f32()), "{moved:?}");
+        cx.simulate_keystrokes("left");
+        assert!(shown(&mut cx).1.position < start + Duration::from_millis(100));
+
+        cx.simulate_keystrokes("m");
+        assert!(shown(&mut cx).1.muted);
+        cx.simulate_keystrokes("m");
+        assert!(!shown(&mut cx).1.muted);
+
+        cx.simulate_keystrokes("k");
+        assert_eq!(shown(&mut cx).1.state, VideoPlayerState::Playing);
+        cx.simulate_keystrokes("k");
+        assert_eq!(shown(&mut cx).1.state, VideoPlayerState::Paused);
+
+        cx.simulate_keystrokes("pageup");
+        plays(&mut cx, "clip-one");
+        cx.simulate_keystrokes("pagedown");
+        plays(&mut cx, "clip-two");
+
+        // On the bar, three quarters along.
+        let bar = cx.debug_bounds("viewer-bar-Position").expect("a bar");
+        cx.simulate_click(
+            gpui::point(bar.left() + bar.size.width * 0.75, bar.center().y),
+            gpui::Modifiers::default(),
+        );
+        let video = shown(&mut cx).1;
+        let part = video.position.as_secs_f32() / video.duration.unwrap().as_secs_f32();
+        assert!((0.74..0.95).contains(&part), "{part}");
+
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.read(|cx| {
+            let app = app.read(cx);
+            assert!(app.media_viewer(cx).is_none());
+            assert!(app.viewer_video_props().is_none());
+        });
+    }
+
     #[gpui::test]
     fn escape_cancels_preview_without_sending_and_restores_composer(cx: &mut gpui::TestAppContext) {
         let (mut cx, app) = paste_preview_fixture(cx);

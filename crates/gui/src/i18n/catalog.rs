@@ -230,6 +230,16 @@ catalog! {
     NothingToSaveThisFileCouldNotBeRead => ("Nothing to save: this file could not be read", "Nada para salvar: não foi possível ler este arquivo");
     Close => ("Close", "Fechar");
     LoadingImage => ("Loading image...", "Carregando imagem...");
+    LoadingVideo => ("Loading video…", "Carregando vídeo…");
+    CouldNotPlayThatVideo => ("This video could not be played", "Não foi possível reproduzir o vídeo");
+    VideoPosition => ("Position in the video", "Posição no vídeo");
+    VideoVolume => ("Volume", "Volume");
+    SoundOff => ("Sound off · M", "Desativar som · M");
+    SoundOn => ("Sound on · M", "Ativar som · M");
+    FullScreen => ("Full screen · F", "Tela cheia · F");
+    LeaveFullScreen => ("Leave full screen · F", "Sair da tela cheia · F");
+    PreviousInAlbum => ("Previous · Page Up", "Anterior · Page Up");
+    NextInAlbum => ("Next · Page Down", "Próximo · Page Down");
     Edited => ("edited", "editada");
     LoadingFullQuality => ("Loading full quality…", "Carregando em qualidade total…");
     ZoomIn => ("Zoom in", "Ampliar");
