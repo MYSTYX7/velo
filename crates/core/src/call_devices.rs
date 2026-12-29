@@ -86,6 +86,20 @@ pub struct CallAudioStatus {
     /// How long the open microphone has delivered nothing but silence. Zero
     /// from the first sound it picks up.
     pub unheard_ms: u32,
+    /// What is wrong with the sound itself, while something is.
+    pub trouble: Option<CallTrouble>,
+}
+
+/// Why somebody on a call hears badly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallTrouble {
+    /// No sound from them has arrived for some seconds.
+    NothingArrives,
+    /// Their sound arrives in pieces.
+    TheyBreakUp,
+    /// They say much of ours is lost on its way.
+    WeBreakUp,
 }
 
 /// Opaque identity belonging to one preview, never to a call.

@@ -55,6 +55,8 @@ pub use timescale::stretch;
 mod call_device;
 #[cfg(not(target_family = "wasm"))]
 mod call_route;
+#[cfg(not(target_family = "wasm"))]
+mod call_trouble;
 #[cfg(target_family = "wasm")]
 mod web;
 

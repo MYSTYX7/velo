@@ -3,8 +3,8 @@ use anyhow::Result;
 use velo_core::{CallDevice, Ringtone};
 
 pub use imp::{
-    RingtonePlayback, call_audio_status, enumerate_audio_devices, open_test_microphone, play_clip,
-    prepare_devices, start_ringtone, start_ringtone_cancellable,
+    RingtonePlayback, call_audio_status, enumerate_audio_devices, lost_on_the_way, nothing_arrives,
+    open_test_microphone, play_clip, prepare_devices, start_ringtone, start_ringtone_cancellable,
 };
 
 /// The samples of a 16-bit PCM WAV, mixed down to mono, and its rate.
@@ -382,7 +382,7 @@ mod imp {
     ) -> Result<impl FnOnce() + use<>> {
         crate::call_route::prepare_devices(microphone, speaker)
     }
-    pub use crate::call_route::call_audio_status;
+    pub use crate::call_route::{call_audio_status, lost_on_the_way, nothing_arrives};
     use anyhow::anyhow;
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use portable_atomic::AtomicU64;
@@ -867,6 +867,8 @@ mod imp {
     pub fn call_audio_status() -> Option<velo_core::CallAudioStatus> {
         None
     }
+    pub fn nothing_arrives() {}
+    pub fn lost_on_the_way(_: u8) {}
     pub async fn open_test_microphone() -> Result<async_channel::Receiver<Vec<i16>>> {
         anyhow::bail!("Microphone testing is unavailable from this browser connection")
     }

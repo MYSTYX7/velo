@@ -2700,8 +2700,12 @@ impl WhatsAppClient {
                 CallEvent::RtcpReceived {
                     reports_video,
                     feedback,
+                    report_blocks,
                     ..
                 } => {
+                    if let Some(lost) = report_blocks.iter().map(|b| b.fraction_lost).max() {
+                        velo_audio::devices::lost_on_the_way(lost);
+                    }
                     // Which streams the feedback names, off the decrypted
                     // packet: the relay report cannot say, SRTCP encrypts
                     // past byte 8. A PLI or NACK naming our video SSRC here
@@ -2761,6 +2765,10 @@ impl WhatsAppClient {
                         );
                         calls.ask_for_keyframe(&call_id);
                     }
+                }
+                CallEvent::AudioReceptionStalled { silent_for_ms } => {
+                    warn!("call {call_id}: no sound has arrived for {silent_for_ms} ms");
+                    velo_audio::devices::nothing_arrives();
                 }
                 // The reason the call is about to end, and the only
                 // place it is ever said. `wait_ended` fires right behind
@@ -2925,6 +2933,8 @@ impl WhatsAppClient {
         crate::exec::spawn(async move {
             handle.wait_ended().await;
             let call_id = handle.call_id().to_string();
+            // Counts only. A call that broke up says here what was lost.
+            info!("call {call_id} media: {:?}", handle.media_stats());
             if let Some(camera) = calls.ended(&call_id) {
                 camera.stop().await;
             }

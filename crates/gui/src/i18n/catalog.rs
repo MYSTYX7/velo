@@ -376,6 +376,12 @@ catalog! {
     Output => ("Output", "Saída");
     ChooseMicrophone => ("Choose microphone", "Escolher microfone");
     ChooseSpeaker => ("Choose speaker", "Escolher alto-falante");
+    CallNothingArrives => ("No sound is reaching you", "Nenhum som está chegando");
+    CallNothingArrivesHint => ("Nothing has come from them for a few seconds. The connection is weak, on your side or theirs.", "Nada chega do outro lado há alguns segundos. A conexão está fraca, sua ou da outra pessoa.");
+    CallTheyBreakUp => ("Their voice is breaking up", "A voz está falhando");
+    CallTheyBreakUpHint => ("Their sound arrives in pieces. The connection is weak, on your side or theirs.", "O som chega aos pedaços. A conexão está fraca, sua ou da outra pessoa.");
+    CallWeBreakUp => ("They hear you badly", "A outra pessoa ouve você mal");
+    CallWeBreakUpHint => ("Part of your voice is lost on its way. Your connection may be weak.", "Parte da sua voz se perde no caminho. Sua conexão pode estar fraca.");
     YourMicrophoneIsSilent => ("They can't hear you", "Não estão ouvindo você");
     YourMicrophoneIsSilentHint => ("This microphone isn't picking up any sound. Choose another one, or check that apps are allowed to use it.", "Este microfone não está captando som. Escolha outro ou verifique se os aplicativos têm permissão para usá-lo.");
     Video => ("Video", "Vídeo");

@@ -207,6 +207,15 @@ impl Calls {
             microphone_level: if silent { 0 } else { 70 },
             speaker_level: 60,
             unheard_ms: if silent { UNHEARD_AFTER_MS } else { 0 },
+            trouble: if mode.contains("pieces") {
+                Some(velo_core::CallTrouble::TheyBreakUp)
+            } else if mode.contains("nothing") {
+                Some(velo_core::CallTrouble::NothingArrives)
+            } else if mode.contains("lost") {
+                Some(velo_core::CallTrouble::WeBreakUp)
+            } else {
+                None
+            },
         });
         if mode.contains("incoming") || mode.contains("outgoing") {
             self.state = CallState::new();

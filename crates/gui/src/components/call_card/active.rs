@@ -144,7 +144,7 @@ pub fn active_audio(
                                 .child(call.elapsed_label()),
                         ),
                 )
-                .children(super::dock::unheard_notice(
+                .children(super::dock::sound_notice(
                     call,
                     entity.clone(),
                     app,

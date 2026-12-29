@@ -357,6 +357,12 @@ hindi_catalog! {
     YourMicrophoneIsMuted => "आपका माइक्रोफ़ोन म्यूट है";
     ChooseMicrophone => "माइक्रोफ़ोन चुनें";
     ChooseSpeaker => "स्पीकर चुनें";
+    CallNothingArrives => "आप तक कोई आवाज़ नहीं पहुँच रही";
+    CallNothingArrivesHint => "कुछ सेकंड से उनकी ओर से कुछ नहीं आया। आपका या उनका कनेक्शन कमज़ोर है।";
+    CallTheyBreakUp => "उनकी आवाज़ कट रही है";
+    CallTheyBreakUpHint => "उनकी आवाज़ टुकड़ों में आ रही है। आपका या उनका कनेक्शन कमज़ोर है।";
+    CallWeBreakUp => "उन्हें आपकी आवाज़ ठीक से नहीं आ रही";
+    CallWeBreakUpHint => "आपकी आवाज़ का कुछ हिस्सा रास्ते में खो रहा है। आपका कनेक्शन कमज़ोर हो सकता है।";
     YourMicrophoneIsSilent => "उन्हें आपकी आवाज़ नहीं आ रही";
     YourMicrophoneIsSilentHint => "इस माइक्रोफ़ोन से कोई आवाज़ नहीं आ रही। दूसरा चुनें, या देखें कि ऐप्स को इसे इस्तेमाल करने की अनुमति है।";
     YourMicrophoneIsOn => "आपका माइक्रोफ़ोन चालू है";
