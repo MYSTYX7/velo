@@ -966,6 +966,8 @@ pub struct WhatsAppApp {
     /// because dropping a subscription cancels it; `None` until the window
     /// opens, and in tests, which never place one.
     window_place_observer: Option<gpui::Subscription>,
+    /// The write that follows a move; a newer move takes its place.
+    window_place_save: Option<gpui::Task<()>>,
     /// Incoming messages this process has already surfaced to the operating
     /// system. The session may redeliver an event while reconnecting, and a
     /// notification is a user-visible side effect rather than an idempotent
@@ -2000,6 +2002,7 @@ impl WhatsAppApp {
             window_activation: None,
             system_appearance: None,
             window_place_observer: None,
+            window_place_save: None,
             notified_messages: IndexMap::new(),
             notification_window: None,
             account_window: None,
@@ -3329,7 +3332,12 @@ impl WhatsAppApp {
     ///
     /// The place it opened at is recorded first, so a window that is never
     /// moved is still remembered. From then on every move and resize reports
-    /// itself, and the quit handler writes the last answer once.
+    /// itself. The place is written once the window has been still for a
+    /// moment, so a crash or a killed process does not lose it, and by the
+    /// quit handler for a move just before the end.
+    ///
+    /// What is written is read only then: when a screen goes away the window
+    /// is moved first, and the list of screens follows.
     ///
     /// A report that names no place is dropped rather than recorded: the last
     /// bounds change of a launch can arrive after the window is destroyed, and
@@ -3340,14 +3348,29 @@ impl WhatsAppApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(place) = WindowState::of(window) {
+        if let Some(place) = WindowState::of(window, cx) {
             shared.set(Some(place));
         }
-        self.window_place_observer = Some(cx.observe_window_bounds(window, move |_, window, _| {
-            if let Some(place) = WindowState::of(window) {
-                shared.set(Some(place));
-            }
-        }));
+        self.window_place_observer =
+            Some(cx.observe_window_bounds(window, move |app, window, cx| {
+                // Activation reports itself as a change of bounds as well.
+                let Some(place) = WindowState::of(window, cx) else {
+                    return;
+                };
+                if shared.replace(Some(place)) == Some(place) {
+                    return;
+                }
+                app.window_place_save = Some(cx.spawn_in(window, async move |_, cx| {
+                    crate::platform::sleep(window_state::SETTLE).await;
+                    let record = cx.update(|window, cx| {
+                        WindowState::of(window, cx)
+                            .map(|place| window_state::Record::new(place, cx))
+                    });
+                    if let Ok(Some(record)) = record {
+                        cx.background_spawn(async move { record.save() }).await;
+                    }
+                }));
+            }));
     }
 
     /// Back after a while away: reload the chat list, as WhatsApp's does when

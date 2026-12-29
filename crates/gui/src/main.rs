@@ -112,28 +112,22 @@ fn open_the_window() {
         // Where the window was last time, if it knows. A place that no longer
         // suits this screen is corrected by `window_placement` once the window
         // exists; this only chooses where the first frame appears.
-        let remembered = crate::platform::window_state::load().and_then(|saved| {
-            let display = cx
-                .displays()
-                .into_iter()
-                .find(|display| display.visible_bounds().contains(&saved.bounds.origin))
-                .or_else(|| cx.primary_display())?;
-            Some(saved.fit(display.visible_bounds()))
-        });
+        let remembered = crate::platform::window_state::load(cx);
         let window_bounds = remembered.map_or_else(
             || WindowBounds::Windowed(Bounds::centered(None, opening_size(cx), cx)),
             crate::platform::window_state::WindowState::opening_bounds,
         );
-        // The place the window is in now. Kept current while it moves and
-        // written when the application quits, which is the last close either
-        // of the two platforms gives us. `None` on the web, where the browser
-        // owns the tab and there is nothing of ours to place.
+        // The place the window is in now. Kept current while it moves,
+        // written once it has settled and again when the application quits,
+        // which is the last close either of the two platforms gives us. `None`
+        // on the web, where the browser owns the tab and there is nothing of
+        // ours to place.
         let place = crate::platform::window_state::Shared::default();
         place.set(remembered);
         let place_at_quit = place.clone();
-        cx.on_app_quit(move |_| {
+        cx.on_app_quit(move |cx| {
             if let Some(state) = place_at_quit.get() {
-                crate::platform::window_state::save(state);
+                crate::platform::window_state::Record::new(state, cx).save();
             }
             async {}
         })
@@ -142,6 +136,7 @@ fn open_the_window() {
         let mut options = WindowOptions {
             window_background: theme::material::appearance(cx),
             window_bounds: Some(window_bounds),
+            display_id: remembered.and_then(|place| place.display),
             window_min_size: Some(crate::platform::window_state::MIN_SIZE),
             // The app draws its own title strip (`components::window_bar`):
             // the system caption is hidden, and the window's own title is
