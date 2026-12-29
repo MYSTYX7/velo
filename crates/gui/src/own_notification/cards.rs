@@ -10,18 +10,22 @@ use gpui::{
     AnyElement, App, AppContext as _, Bounds, BoxShadow, Context, Div, Entity, FontWeight,
     HighlightStyle, Hsla, InteractiveElement as _, IntoElement, MouseButton, ObjectFit,
     ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, StyledText, Window, canvas, div, img, point, px,
+    Styled as _, StyledImage as _, StyledText, Window, WindowHandle, canvas, div, img, point, px,
 };
 use gpui_component::input::{Escape, Input, InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, Icon, IconName, Sizable as _};
 use wacore::time::Instant;
 
-use super::Home;
 use super::desktop::{self, Piece};
-use super::stack::{Answer, Attention, Bubble, Card, Message, Person, Pile, Stack};
+use super::stack::{Answer, Attention, Bubble, Card, Message, Person, Photo, Pile, Stack};
+use super::{Home, Notifications};
 use crate::app::WhatsAppApp;
 use crate::components::{Avatar, ProductIcon, emoji_symbol};
 use crate::theme::{ActiveProductTheme as _, Metrics};
+
+mod call;
+use call::Ringing;
+pub use call::{Call, FACE_PIXELS, POSTER_PIXELS};
 
 const COME: u64 = 180;
 const GO: u64 = 120;
@@ -42,6 +46,8 @@ struct Spot {
     bounds: Bounds<Pixels>,
     /// `None` for a place on another piece, such as a button in a bubble.
     shape: Option<([Pixels; 4], f32)>,
+    /// What a piece needs at its sides for moving there.
+    room: Pixels,
     field: bool,
 }
 
@@ -56,6 +62,9 @@ struct OutgoingReply {
 pub struct Cards {
     home: Home,
     stack: Stack,
+    calls: Vec<Ringing>,
+    /// Velo's own window is, which shows its account's calls itself.
+    in_front: bool,
     clock: Instant,
     input: Entity<InputState>,
     replying: Option<String>,
@@ -105,7 +114,9 @@ impl Cards {
         let woken = wake.clone();
         cx.spawn_in(window, async move |this, cx| {
             loop {
-                let Ok(empty) = this.read_with(cx, |this, _| this.stack.is_empty()) else {
+                let Ok(empty) =
+                    this.read_with(cx, |this, _| this.stack.is_empty() && this.calls.is_empty())
+                else {
                     return;
                 };
                 if empty {
@@ -127,6 +138,8 @@ impl Cards {
         Self {
             home,
             stack: Stack::default(),
+            calls: Vec::new(),
+            in_front: false,
             clock: Instant::now(),
             input,
             replying: None,
@@ -155,20 +168,25 @@ impl Cards {
         cx: &mut Context<Self>,
     ) -> bool {
         self.stack.fade = if moves(cx) { GO } else { 0 };
-        if self.stack.is_empty() {
+        self.greet(window, cx);
+        let attention = self.attention(window, cx);
+        let now = self.now();
+        let sound = self.stack.push(message, now, &attention);
+        self.wake.notify_one();
+        desktop::set_visible(!self.stack.is_empty() || !self.calls.is_empty());
+        cx.notify();
+        sound
+    }
+
+    /// Before the first card comes up.
+    fn greet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stack.is_empty() && self.calls.is_empty() {
             self.resting = desktop::mouse(window.scale_factor());
             // The language may be another one since.
             self.input.update(cx, |input, cx| {
                 input.set_placeholder(crate::tr!(Reply), window, cx);
             });
         }
-        let attention = self.attention(window, cx);
-        let now = self.now();
-        let sound = self.stack.push(message, now, &attention);
-        self.wake.notify_one();
-        desktop::set_visible(!self.stack.is_empty());
-        cx.notify();
-        sound
     }
 
     #[cfg(test)]
@@ -282,7 +300,10 @@ impl Cards {
         let attention = self.attention(window, cx);
         let now = self.now();
         // No animation is left half done, whatever became of its next frame.
-        let mut changed = self.follow(now, cx) | self.stack.tick(now, &attention) | self.moving;
+        let mut changed = self.follow(now, cx)
+            | self.stack.tick(now, &attention)
+            | self.tick_calls(now, cx)
+            | self.moving;
         if let Some(pile) = self.stack.pile() {
             self.last_pile = Some(pile.clone());
         }
@@ -295,7 +316,8 @@ impl Cards {
                 .stack
                 .cards()
                 .iter()
-                .any(|card| card.chat == chat && card.leaving.is_none());
+                .any(|card| card.chat == chat && card.leaving.is_none())
+                || self.rings_at(&chat);
             if !there || attention.typing.is_none() {
                 self.stop_replying(window, cx);
                 changed = true;
@@ -335,6 +357,10 @@ impl Cards {
             return;
         };
         if text.is_empty() {
+            return;
+        }
+        if self.rings_at(&chat) {
+            self.answer_in_words(&chat, text, cx);
             return;
         }
         self.stop_replying(window, cx);
@@ -466,13 +492,35 @@ impl Cards {
     /// Remember where something was laid out, and in which shape.
     fn mark(
         &self,
-        card: &Card,
+        place: &str,
         controls: bool,
         field: bool,
         shape: Option<([Pixels; 4], f32)>,
     ) -> AnyElement {
+        self.lay(place, controls, field, shape, px(0.))
+    }
+
+    /// A piece that moves to its sides without changing its place.
+    fn mark_with_room(
+        &self,
+        place: &str,
+        corners: [Pixels; 4],
+        alpha: f32,
+        room: Pixels,
+    ) -> AnyElement {
+        self.lay(place, false, false, Some((corners, alpha)), room)
+    }
+
+    fn lay(
+        &self,
+        place: &str,
+        controls: bool,
+        field: bool,
+        shape: Option<([Pixels; 4], f32)>,
+        room: Pixels,
+    ) -> AnyElement {
         let spots = self.spots.clone();
-        let chat = card.chat.clone();
+        let chat = place.to_owned();
         canvas(
             move |bounds, _, _| {
                 spots.borrow_mut().push(Spot {
@@ -480,6 +528,7 @@ impl Cards {
                     controls,
                     bounds,
                     shape,
+                    room,
                     field,
                 });
             },
@@ -498,7 +547,7 @@ impl Cards {
     fn piece(
         &self,
         ink: &Ink,
-        card: &Card,
+        place: &str,
         controls: bool,
         field: bool,
         corners: Corners,
@@ -514,7 +563,7 @@ impl Cards {
             .rounded_tr(round[1])
             .rounded_br(round[2])
             .rounded_bl(round[3])
-            .child(self.mark(card, controls, field, Some((round, alpha))))
+            .child(self.mark(place, controls, field, Some((round, alpha))))
             .child(
                 div()
                     .absolute()
@@ -539,7 +588,7 @@ impl Cards {
             .rounded_tr(ink.u(corners[1]))
             .rounded_br(ink.u(corners[2]))
             .rounded_bl(ink.u(corners[3]))
-            .child(self.mark(card, false, false, None))
+            .child(self.mark(&card.chat, false, false, None))
     }
 
     /// The photo of the chat with the small Velo mark, on a card.
@@ -594,7 +643,7 @@ impl Cards {
             // The bubble underneath must neither light up nor open the chat.
             .occlude()
             .child(icon.with_size(ink.u(16.)))
-            .child(self.mark(card, false, field, None))
+            .child(self.mark(&card.chat, false, field, None))
             .on_click(cx.listener(move |this, _, window, cx| act(this, &chat, window, cx)))
             .into_any_element()
     }
@@ -692,7 +741,7 @@ impl Cards {
             .flex()
             .items_center()
             .child(emoji_symbol(emoji, ink.u(14.)))
-            .child(self.mark(card, false, false, None))
+            .child(self.mark(&card.chat, false, false, None))
     }
 
     /// A click on the words opens the chat.
@@ -711,11 +760,147 @@ impl Cards {
             }))
     }
 
+    /// What you answered.
+    #[allow(clippy::too_many_arguments)]
+    fn mine(
+        &self,
+        ink: &Ink,
+        place: &str,
+        text: &str,
+        ticked: bool,
+        at: u64,
+        alpha: f32,
+        now: u64,
+        cx: &App,
+    ) -> Div {
+        let come = if moves(cx) { eased(at, now, COME) } else { 1. };
+        div().flex().justify_end().opacity(come).child(
+            self.piece(
+                ink,
+                place,
+                false,
+                false,
+                [19., 7., 19., 19.],
+                ink.mine,
+                None,
+                alpha * come,
+            )
+            .max_w_full()
+            .px(ink.u(15.))
+            .py(ink.u(10.))
+            .flex()
+            .items_end()
+            .gap(ink.u(8.))
+            .text_color(ink.strong)
+            .child(div().min_w_0().line_clamp(3).child(text.to_owned()))
+            .when(ticked, |el| {
+                el.child(
+                    Icon::new(IconName::Check)
+                        .with_size(ink.u(17.))
+                        .text_color(ink.accent),
+                )
+            }),
+        )
+    }
+
+    /// The field to answer in.
+    fn field(
+        &self,
+        ink: &Ink,
+        place: &str,
+        height: f32,
+        alpha: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let writing = self.replying.as_deref() == Some(place);
+        let for_field = place.to_owned();
+        self.piece(
+            ink,
+            place,
+            true,
+            true,
+            [height / 2.; 4],
+            ink.ground,
+            writing.then_some(ink.accent),
+            alpha,
+        )
+        .h(ink.u(height))
+        .flex()
+        .items_center()
+        .flex_1()
+        .min_w_0()
+        .px(ink.u(16.))
+        .text_size(ink.u(14.))
+        .cursor_text()
+        .text_color(if writing { ink.strong } else { ink.quiet })
+        .map(|el| {
+            if writing {
+                el.child(
+                    Input::new(&self.input)
+                        .appearance(false)
+                        .bordered(false)
+                        .w_full()
+                        // The pill gives the space at the sides.
+                        .px_0()
+                        .text_size(ink.u(14.)),
+                )
+            } else {
+                el.child(crate::tr!(Reply))
+            }
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, window, cx| {
+                if this.replying.as_deref() != Some(for_field.as_str()) || !desktop::has_keyboard()
+                {
+                    this.start_replying(&for_field, window, cx);
+                    // The field that is about to appear must not take this
+                    // very press as one outside of it.
+                    window.prevent_default();
+                }
+            }),
+        )
+    }
+
+    fn send_button(
+        &self,
+        ink: &Ink,
+        place: &str,
+        size: f32,
+        alpha: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let hover = ink.accent.blend(ink.on_accent.opacity(0.14));
+        self.piece(
+            ink,
+            place,
+            true,
+            false,
+            [size / 2.; 4],
+            ink.accent,
+            Some(ink.accent),
+            alpha,
+        )
+        .flex_none()
+        .size(ink.u(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(ink.on_accent)
+        .child(Icon::new(IconName::ArrowRight).with_size(ink.u(18.)))
+        .id("send")
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+    }
+
     /// The row at the lower edge: the field and the emoji, or your answer.
     fn foot(&self, ink: &Ink, card: &Card, alpha: f32, now: u64, cx: &mut Context<Self>) -> Div {
         let ground = ink.ground;
         let part = |controls, field, corners, ground, edge, alpha| {
-            self.piece(ink, card, controls, field, corners, ground, edge, alpha)
+            self.piece(
+                ink, &card.chat, controls, field, corners, ground, edge, alpha,
+            )
         };
         let pill = |field, edge| {
             part(true, field, [21.; 4], ground, edge, alpha)
@@ -724,32 +909,7 @@ impl Cards {
                 .items_center()
         };
         let mine = |text: &str, ticked: bool, at: u64| {
-            let come = if moves(cx) { eased(at, now, COME) } else { 1. };
-            div().flex().justify_end().opacity(come).child(
-                part(
-                    false,
-                    false,
-                    [19., 7., 19., 19.],
-                    ink.mine,
-                    None,
-                    alpha * come,
-                )
-                .max_w_full()
-                .px(ink.u(15.))
-                .py(ink.u(10.))
-                .flex()
-                .items_end()
-                .gap(ink.u(8.))
-                .text_color(ink.strong)
-                .child(div().min_w_0().line_clamp(3).child(text.to_owned()))
-                .when(ticked, |el| {
-                    el.child(
-                        Icon::new(IconName::Check)
-                            .with_size(ink.u(17.))
-                            .text_color(ink.accent),
-                    )
-                }),
-            )
+            self.mine(ink, &card.chat, text, ticked, at, alpha, now, cx)
         };
         let chat = card.chat.clone();
         match &card.answer {
@@ -807,60 +967,10 @@ impl Cards {
         }
         let writing = self.replying.as_deref() == Some(card.chat.as_str());
         let has_words = writing && !self.words(cx).is_empty();
-        let for_field = chat.clone();
-        let field = pill(true, writing.then_some(ink.accent))
-            .flex_1()
-            .min_w_0()
-            .px(ink.u(16.))
-            .text_size(ink.u(14.))
-            .cursor_text()
-            .text_color(if writing { ink.strong } else { ink.quiet })
-            .map(|el| {
-                if writing {
-                    el.child(
-                        Input::new(&self.input)
-                            .appearance(false)
-                            .bordered(false)
-                            .w_full()
-                            // The pill gives the space at the sides.
-                            .px_0()
-                            .text_size(ink.u(14.)),
-                    )
-                } else {
-                    el.child(crate::tr!(Reply))
-                }
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, window, cx| {
-                    if this.replying.as_deref() != Some(for_field.as_str())
-                        || !desktop::has_keyboard()
-                    {
-                        this.start_replying(&for_field, window, cx);
-                        // The field that is about to appear must not take this
-                        // very press as one outside of it.
-                        window.prevent_default();
-                    }
-                }),
-            );
+        let field = self.field(ink, &chat, 42., alpha, cx);
         let row = div().flex().gap(ink.u(8.)).child(field);
         if has_words {
-            return row.child(
-                part(true, false, [21.; 4], ink.accent, Some(ink.accent), alpha)
-                    .size(ink.u(42.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(ink.on_accent)
-                    .child(Icon::new(IconName::ArrowRight).with_size(ink.u(18.)))
-                    .id("send")
-                    .cursor_pointer()
-                    .hover({
-                        let hover = ink.accent.blend(ink.on_accent.opacity(0.14));
-                        move |style| style.bg(hover)
-                    })
-                    .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
-            );
+            return row.child(self.send_button(ink, &chat, 42., alpha, cx));
         }
         if card.calm.is_some() && !card.bubbles.iter().any(|bubble| bubble.words.for_me) {
             return row.child(
@@ -911,7 +1021,7 @@ impl Cards {
                                 .when(!on, |el| el.hover(move |style| style.bg(hover)))
                                 .cursor_pointer()
                                 .child(emoji_symbol(emoji, ink.u(20.)))
-                                .child(self.mark(card, true, false, None))
+                                .child(self.mark(&card.chat, true, false, None))
                                 .on_click(
                                     cx.listener(move |this, _, _, cx| this.react(&chat, emoji, cx)),
                                 )
@@ -1097,11 +1207,13 @@ impl Cards {
             .flex_col()
             .gap(ink.u(8.))
             .child(
-                self.piece(ink, card, false, false, [26.; 4], ink.ground, None, alpha)
-                    .pt(ink.u(12.))
-                    .px(ink.u(12.))
-                    .pb(ink.u(14.))
-                    .child(words),
+                self.piece(
+                    ink, &card.chat, false, false, [26.; 4], ink.ground, None, alpha,
+                )
+                .pt(ink.u(12.))
+                .px(ink.u(12.))
+                .pb(ink.u(14.))
+                .child(words),
             )
             .children(foot)
     }
@@ -1137,7 +1249,9 @@ impl Cards {
         let hovered = self.hovered.as_deref() == Some(card.chat.as_str());
         let chat = card.chat.clone();
         let bubble = self
-            .piece(ink, card, false, false, [24.; 4], ink.ground, None, alpha)
+            .piece(
+                ink, &card.chat, false, false, [24.; 4], ink.ground, None, alpha,
+            )
             .w_full()
             .pl(ink.u(12.))
             .pr(ink.u(15.))
@@ -1248,7 +1362,7 @@ impl Cards {
         };
         let size = ink.u(42.);
         let strip = |left: f32, right: f32, bottom: f32, ground: Hsla| {
-            self.piece(ink, any, true, false, [24.; 4], ground, None, alpha)
+            self.piece(ink, &any.chat, true, false, [24.; 4], ground, None, alpha)
                 .absolute()
                 .left(ink.u(left))
                 .right(ink.u(right))
@@ -1271,56 +1385,58 @@ impl Cards {
                     .child(strip(14., 14., 8., ink.ground))
             })
             .child(
-                self.piece(ink, any, true, false, [24.; 4], ink.ground, None, alpha)
-                    .w_full()
-                    .pl(ink.u(12.))
-                    .pr(ink.u(15.))
-                    .py(ink.u(11.))
-                    .flex()
-                    .items_start()
-                    .gap(ink.u(12.))
-                    .child(logo(size, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .h(ink.u(21.))
-                                    .mr(-ink.u(8.))
-                                    .child(
-                                        div()
-                                            .text_size(ink.u(15.))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(ink.strong)
-                                            .child(crate::tr!(
-                                                messages_from_chats,
-                                                pile.messages,
-                                                pile.chats
-                                            )),
-                                    )
-                                    .child(self.round_button(
-                                        ink,
-                                        any,
-                                        "close-all",
-                                        IconName::Close,
-                                        28.,
-                                        false,
-                                        cx,
-                                        |this, _, window, cx| {
-                                            this.clear(window, cx);
-                                        },
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .mt(ink.u(7.))
-                                    .child(overlapping(ink, faces, ink.ground)),
-                            ),
-                    ),
+                self.piece(
+                    ink, &any.chat, true, false, [24.; 4], ink.ground, None, alpha,
+                )
+                .w_full()
+                .pl(ink.u(12.))
+                .pr(ink.u(15.))
+                .py(ink.u(11.))
+                .flex()
+                .items_start()
+                .gap(ink.u(12.))
+                .child(logo(size, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .h(ink.u(21.))
+                                .mr(-ink.u(8.))
+                                .child(
+                                    div()
+                                        .text_size(ink.u(15.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(ink.strong)
+                                        .child(crate::tr!(
+                                            messages_from_chats,
+                                            pile.messages,
+                                            pile.chats
+                                        )),
+                                )
+                                .child(self.round_button(
+                                    ink,
+                                    any,
+                                    "close-all",
+                                    IconName::Close,
+                                    28.,
+                                    false,
+                                    cx,
+                                    |this, _, window, cx| {
+                                        this.clear(window, cx);
+                                    },
+                                )),
+                        )
+                        .child(
+                            div()
+                                .mt(ink.u(7.))
+                                .child(overlapping(ink, faces, ink.ground)),
+                        ),
+                ),
             )
     }
 }
@@ -1383,6 +1499,7 @@ impl Render for Cards {
                     || card.bubbles.iter().any(|bubble| running(bubble.at, COME))
                     || matches!(&card.answer, Some(Answer::Sent { at, .. }) if running(*at, COME))
             });
+        self.moving |= animate && self.calls_moving(now);
         if self.moving {
             window.request_animation_frame();
         }
@@ -1445,6 +1562,10 @@ impl Render for Cards {
             );
         }
 
+        for call in self.call_cards(&ink, now, cx) {
+            rows.push(call.into_any_element());
+        }
+
         let spots = self.spots.clone();
         let shadows = self.shadows.clone();
         // Last in the tree, so every piece has said where it is.
@@ -1459,6 +1580,7 @@ impl Render for Cards {
                             bounds: spot.bounds,
                             corners,
                             alpha,
+                            room: spot.room,
                         })
                     })
                     .collect();
@@ -1501,6 +1623,11 @@ impl Render for Cards {
             .text_color(ink.text)
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
                 if let Some(chat) = this.replying.clone() {
+                    if this.rings_at(&chat) {
+                        this.stop_replying(window, cx);
+                        cx.notify();
+                        return;
+                    }
                     this.close(&chat, window, cx);
                 }
             }))

@@ -1,12 +1,12 @@
 //! What a notification Velo draws itself asks of the app: opening the chat,
 //! answering, reacting and muting without the window.
 
-use gpui::{Context, Window};
+use gpui::{AppContext as _, Context, Window};
 use velo_core::{ChatMessage, ForMe, MediaType, MessageStatus};
 use velo_ipc::ChatAction;
 
 use super::{WhatsAppApp, newest_shared_message, notification_tag};
-use crate::own_notification::{PHOTO_SHAPE, Person, Photo, Words};
+use crate::own_notification::{FACE_PIXELS, PHOTO_SHAPE, POSTER_PIXELS, Person, Photo, Words};
 use crate::retained_image::RetainedImage;
 
 /// Two pixels for each one it is wide, at the usual size.
@@ -57,17 +57,118 @@ fn photo(message: &ChatMessage) -> Option<Photo> {
         return None;
     }
     let picture = image::load_from_memory(&media.data).ok()?;
-    // Cut to the shape it is shown in, and never made larger.
-    let wide = picture.width().min(PHOTO_WIDTH);
-    let high = (wide as f32 * PHOTO_SHAPE).round().max(1.) as u32;
+    cut(&picture, PHOTO_WIDTH, PHOTO_SHAPE).map(framed)
+}
+
+pub(super) fn framed(png: Vec<u8>) -> Photo {
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, png);
+    Photo(RetainedImage::new(image))
+}
+
+/// `picture` cut to the shape it is shown in, and never made larger, as a PNG.
+fn cut(picture: &image::DynamicImage, widest: u32, shape: f32) -> Option<Vec<u8>> {
+    let wide = picture.width().min(widest);
+    let high = (wide as f32 * shape).round().max(1.) as u32;
     let picture = picture.resize_to_fill(wide, high, image::imageops::FilterType::Triangle);
     let mut png = std::io::Cursor::new(Vec::new());
     picture
         .into_rgb8()
         .write_to(&mut png, image::ImageFormat::Png)
         .ok()?;
-    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, png.into_inner());
-    Some(Photo(RetainedImage::new(image)))
+    Some(png.into_inner())
+}
+
+/// A caller's picture as the two cards of a call show it.
+pub(super) fn portraits(bytes: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let picture = image::load_from_memory(bytes).ok()?;
+    let as_wide = |(wide, high): (u32, u32)| cut(&picture, wide, high as f32 / wide as f32);
+    Some((as_wide(FACE_PIXELS)?, as_wide(POSTER_PIXELS)?))
+}
+
+/// Calls, whose card is not always about the shown account.
+impl WhatsAppApp {
+    /// Get the caller's whole picture onto the card. What a chat list shows is
+    /// too small for it, and stays until then.
+    pub(super) fn picture_caller(&self, id: &str, chat: &str, cx: &mut Context<Self>) {
+        let (session, jid) = match self.elsewhere(chat) {
+            Some((_, jid)) => (self.session_elsewhere(chat), jid),
+            None => (self.client.as_ref(), chat),
+        };
+        let (Some(session), Some(cache)) = (session, self.media_cache()) else {
+            return;
+        };
+        let (answer, id) = (session.large_picture(jid.to_owned()), id.to_owned());
+        cx.spawn(async move |_, cx| {
+            let Ok(Ok(Some(key))) = answer.await else {
+                return;
+            };
+            let read = cx.background_spawn(async move { portraits(&cache.read(&key).ok()?) });
+            if let Some((face, poster)) = read.await {
+                cx.update(|cx| {
+                    crate::own_notification::pictured(&id, framed(face), framed(poster), cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Answer a caller in words and turn the call down. `false` when the words
+    /// could not go out, and then it goes on ringing.
+    pub(crate) fn answer_call_in_words(
+        &mut self,
+        id: &str,
+        chat: &str,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let sent = self.reply_from_notification(chat, text, cx);
+        if sent {
+            self.refuse_call(id, chat, cx);
+        }
+        sent
+    }
+
+    pub(crate) fn refuse_call(&mut self, id: &str, chat: &str, cx: &mut Context<Self>) {
+        if self.elsewhere(chat).is_some() {
+            self.refuse_call_elsewhere(id, chat);
+            return;
+        }
+        let calls = self.call_state(cx);
+        if calls.incoming().is_some_and(|call| call.call_id == id) {
+            self.decline_call(cx);
+        } else if calls.waiting().is_some_and(|call| call.call_id() == id) {
+            self.decline_waiting_call(cx);
+        }
+    }
+
+    /// Stop ringing here, and let the caller go on.
+    pub(crate) fn hush_call(&mut self, id: &str, chat: &str, cx: &mut Context<Self>) {
+        if self.elsewhere(chat).is_some() {
+            self.hush_call_elsewhere(id, chat);
+        } else {
+            self.silence_call(id, cx);
+        }
+    }
+
+    /// Velo has come forward for this call: show it, or answer it.
+    pub(crate) fn come_to_call(
+        &mut self,
+        id: &str,
+        chat: &str,
+        accept: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.elsewhere(chat).is_some() {
+            self.come_to_call_elsewhere(id, chat, accept, window, cx);
+            return;
+        }
+        self.return_to_call(cx);
+        let ringing = self.call_state(cx).incoming();
+        if accept && ringing.is_some_and(|call| call.call_id == id) {
+            self.accept_call(cx);
+        }
+    }
 }
 
 impl WhatsAppApp {
@@ -260,6 +361,21 @@ mod tests {
         assert_eq!(shown.text, "The lake");
         assert!(shown.line.ends_with("The lake") && shown.line != "The lake");
         assert_eq!(words(&photo_message("")).text, "");
+    }
+
+    #[test]
+    fn a_caller_is_cut_for_both_cards() {
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(640, 640)
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        let (face, poster) = portraits(&jpeg.into_inner()).unwrap();
+        let size = |png: Vec<u8>| {
+            let picture = image::load_from_memory(&png).unwrap();
+            (picture.width(), picture.height())
+        };
+        assert_eq!((size(face), size(poster)), ((168, 168), (640, 562)));
+        assert!(portraits(b"no picture").is_none());
     }
 
     #[test]

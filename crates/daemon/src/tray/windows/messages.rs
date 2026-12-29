@@ -98,6 +98,10 @@ impl Receiver {
             return Ok(());
         }
         let title = self.accounts.titled(&hub, &notice.title);
+        // The window hears of every account's calls, and rings for them.
+        if notice.message.is_none() && self.accounts.open_window().is_some() {
+            return Ok(());
+        }
         // A window that shows another account draws this one's messages too,
         // for as long as it may draw any.
         if notice.message.is_some()

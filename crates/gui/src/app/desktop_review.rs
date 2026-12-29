@@ -34,7 +34,8 @@
 //! VELO_REVIEW_MENU_AT (parts of the window, like `0.5x0.9`), and presses
 //! VELO_REVIEW_MENU_KEYS. VELO_REVIEW_PHOTO=own makes that a photo of ours.
 //! VELO_REVIEW_NOTIFICATION shows the notification Velo draws itself on Windows:
-//! `one`, `long`, `photo`, `photo-alone`, `group`, `busy`, `two` or `pile`, and
+//! `one`, `long`, `photo`, `photo-alone`, `group`, `busy`, `two`, `pile`,
+//! `voice`, `video`, `video-letter` or `voice-one`, and
 //! with VELO_REVIEW_NOTIFICATION_REAL also in the corner of the screen.
 //! VELO_REVIEW_PILE shows messages of other chats as cards in the window: `one`,
 //! `flood`, `two`, `eight` or `kinds`, laid out with VELO_REVIEW_PILE_OPEN.
@@ -1917,6 +1918,24 @@ impl gpui::Render for NotificationSheet {
 }
 
 #[cfg(windows)]
+fn review_calls(kind: &str) -> Vec<crate::own_notification::Call> {
+    let video = kind.starts_with("video");
+    if !video && !kind.starts_with("voice") {
+        return Vec::new();
+    }
+    vec![crate::own_notification::Call {
+        id: "call".into(),
+        chat: "mira@example.invalid".into(),
+        name: "Mira".into(),
+        account: std::env::var("VELO_REVIEW_ACCOUNT").ok(),
+        video,
+        shown: false,
+        answerable: true,
+        replies: true,
+    }]
+}
+
+#[cfg(windows)]
 fn review_notification(
     app: Entity<WhatsAppApp>,
     kind: &str,
@@ -1944,6 +1963,8 @@ fn review_notification(
             ("", 0, "Shall I bring the rope too?"),
             (GROUP, 3, "The one at nine"),
         ],
+        "voice" | "video" | "video-letter" => Vec::new(),
+        "voice-one" => vec![("", 0, "Are you there?")],
         "pile" => vec![
             ("", 0, "One"),
             ("", 1, "Two"),
@@ -2009,6 +2030,7 @@ fn review_notification(
         }
         messages
     });
+    let calls = review_calls(kind);
     let real = std::env::var_os("VELO_REVIEW_NOTIFICATION_REAL").is_some();
     if real {
         crate::labs::review(|labs| {
@@ -2022,8 +2044,27 @@ fn review_notification(
                 "Windows says no"
             );
         }
+        for call in calls.clone() {
+            assert!(crate::own_notification::ring(call, cx), "Windows says no");
+        }
     }
-    let cards = crate::own_notification::review(&app, messages, window, cx);
+    let cards = crate::own_notification::review(&app, messages, calls.clone(), window, cx);
+    if kind != "video-letter" {
+        // A photo of somebody, where there is one to hand.
+        let bytes = std::env::var_os("VELO_REVIEW_FACE").map_or_else(
+            || include_bytes!("../../assets/wallpapers/sunset-coast.jpg").to_vec(),
+            |path| std::fs::read(path).unwrap(),
+        );
+        let (face, poster) = super::notified::portraits(&bytes).unwrap();
+        let (face, poster) = (
+            super::notified::framed(face),
+            super::notified::framed(poster),
+        );
+        for call in &calls {
+            let (face, poster) = (face.clone(), poster.clone());
+            cards.update(cx, |cards, cx| cards.pictured(&call.id, face, poster, cx));
+        }
+    }
     let sheet = cx.new(|_| NotificationSheet { cards, _app: app });
     cx.new(|cx| gpui_component::Root::new(sheet, window, cx))
 }

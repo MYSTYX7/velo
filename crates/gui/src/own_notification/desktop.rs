@@ -54,6 +54,8 @@ pub struct Piece {
     /// Top left, top right, bottom right, bottom left.
     pub corners: [Pixels; 4],
     pub alpha: f32,
+    /// Kept free at both sides, for a piece that moves there.
+    pub room: Pixels,
 }
 
 struct Desk {
@@ -366,9 +368,12 @@ fn region(pieces: &[Piece], scale: f32) -> windows_sys::Win32::Graphics::Gdi::HR
     unsafe {
         let all = CreateRectRgn(0, 0, 0, 0);
         for piece in pieces {
-            let (left, top) = (edge(piece.bounds.left(), -1), edge(piece.bounds.top(), -1));
+            let (left, top) = (
+                edge(piece.bounds.left() - piece.room, -1),
+                edge(piece.bounds.top(), -1),
+            );
             let (right, bottom) = (
-                edge(piece.bounds.right(), 1),
+                edge(piece.bounds.right() + piece.room, 1),
                 edge(piece.bounds.bottom(), 1),
             );
             let most = (right - left).min(bottom - top);
