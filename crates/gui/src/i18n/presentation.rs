@@ -265,6 +265,7 @@ mod tests {
             sender_name: "Account owner".into(),
             preview: String::new(),
             kind: None,
+            from_status: false,
         };
         assert_eq!(Language::Portuguese.quote_author(&quote, true), "Você");
         assert_eq!(Language::English.quote_author(&quote, true), "You");
@@ -415,6 +416,7 @@ mod tests {
             sender_name: "You".into(),
             preview: "Photo".into(),
             kind: Some(QuotedKind::Image),
+            from_status: false,
         };
         let summary = |language: Language, quote: &QuotedMessage| {
             language

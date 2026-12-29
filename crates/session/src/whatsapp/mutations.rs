@@ -711,6 +711,46 @@ impl WhatsAppClient {
         })
     }
 
+    /// Block a person on this account, or unblock them.
+    pub fn set_blocked(&self, jid: String, block: bool) -> Task<Result<(), String>> {
+        let session = self.session.clone();
+        self.exec.spawn(async move {
+            let person: Jid = jid
+                .parse()
+                .map_err(|_| "not a contact address".to_string())?;
+            let Some(live) = session.lock().await.clone() else {
+                return Err("no session yet".to_string());
+            };
+            let blocking = live.client.blocking();
+            let done = if block {
+                blocking.block(&person).await
+            } else {
+                blocking.unblock(&person).await
+            };
+            done.map_err(|e| e.to_string())
+        })
+    }
+
+    /// `jid` if this account has blocked it, as WhatsApp says now.
+    pub fn find_blocked(&self, jid: String) -> Task<Result<Option<String>, String>> {
+        let session = self.session.clone();
+        self.exec.spawn(async move {
+            let person: Jid = jid
+                .parse()
+                .map_err(|_| "not a contact address".to_string())?;
+            let Some(live) = session.lock().await.clone() else {
+                return Err("no session yet".to_string());
+            };
+            let blocked = live
+                .client
+                .blocking()
+                .is_blocked(&person)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(blocked.then_some(jid))
+        })
+    }
+
     /// Unmute one contact's status updates, on every device.
     ///
     /// A status mute is app state the account holds on the server, not a

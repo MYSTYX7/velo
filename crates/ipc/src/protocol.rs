@@ -647,6 +647,11 @@ pub enum DaemonMessage {
         id: RequestId,
         result: Result<velo_core::MessageInfo, String>,
     },
+    /// The answer to [`ClientRequest::ThreadReplies`], oldest first.
+    ThreadReplies {
+        id: RequestId,
+        result: Result<Vec<ChatMessage>, String>,
+    },
     /// A module was installed, and the id it claimed.
     ///
     /// Addressed to the client that asked, like a page of history: the id is
@@ -1214,6 +1219,16 @@ pub struct MessageInfoRequest {
     pub message_id: String,
 }
 
+/// A reply under a community announcement. See
+/// [`ClientRequest::SendThreadReply`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SendThreadReply {
+    pub chat_jid: String,
+    /// The announcement it answers.
+    pub message_id: String,
+    pub text: String,
+}
+
 /// The group whose members are being asked for. See
 /// [`ClientRequest::GroupMembers`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1313,6 +1328,9 @@ pub enum ChatAction {
     MarkUnread,
     Clear,
     Delete,
+    /// Stop this person's messages and calls, or let them through again. The
+    /// phone and every linked device follow.
+    Block(bool),
     /// Responds with [`DaemonMessage::GroupResult`] only to the requesting client.
     Group {
         actor: String,
@@ -1591,6 +1609,12 @@ pub enum ClientRequest {
     ResolvePhone {
         jid: String,
     },
+    /// Whether this account has blocked a person. Asked of WhatsApp each time,
+    /// since the phone can change it. Answered with
+    /// [`DaemonMessage::ChatFound`], whose `Some` is the blocked address.
+    FindBlocked {
+        jid: String,
+    },
     /// Send `text` to `jid` at `at_ms`, by the daemon, window open or not.
     /// Answered with [`DaemonMessage::Scheduled`].
     ScheduleMessage {
@@ -1657,6 +1681,13 @@ pub enum ClientRequest {
     /// [`DaemonMessage::MessageInfo`]. A read of the local store, so it
     /// answers offline with whatever receipts had arrived.
     MessageInfo(MessageInfoRequest),
+    /// The replies under a community announcement. Answered with
+    /// [`DaemonMessage::ThreadReplies`], from the local store.
+    ThreadReplies(MessageInfoRequest),
+    /// Reply under a community announcement. Answered with
+    /// [`DaemonMessage::Accepted`] once it is sent, and with an error when it
+    /// was not, so that a window can keep what was typed.
+    SendThreadReply(SendThreadReply),
     /// Which stored conversation, if any, is the one with this person.
     ///
     /// A window knows a chat by the address it is stored under, and a
@@ -2644,6 +2675,7 @@ mod tests {
             sender_name: "quem quer que seja".into(),
             preview: "a linha citada".into(),
             kind: None,
+            from_status: false,
         };
         // Read back rather than constructed: the download type is spelled in a
         // crate this one does not depend on, and the bytes are the subject

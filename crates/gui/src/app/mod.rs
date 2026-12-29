@@ -70,6 +70,7 @@ mod search;
 pub(crate) mod settings;
 mod status;
 pub(crate) mod sticker_hub;
+pub(crate) mod thread_replies;
 mod timeline_ctl;
 mod viewer;
 mod viewer_video;
@@ -865,6 +866,8 @@ pub struct WhatsAppApp {
     /// Phone numbers learned for privacy-ID chats, digits only; `None` once
     /// asked and found unknown, so the panel asks only once.
     pub(crate) phones: std::collections::HashMap<String, Option<String>>,
+    /// Whether a person is blocked, where WhatsApp has said.
+    pub(crate) blocked: std::collections::HashMap<String, bool>,
     /// The width the chat list was dragged to, read from the theme file at
     /// start and written back when a drag ends.
     pub(crate) sidebar_preference_rem: Option<f32>,
@@ -1348,6 +1351,7 @@ pub struct WhatsAppApp {
     reactors: Option<reactors::ShowReactors>,
     /// Who voted for what in one poll, while that panel is up.
     poll_votes: Option<poll_votes::PollVotesPanel>,
+    thread_replies: Option<thread_replies::RepliesPanel>,
     /// A poll being written, while its composer is open.
     poll_composer: Option<poll_composer::PollComposer>,
     /// The size photos were last sent at, offered again next time.
@@ -1416,6 +1420,8 @@ pub struct WhatsAppApp {
     /// Whose status updates are open, and which one of them.
     status_pane: StatusPane,
     pub(crate) status_focus: FocusHandle,
+    /// What is being written to the author of the update on screen.
+    status_reply: Option<status::StatusReply>,
     /// The broadcast grouped by author, against the message count it was
     /// built from.
     status_feed_cache: RefCell<Option<(usize, velo_core::StatusFeed)>>,
@@ -2002,6 +2008,7 @@ impl WhatsAppApp {
             member_search: None,
             group_panel: None,
             phones: std::collections::HashMap::new(),
+            blocked: std::collections::HashMap::new(),
             sidebar_preference_rem: saved_look.chat_list_width,
             rail_expanded: saved_look.rail_expanded,
             backdrop: Default::default(),
@@ -2154,6 +2161,7 @@ impl WhatsAppApp {
             destination_selections: HashMap::new(),
             status_pane: StatusPane::default(),
             status_focus: cx.focus_handle(),
+            status_reply: None,
             status_feed_cache: RefCell::new(None),
             status_muted_expanded: false,
             mobile_panel: MobilePanel::default(),
@@ -2177,6 +2185,7 @@ impl WhatsAppApp {
             message_info: None,
             reactors: None,
             poll_votes: None,
+            thread_replies: None,
             poll_composer: None,
             photo_quality: Default::default(),
             camera_capture: None,
@@ -2591,6 +2600,7 @@ impl WhatsAppApp {
 
             if let Some(jid) = self.selected_chat.clone() {
                 self.learn_phone(jid.clone(), cx);
+                self.learn_blocked(jid.clone(), cx);
                 self.request_group_members(&jid);
                 self.request_channel_info(&jid, cx);
             }
@@ -2616,6 +2626,32 @@ impl WhatsAppApp {
             let _ = entity.update(cx, |app, cx| {
                 app.phones.insert(jid, phone);
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Ask whether a person is blocked, for Contact info. Every time it opens,
+    /// since the phone can have changed it.
+    fn learn_blocked(&mut self, jid: String, cx: &mut Context<Self>) {
+        let person = jid.ends_with("@lid") || jid.ends_with("@s.whatsapp.net");
+        if !person || self.is_own_number(&jid) || !self.is_connected() {
+            return;
+        }
+        let Some(client) = self.client.as_ref() else {
+            return;
+        };
+        let answer = client.find_blocked(jid.clone());
+        let account = self.account_scope();
+        cx.spawn(async move |entity: WeakEntity<Self>, cx| {
+            let Ok(Ok(found)) = answer.await else {
+                return;
+            };
+            let _ = entity.update(cx, |app, cx| {
+                if app.account_scope() == account {
+                    app.blocked.insert(jid, found.is_some());
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -3612,6 +3648,8 @@ impl WhatsAppApp {
         self.message_info = None;
         self.reactors = None;
         self.poll_votes = None;
+        self.thread_replies = None;
+        self.blocked.clear();
         self.group_rosters.clear();
         self.channel_details.clear();
         self.channel_details_in_flight.clear();
@@ -4155,6 +4193,7 @@ impl WhatsAppApp {
             self.message_info = None;
             self.reactors = None;
             self.poll_votes = None;
+            self.thread_replies = None;
         }
     }
 
@@ -4429,6 +4468,7 @@ impl WhatsAppApp {
             self.message_info = None;
             self.reactors = None;
             self.poll_votes = None;
+            self.thread_replies = None;
             self.cancel_message_delete(cx);
             // A selection and an open reaction picker both belong to the
             // conversation being left: their rows are not on screen here, so
@@ -6553,6 +6593,18 @@ impl Render for WhatsAppApp {
                 self.reactors.as_ref().map(|shown| {
                     reactors::render_reactors(
                         shown,
+                        self,
+                        cx.entity().clone(),
+                        &self.message_delete_focus,
+                        cx,
+                    )
+                    .into_any_element()
+                })
+            })
+            .or_else(|| {
+                self.thread_replies.as_ref().map(|panel| {
+                    thread_replies::render_thread_replies(
+                        panel,
                         self,
                         cx.entity().clone(),
                         &self.message_delete_focus,

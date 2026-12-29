@@ -25,6 +25,9 @@
 //! VELO_REVIEW_QUICK_ROW gives the row other emoji, with spaces between.
 //! VELO_REVIEW_CHAT=sticker-reactions, with -hover, -list or -picker after it,
 //! shows reactions with stickers.
+//! VELO_REVIEW_CHAT=announcements shows a community's posts, and
+//! announcement-replies the replies under one of them.
+//! VELO_REVIEW_CHAT=status shows a status being watched.
 //! VELO_REVIEW_TYPING ends the first chat with people typing, or recording
 //! with "recording": VELO_REVIEW_TYPISTS of them, in a group unless it is 0.
 //! VELO_REVIEW_MENU opens the menu of the message VELO_REVIEW_MENU_ID, at
@@ -741,6 +744,19 @@ fn review_chat_polish(
     mode: &str,
 ) {
     match mode {
+        "announcements" | "announcement-replies" => {
+            let replies = seed_announcements_review_chat(app);
+            app.select_chat(ANNOUNCEMENTS_CHAT.into(), ChatOpen::ToCompose, window, cx);
+            if mode == "announcement-replies" {
+                app.open_thread_replies(ANNOUNCEMENTS_CHAT, "review-post-0", window, cx);
+                app.show_thread_replies(ANNOUNCEMENTS_CHAT, "review-post-0", Ok(replies), cx);
+            }
+        }
+        "status" => {
+            let author = seed_status_review(app);
+            app.destination = Destination::Status;
+            app.open_status(author, cx);
+        }
         "unread" | "jump" => {
             seed_unread_review_chat(app);
             app.select_chat(
@@ -989,6 +1005,7 @@ fn seed_files_review_chat(app: &mut WhatsAppApp, mode: &str, cx: &mut App) -> St
                 sender_name: "Mira".into(),
                 preview: "This is the poster".into(),
                 kind: None,
+                from_status: false,
             });
         }
         _ => {
@@ -1217,6 +1234,7 @@ fn seed_poll_review_chat(app: &mut WhatsAppApp) {
             sender_name: "Mira".into(),
             preview: preview.into(),
             kind,
+            from_status: false,
         });
         group.messages.push(message);
     }
@@ -1339,6 +1357,7 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, mode: &str) {
                     sender_name: "Mira".into(),
                     preview: "Lunch?".into(),
                     kind: None,
+                    from_status: false,
                 });
             }
             "business" => {
@@ -1368,6 +1387,7 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, mode: &str) {
                     sender_name: "Mira".into(),
                     preview: "Lunch?".into(),
                     kind: None,
+                    from_status: false,
                 });
             }
             "🔥" => {
@@ -1411,6 +1431,89 @@ fn seed_unread_review_chat(app: &mut WhatsAppApp) {
     }
     chat.unread_count = 2;
     app.invalidate_chat_cache();
+}
+
+const ANNOUNCEMENTS_CHAT: &str = "review-announcements@g.us";
+
+/// Three posts, one of them ours, and the replies to the first.
+fn seed_announcements_review_chat(app: &mut WhatsAppApp) -> Vec<ChatMessage> {
+    let now = wacore::time::now_utc();
+    let said = |id: &str, name: &str, text: &str, minutes: i64| {
+        let sender = format!("{}@example.invalid", name.to_lowercase());
+        let mut message = ChatMessage::new_incoming(id.into(), sender, text.into());
+        message.sender_name = Some(name.into());
+        message.timestamp = now - chrono::TimeDelta::minutes(minutes);
+        message
+    };
+    let mut chat = Chat::with_name(ANNOUNCEMENTS_CHAT.into(), "Weekend hikes".into());
+    chat.is_group = true;
+    chat.group_hierarchy = Some(velo_core::GroupHierarchy::Subgroup {
+        parent_jid: "review-community@g.us".into(),
+        kind: velo_core::SubgroupKind::Announcement,
+    });
+    let mut first = said(
+        "review-post-0",
+        "Leela",
+        "Saturday's walk starts at the north car park at 8. Bring water and a warm layer, it is windy at the top.",
+        90,
+    );
+    first.replies = 3;
+    let mut ours = ChatMessage::new_outgoing(
+        "review-post-2".into(),
+        "The photos from last week are up.".into(),
+    );
+    ours.status = MessageStatus::Read;
+    ours.timestamp = now - chrono::TimeDelta::minutes(5);
+    ours.replies = 1;
+    chat.messages = vec![
+        first,
+        said(
+            "review-post-1",
+            "Leela",
+            "Two more seats left in Kai's car.",
+            40,
+        ),
+        ours,
+    ];
+    app.chats.insert(0, Arc::new(chat));
+    app.invalidate_chat_cache();
+    vec![
+        said(
+            "review-reply-0",
+            "Kai",
+            "I can take three people from the station.",
+            70,
+        ),
+        said(
+            "review-reply-1",
+            "Noor",
+            "One of those seats for me, please!",
+            66,
+        ),
+        said(
+            "review-reply-2",
+            "Arun",
+            "Is the path all right for a pushchair?",
+            30,
+        ),
+    ]
+}
+
+/// Somebody's update in words. The author, to open it with.
+fn seed_status_review(app: &mut WhatsAppApp) -> String {
+    let author = "mira@example.invalid".to_owned();
+    let mut chat = Chat::new(velo_core::STATUS_BROADCAST_JID.into());
+    for (id, text) in [
+        ("review-status-0", "The prints are up. Doors open at five!"),
+        ("review-status-1", "Tea first."),
+    ] {
+        let mut update = ChatMessage::new_incoming(id.into(), author.clone(), text.into());
+        update.sender_name = Some("Mira".into());
+        chat.messages.push(update);
+    }
+    app.chats.push(Arc::new(chat));
+    app.invalidate_chat_cache();
+    author
 }
 
 /// Each emoji with who gave it.
@@ -2754,6 +2857,7 @@ impl PhotoSheet {
                 sender_name: "Mira".into(),
                 preview: "Which one shall we print for the entrance?".into(),
                 kind: None,
+                from_status: false,
             });
         };
 
@@ -2873,6 +2977,7 @@ impl Render for PhotoSheet {
                             text: BubbleText::of_message(&row.message),
                             message: row.message.clone(),
                             poll_marks: Default::default(),
+                            announcements: false,
                             playing_message_id: None,
                             is_group: row.is_group,
                             is_own_number: false,

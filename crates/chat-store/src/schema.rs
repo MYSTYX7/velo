@@ -20,6 +20,23 @@ diesel::table! {
 }
 
 diesel::table! {
+    thread_replies (device_id, chat_jid, msg_id) {
+        device_id -> Integer,
+        chat_jid -> Text,
+        msg_id -> Text,
+        parent_id -> Text,
+        sender_jid -> Text,
+        from_me -> Bool,
+        timestamp_ms -> BigInt,
+        kind -> Text,
+        text_content -> Nullable<Text>,
+        proto -> Nullable<Binary>,
+        edited_at_ms -> Nullable<BigInt>,
+        revoked -> Bool,
+    }
+}
+
+diesel::table! {
     pruned_channels (device_id, jid) {
         device_id -> Integer,
         jid -> Text,

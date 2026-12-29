@@ -1787,6 +1787,7 @@ pub(super) mod tests {
                 sender_name: "Account owner".into(),
                 preview: "Quoted prompt".into(),
                 kind: None,
+                from_status: false,
             });
 
             app.find_chat_mut("peer@example.invalid")

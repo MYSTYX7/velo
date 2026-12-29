@@ -442,6 +442,7 @@ impl WhatsAppApp {
             || self.close_message_info(cx)
             || self.close_reactors(cx)
             || self.close_poll_votes(cx)
+            || self.close_thread_replies(cx)
             || self.close_command_palette(cx)
             || self.close_poll_composer(cx)
             || self.close_camera_capture(cx)

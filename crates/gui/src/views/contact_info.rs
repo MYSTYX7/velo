@@ -508,6 +508,8 @@ pub fn render(
     is_own_number: bool,
     connected: bool,
     known_phone: Option<String>,
+    // None until WhatsApp has said, and for what cannot be blocked.
+    blocked: Option<bool>,
     channel: Option<&velo_ipc::ChannelInfo>,
     // The newest photos and videos that are here, for the strip under the
     // counts: message id and its picture.
@@ -621,6 +623,8 @@ pub fn render(
     let open_members = entity.clone();
     let mute = entity.clone();
     let jid = chat.jid.clone();
+    let block_jid = chat.jid.clone();
+    let block = entity.clone();
     let muted = chat
         .muted_until
         .is_some_and(|until| until > wacore::time::now_utc());
@@ -1032,6 +1036,25 @@ pub fn render(
                     "Archived",
                     if chat.archived { "Yes" } else { "No" }.into(),
                 ))
+                .when_some(blocked, |el, blocked| {
+                    let button = Button::new("info-block")
+                        .w_full()
+                        .label(if blocked {
+                            crate::tr!(Unblock)
+                        } else {
+                            crate::tr!(Block)
+                        })
+                        .tab_stop(true)
+                        .disabled(!connected)
+                        .on_click(move |_, _, cx| {
+                            block.update(cx, |app, cx| app.toggle_blocked(&block_jid, cx))
+                        });
+                    el.child(div().pt(metrics.space_md()).child(if blocked {
+                        button.outline()
+                    } else {
+                        button.danger().outline()
+                    }))
+                })
                 .child(
                     div()
                         .pt(metrics.space_xl())

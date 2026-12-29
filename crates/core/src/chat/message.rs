@@ -95,6 +95,14 @@ pub struct ChatMessage {
     /// our own messages, and never in a direct chat, where every message is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub for_me: Option<crate::ForMe>,
+    /// How many replies stand under this community announcement. They are not
+    /// in the conversation: a front end asks for them when they are opened.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub replies: u32,
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 /// What a failed message can be sent again as.
@@ -231,6 +239,7 @@ impl ChatMessage {
             link_preview: None,
             album: None,
             for_me: None,
+            replies: 0,
         }
     }
 
@@ -319,6 +328,7 @@ impl ChatMessage {
             link_preview: None,
             album: None,
             for_me: None,
+            replies: 0,
         }
     }
 
@@ -359,6 +369,7 @@ impl ChatMessage {
             link_preview: None,
             album: None,
             for_me: None,
+            replies: 0,
         }
     }
 

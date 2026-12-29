@@ -1841,6 +1841,7 @@ async fn a_quote_of_your_own_message_is_left_for_the_chat_to_name() {
         sender: TEST_PEER.to_string(),
         preview: "ping".to_string(),
         kind: None,
+        from_status: false,
     });
     WhatsAppClient::hydrate_quoted_authors(
         &client,
@@ -2438,6 +2439,7 @@ fn alias_history_unread_deduplicates_only_matching_messages() {
         link_preview: None,
         album: None,
         for_me: None,
+        replies: 0,
     };
     let mut chat = Chat::new("111222333444555@lid".to_string());
     chat.messages = vec![message("MSG-A"), message("MSG-B")];
@@ -2490,6 +2492,7 @@ fn watched_updates_come_back_watched() {
         link_preview: None,
         album: None,
         for_me: None,
+        replies: 0,
     };
     let mut broadcast = Chat::new(velo_core::STATUS_BROADCAST_JID.to_string());
     broadcast.messages = vec![

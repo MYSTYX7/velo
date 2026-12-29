@@ -34,6 +34,22 @@ pub(super) fn apply_edit(
     changes: &mut ChangeSet,
 ) -> QueryResult<bool> {
     use schema::messages::dsl;
+    if let Some(changed) = super::thread_replies::edit(
+        conn,
+        device_id,
+        chat,
+        target_id,
+        (from_me, sender),
+        new_text,
+        new_kind,
+        new_proto,
+        ts_ms,
+    )? {
+        if changed {
+            changes.message_chats.insert(chat.to_owned());
+        }
+        return Ok(false);
+    }
     if let Some(target) =
         resolve_target(conn, device_id, chat, target_id, from_me, sender, changes)?
     {

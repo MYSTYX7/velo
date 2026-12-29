@@ -66,6 +66,15 @@ pub(super) fn apply_revoke(
         }
         return Ok(false);
     }
+    // Nor is a reply under an announcement.
+    if let Some(changed) =
+        super::thread_replies::revoke(conn, device_id, chat, target_id, (target_from_me, sender))?
+    {
+        if changed {
+            changes.message_chats.insert(chat.to_owned());
+        }
+        return Ok(false);
+    }
     if let Some(target) = resolve_target(
         conn,
         device_id,

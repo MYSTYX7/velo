@@ -33,6 +33,7 @@ mod receipt;
 mod recovery;
 pub(crate) mod retirement;
 mod revoke;
+mod thread_replies;
 pub use revoke::set_keep_deleted_probe;
 pub(crate) mod shared_history;
 mod wrapped;
@@ -141,6 +142,13 @@ pub(crate) enum WriterMsg {
     PollVote {
         chat: Jid,
         message: Arc<wa::Message>,
+    },
+    ThreadReply {
+        chat: Jid,
+        msg_id: String,
+        parent_id: String,
+        body: Box<wa::Message>,
+        timestamp_ms: i64,
     },
     Event(Arc<Event>),
     Operation {
@@ -513,7 +521,7 @@ struct MetadataValue {
 fn repair_unknown_message_kinds(conn: &mut diesel::SqliteConnection) -> QueryResult<()> {
     use diesel::sql_types::{BigInt, Nullable, Text};
     const KEY: &str = "message_kind_classifier";
-    const VERSION: &str = "2026-10-22-v2";
+    const VERSION: &str = "2026-12-29-v3";
     conn.transaction(|conn| {
         let version = diesel::sql_query("SELECT value FROM chat_store_meta WHERE key = ?")
             .bind::<Text, _>(KEY)
@@ -550,6 +558,10 @@ fn repair_unknown_message_kinds(conn: &mut diesel::SqliteConnection) -> QueryRes
                     &row.chat_jid,
                     &message,
                 )? {
+                    affected_chats.insert((row.device_id, row.chat_jid));
+                    continue;
+                }
+                if thread_replies::repair_legacy(conn, row.device_id, row.id, &message)? {
                     affected_chats.insert((row.device_id, row.chat_jid));
                     continue;
                 }
@@ -1120,6 +1132,27 @@ impl ChatStore {
     pub fn record_poll_vote(&self, chat: Jid, message: Arc<wa::Message>) -> Result<()> {
         self.tx
             .send(WriterMsg::PollVote { chat, message })
+            .map_err(|e| ChatStoreError::Store(StoreError::Validation(e.to_string())))
+    }
+
+    /// Store the reply this client just sent under an announcement. Nothing
+    /// echoes it back to the device that wrote it.
+    pub fn record_thread_reply(
+        &self,
+        chat: Jid,
+        parent_id: String,
+        msg_id: String,
+        body: wa::Message,
+        at: DateTime<Utc>,
+    ) -> Result<()> {
+        self.tx
+            .send(WriterMsg::ThreadReply {
+                chat,
+                msg_id,
+                parent_id,
+                body: Box::new(body),
+                timestamp_ms: at.timestamp_millis(),
+            })
             .map_err(|e| ChatStoreError::Store(StoreError::Validation(e.to_string())))
     }
 
@@ -1787,6 +1820,7 @@ mod migration_tests {
                     "INSERT INTO reactions (device_id, chat_jid, msg_id, sender_jid, emoji, ts_ms) VALUES (1, 'a@s.whatsapp.net', 'a', 'a@s.whatsapp.net', '👍', 1), (2, 'b@s.whatsapp.net', 'b', 'b@s.whatsapp.net', '👍', 1)",
                     "INSERT INTO reaction_stickers (device_id, chat_jid, sticker_id, target_id, proto) VALUES (1, 'a@s.whatsapp.net', 's', 'a', X''), (2, 'b@s.whatsapp.net', 's', 'b', X'')",
                     "INSERT INTO poll_votes (device_id, chat_jid, msg_id, voter_jid, selected, voted_ms) VALUES (1, 'a@s.whatsapp.net', 'a', 'a@s.whatsapp.net', X'', 1), (2, 'b@s.whatsapp.net', 'b', 'b@s.whatsapp.net', X'', 1)",
+                    "INSERT INTO thread_replies (device_id, chat_jid, msg_id, parent_id, sender_jid, from_me, timestamp_ms, kind) VALUES (1, 'a@g.us', 'r', 'a', '', 1, 1, 'text'), (2, 'b@g.us', 'r', 'b', '', 1, 1, 'text')",
                     "INSERT INTO contacts (device_id, jid) VALUES (1, 'a@s.whatsapp.net'), (2, 'b@s.whatsapp.net')",
                     "INSERT INTO message_receipts (device_id, chat_jid, msg_id, user_jid, receipt_type, ts_ms) VALUES (1, 'a@s.whatsapp.net', 'a', 'a@s.whatsapp.net', 3, 1), (2, 'b@s.whatsapp.net', 'b', 'b@s.whatsapp.net', 3, 1)",
                     "INSERT INTO media_refs (device_id, file_sha256, file_path, downloaded_at_ms) VALUES (1, X'01', 'a', 1), (2, X'02', 'b', 1)",
@@ -1814,6 +1848,7 @@ mod migration_tests {
             "reactions",
             "reaction_stickers",
             "poll_votes",
+            "thread_replies",
             "contacts",
             "message_receipts",
             "media_refs",

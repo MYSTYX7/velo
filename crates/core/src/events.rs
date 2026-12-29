@@ -169,6 +169,12 @@ pub enum UiEvent {
         message_id: String,
         votes: Vec<crate::PollVote>,
     },
+    /// How many replies stand under a community announcement now.
+    RepliesChanged {
+        chat_jid: String,
+        message_id: String,
+        count: u32,
+    },
     /// Someone started or stopped composing in a chat.
     ///
     /// The notice expires on its own (see [`crate::PresenceRegistry`]): the

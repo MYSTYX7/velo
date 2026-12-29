@@ -9,7 +9,8 @@
 //! they change rather than mirrored into a second copy that could disagree
 //! with the first.
 
-use gpui::Context;
+use gpui::{AppContext as _, Context, Entity, Window};
+use gpui_component::input::{InputEvent, TextareaState};
 use velo_core::{MediaType, STATUS_BROADCAST_JID, StatusFeed};
 
 use super::WhatsAppApp;
@@ -92,6 +93,15 @@ pub struct StatusPane {
     /// different message — never marked watched, never fetched, with the
     /// previous update's video still playing over it.
     shown: Option<String>,
+}
+
+/// What a phone sends for the heart under an update.
+const STATUS_LIKE: &str = "💚";
+
+/// An answer being written to one author.
+pub(super) struct StatusReply {
+    author: String,
+    input: Entity<TextareaState>,
 }
 
 impl StatusPane {
@@ -410,6 +420,145 @@ impl WhatsAppApp {
         self.run_chat_action(jid, velo_ipc::ChatAction::UnmuteStatus, cx);
     }
 
+    /// Have a box to answer the open author with, empty for each of them.
+    /// Nobody answers their own updates.
+    pub(crate) fn ensure_status_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let feed = self.status_feed();
+        let author = self
+            .status_pane
+            .author()
+            .and_then(|jid| feed.author(jid))
+            .filter(|author| {
+                !feed
+                    .updates_of(author)
+                    .next()
+                    .is_some_and(|update| update.is_from_me)
+            });
+        let Some(author) = author else {
+            self.status_reply = None;
+            return;
+        };
+        if self
+            .status_reply
+            .as_ref()
+            .is_some_and(|reply| reply.author == author.jid)
+        {
+            return;
+        }
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 4)
+                .submit_on_enter(true)
+                .placeholder(crate::tr!(reply_to_name, author.name))
+        });
+        cx.subscribe_in(
+            &input,
+            window,
+            |app, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { shift: false, .. } => app.send_status_reply(window, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        )
+        .detach();
+        self.status_reply = Some(StatusReply {
+            author: author.jid.clone(),
+            input,
+        });
+    }
+
+    pub(crate) fn status_reply_input(&self) -> Option<Entity<TextareaState>> {
+        self.status_reply.as_ref().map(|reply| reply.input.clone())
+    }
+
+    /// Answer the update on screen, in the chat with its author.
+    pub(crate) fn send_status_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(input) = self.status_reply_input() else {
+            return;
+        };
+        let text = input.read(cx).value().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        let feed = self.status_feed();
+        let Some((author, update)) = self.shown_update(&feed) else {
+            return;
+        };
+        let (jid, name) = (author.jid.clone(), author.name.clone());
+        let (preview, kind) = update.quoted_body();
+        let quoted = velo_core::QuotedMessage {
+            message_id: update.id.clone(),
+            sender: update.sender.clone(),
+            sender_name: name.clone(),
+            preview,
+            kind,
+            from_status: true,
+        };
+        let Some(client) = self.client.as_ref().filter(|_| self.can_send()) else {
+            // The words stay in the box.
+            self.notify_user(crate::tr!(ReplyNotSent), super::notices::Tone::Problem, cx);
+            return;
+        };
+        let local_id = Self::next_local_id("local");
+        client.send_message(
+            &jid,
+            &text,
+            local_id.clone(),
+            Some(quoted.clone()),
+            velo_core::OutgoingMentions::default(),
+            None,
+        );
+        self.ensure_chat(&jid);
+        let mut message = velo_core::ChatMessage::new_outgoing(local_id, text);
+        message.quoted = Some(quoted);
+        self.add_message_to_chat(&jid, message, cx);
+        input.update(cx, |input, cx| input.set_value("", window, cx));
+        self.notify_user(
+            crate::tr!(reply_sent_to, name),
+            super::notices::Tone::Info,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Give the update on screen a heart, or take our reaction back.
+    pub(crate) fn like_shown_status(&mut self, cx: &mut Context<Self>) {
+        let feed = self.status_feed();
+        let Some((_, update)) = self.shown_update(&feed) else {
+            return;
+        };
+        if !self.can_send() || self.own_addresses().is_empty() {
+            self.notify_user(
+                crate::tr!(ReactionNotSent),
+                super::notices::Tone::Problem,
+                cx,
+            );
+            return;
+        }
+        // One given on the phone can be another emoji. The button takes back
+        // whatever is there.
+        let send = if self.own_reaction(update).is_empty() {
+            STATUS_LIKE
+        } else {
+            ""
+        };
+        self.send_own_reaction(
+            STATUS_BROADCAST_JID.to_owned(),
+            update.id.clone(),
+            send.to_owned(),
+            None,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Put the photo, video or sound on screen in Downloads.
+    pub(crate) fn save_shown_status(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.shown_status_message_id() {
+            self.save_tile(velo_core::STATUS_BROADCAST_JID, &id, cx);
+        }
+    }
+
     /// Move within the open author's run.
     pub fn step_status(&mut self, forward: bool, cx: &mut Context<Self>) {
         let Some(author) = self.status_pane.author().map(str::to_string) else {
@@ -550,10 +699,16 @@ impl WhatsAppApp {
     /// Split out for the expiry tick, which needs the answer as of the feed
     /// that was on screen — the one this firing is about to invalidate.
     fn shown_status_in(&self, feed: &StatusFeed) -> Option<String> {
-        let author_jid = self.status_pane.author()?;
-        let author = feed.author(author_jid)?;
+        self.shown_update(feed).map(|(_, update)| update.id.clone())
+    }
+
+    fn shown_update<'a>(
+        &self,
+        feed: &'a StatusFeed,
+    ) -> Option<(&'a velo_core::StatusAuthor, &'a velo_core::ChatMessage)> {
+        let author = feed.author(self.status_pane.author()?)?;
         let at = self.status_pane.index_in(author.count());
-        feed.updates_of(author).nth(at).map(|m| m.id.clone())
+        Some((author, feed.updates_of(author).nth(at)?))
     }
 
     /// Mark the update currently on screen as watched.
@@ -747,6 +902,49 @@ impl WhatsAppApp {
     /// app that walk conversations can leave it alone.
     pub fn is_status_jid(jid: &str) -> bool {
         jid == STATUS_BROADCAST_JID
+    }
+}
+
+#[cfg(test)]
+mod answer_tests {
+    use std::sync::Arc;
+
+    use super::*;
+
+    const ANA: &str = "559900000002@s.whatsapp.net";
+
+    /// An answer that cannot leave stays in its box. Our own updates have none.
+    #[gpui::test]
+    fn an_answer_that_could_not_be_sent_stays_in_its_box(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = crate::app::body::tests::connected_app_fixture(cx);
+        app.update_in(&mut cx, |app, window, cx| {
+            let mut chat = velo_core::Chat::new(STATUS_BROADCAST_JID.into());
+            for (id, author) in [("ana", ANA), ("mine", "")] {
+                let mut update = velo_core::ChatMessage::new_incoming(
+                    id.into(),
+                    author.into(),
+                    "At the beach".into(),
+                );
+                update.is_from_me = author.is_empty();
+                chat.messages.push(update);
+            }
+            app.chats = vec![Arc::new(chat)];
+            app.open_status(ANA.into(), cx);
+            app.ensure_status_reply(window, cx);
+            let input = app.status_reply_input().expect("a box for Ana");
+            input.update(cx, |input, cx| input.set_value("Lovely!", window, cx));
+            app.app_state = crate::app::AppState::Offline;
+            app.send_status_reply(window, cx);
+            assert_eq!(input.read(cx).value().as_ref(), "Lovely!");
+            assert!(app.chats.iter().all(|chat| chat.jid != ANA));
+
+            app.open_status(String::new(), cx);
+            app.ensure_status_reply(window, cx);
+            assert!(
+                app.status_reply_input().is_none(),
+                "nobody answers themselves"
+            );
+        });
     }
 }
 

@@ -456,7 +456,8 @@ fn class_of(event: &UiEvent) -> Class {
         | UiEvent::HistoryLoaded { .. }
         | UiEvent::ReceiptReceived { .. }
         | UiEvent::ReactionReceived { .. }
-        | UiEvent::PollVotesChanged { .. } => Class::Recoverable,
+        | UiEvent::PollVotesChanged { .. }
+        | UiEvent::RepliesChanged { .. } => Class::Recoverable,
         UiEvent::ChatPresence { .. } | UiEvent::PresenceUpdated { .. } => Class::Ephemeral,
         // A batch of resolved pictures is control, not data. It is bounded by
         // the chunk the resolver publishes (a handful of small strings), and
@@ -502,6 +503,7 @@ fn needs_recovery(event: &UiEvent) -> bool {
         UiEvent::MessageReceived { .. }
             | UiEvent::ReactionReceived { .. }
             | UiEvent::PollVotesChanged { .. }
+            | UiEvent::RepliesChanged { .. }
             | UiEvent::HistoryLoaded { .. }
     )
 }
@@ -725,6 +727,11 @@ fn event_strings(event: &UiEvent) -> usize {
                 + string_bytes(sender_jid)
                 + sender_name.as_deref().map(string_bytes).unwrap_or_default()
         }
+        UiEvent::RepliesChanged {
+            chat_jid,
+            message_id,
+            ..
+        } => string_bytes(chat_jid) + string_bytes(message_id),
         UiEvent::PollVotesChanged {
             chat_jid,
             message_id,

@@ -54,7 +54,7 @@ A working list, checked against the code and the running app on 19 Nov 2026.
 | Feature | Velo | Notes |
 | --- | --- | --- |
 | Group / contact info, members | ✅ | |
-| **Block / unblock a contact** | ❌ | **P1.** The library supports it |
+| **Block / unblock a contact** | ✅ | In Contact info, for the open chat. A list of everybody blocked ❌ |
 | Report | ❌ | P3 |
 | Create a group, add / remove people, admins | ⚠️ | Members and admins are managed in the group panel; creating a group is missing (P2) |
 | Leave group, invite link | ✅ | |
@@ -67,7 +67,8 @@ A working list, checked against the code and the running app on 19 Nov 2026.
 | Call history with call-back | ✅ | Redesigned today |
 | Silence unknown callers | ❌ | P2 |
 | View Status, with photos | ✅ | Photos fixed today |
-| Post a Status, reply to one | ❌ | P2 |
+| Post a Status | ❌ | P2 |
+| Reply to a Status, like it | ✅ | From the viewer |
 
 ## Settings and desktop
 

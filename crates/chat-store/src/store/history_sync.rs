@@ -37,7 +37,7 @@ pub(super) fn apply_history_sync(
                 return Ok(());
             }
         };
-        apply_history_conversation(conn, device_id, &conv, cs)?;
+        apply_conversation_or_skip(conn, device_id, &conv, cs)?;
     }
     if stream.skipped_conversations() > 0 {
         warn!(
@@ -58,11 +58,56 @@ pub(super) fn apply_history_sync(
     Ok(())
 }
 
+/// Whether a write failed for what was in it, and would fail again however
+/// often it is tried. A lock, a full disk or a broken connection is not that.
+fn refuses_the_data(error: &diesel::result::Error) -> bool {
+    use diesel::result::{DatabaseErrorKind as Kind, Error};
+    matches!(
+        error,
+        Error::DatabaseError(
+            Kind::UniqueViolation
+                | Kind::ForeignKeyViolation
+                | Kind::NotNullViolation
+                | Kind::CheckViolation,
+            _
+        ) | Error::SerializationError(_)
+            | Error::DeserializationError(_)
+            | Error::InvalidCString(_)
+            | Error::NotFound
+    )
+}
+
+/// Take in one conversation, or as much of it as the store accepts.
+///
+/// The writer retries a refused batch, then stops until somebody flushes it.
+/// One message nobody can store would then hold back every other chat of the
+/// history and everything that arrives after it, so it is left out instead.
+fn apply_conversation_or_skip(
+    conn: &mut SqliteConnection,
+    device_id: i32,
+    conv: &wa::Conversation,
+    cs: &mut ChangeSet,
+) -> QueryResult<()> {
+    for one_by_one in [false, true] {
+        let applied = conn
+            .transaction(|conn| apply_history_conversation(conn, device_id, conv, cs, one_by_one));
+        match applied {
+            Err(error) if refuses_the_data(&error) => {
+                warn!("chat-store: a history conversation was refused: {error}");
+            }
+            other => return other,
+        }
+    }
+    Ok(())
+}
+
 fn apply_history_conversation(
     conn: &mut SqliteConnection,
     device_id: i32,
     conv: &wa::Conversation,
     cs: &mut ChangeSet,
+    // Give each message its own savepoint and leave out those refused.
+    one_by_one: bool,
 ) -> QueryResult<()> {
     let chat = &crate::lid::route_chat_key(conn, device_id, conv.id.as_str(), cs)?;
     if super::chat_rows::is_pruned(conn, device_id, chat)? {
@@ -183,11 +228,26 @@ fn apply_history_conversation(
     // inline snapshot at insert time (the parent is not visible yet); the
     // post-pass strips them once everything is in.
     let mut pending_quotes: Vec<PendingQuote> = Vec::new();
-    for hist_msg in &conv.messages {
-        let Some(wmi) = hist_msg.message.as_option() else {
+    let messages = conv.messages.iter().filter_map(|m| m.message.as_option());
+    // Newest first is how these come, so a sealed reply is ahead of the
+    // announcement whose secret opens it.
+    let (sealed, open): (Vec<_>, Vec<_>) = messages.partition(|wmi| is_sealed_reply(wmi));
+    for wmi in open.into_iter().chain(sealed) {
+        if !one_by_one {
+            apply_history_message(conn, device_id, chat, wmi, cs, &mut pending_quotes, false)?;
             continue;
-        };
-        apply_history_message(conn, device_id, chat, wmi, cs, &mut pending_quotes, false)?;
+        }
+        let quotes = pending_quotes.len();
+        let applied = conn.transaction(|conn| {
+            apply_history_message(conn, device_id, chat, wmi, cs, &mut pending_quotes, false)
+        });
+        match applied {
+            Err(error) if refuses_the_data(&error) => {
+                pending_quotes.truncate(quotes);
+                warn!("chat-store: a history message was left out: {error}");
+            }
+            other => other?,
+        }
     }
     strip_pending_quotes(conn, device_id, chat, &pending_quotes)?;
     // A message that came while this device was away can be in here.
@@ -328,6 +388,27 @@ fn apply_history_conversation(
     Ok(())
 }
 
+/// The announcement this history message is a reply to, where it says so
+/// beside its content.
+fn reply_parent(wmi: &wa::WebMessageInfo) -> Option<&str> {
+    wmi.comment_metadata
+        .as_option()?
+        .comment_parent_key
+        .as_option()?
+        .id
+        .as_deref()
+        .filter(|id| !id.is_empty())
+}
+
+/// Whether this one can only be opened once what it answers is stored.
+fn is_sealed_reply(wmi: &wa::WebMessageInfo) -> bool {
+    wmi.message.as_option().is_some_and(|message| {
+        crate::materialize::normalized_message(message)
+            .enc_comment_message
+            .is_set()
+    })
+}
+
 pub(super) fn apply_history_message(
     conn: &mut SqliteConnection,
     device_id: i32,
@@ -388,7 +469,56 @@ pub(super) fn apply_history_message(
     }
 
     if let Some(message) = wmi.message.as_option() {
-        match classify(message) {
+        let op = match (classify(message), reply_parent(wmi)) {
+            // An announcement's reply can also be an ordinary message with
+            // the link beside it.
+            (MessageOp::Store { .. }, Some(parent_id)) => MessageOp::ThreadReply {
+                parent_id: parent_id.to_owned(),
+                body: Box::new(message.clone()),
+            },
+            (op, _) => op,
+        };
+        match op {
+            MessageOp::ThreadReply { parent_id, body } => {
+                super::thread_replies::apply(
+                    conn,
+                    device_id,
+                    chat,
+                    &super::thread_replies::Reply {
+                        id: msg_id,
+                        parent_id: &parent_id,
+                        sender,
+                        from_me,
+                        timestamp_ms: ts_ms,
+                        body: &body,
+                    },
+                    cs,
+                )?;
+            }
+            MessageOp::SealedThreadReply {
+                parent_id,
+                payload,
+                iv,
+            } => {
+                super::thread_replies::apply_sealed(
+                    conn,
+                    device_id,
+                    chat,
+                    &super::thread_replies::Sealed {
+                        payload: &payload,
+                        iv: &iv,
+                    },
+                    &super::thread_replies::Reply {
+                        id: msg_id,
+                        parent_id: &parent_id,
+                        sender,
+                        from_me,
+                        timestamp_ms: ts_ms,
+                        body: message,
+                    },
+                    cs,
+                )?;
+            }
             MessageOp::Store { kind, text } => {
                 if kind == "history_notice"
                     && !super::shared_history::notice_visible(conn, device_id, message, from_me)?

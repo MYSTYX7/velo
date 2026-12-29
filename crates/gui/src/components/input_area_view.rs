@@ -194,6 +194,7 @@ impl From<ReplyDraft> for velo_core::QuotedMessage {
             sender_name: draft.sender_name,
             preview: draft.preview,
             kind: draft.kind,
+            from_status: false,
         }
     }
 }

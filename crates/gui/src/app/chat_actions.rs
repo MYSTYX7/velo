@@ -101,6 +101,7 @@ pub const MUTE_ONE_WEEK: u64 = 7 * 24 * 60 * 60;
 pub(super) enum Irreversible {
     Clear,
     Delete,
+    Block,
     Group {
         actor: String,
         command: velo_core::GroupCommand,
@@ -212,6 +213,15 @@ impl WhatsAppApp {
         }))
     }
 
+    /// Block after asking, or unblock at once.
+    pub(crate) fn toggle_blocked(&mut self, jid: &str, cx: &mut Context<Self>) {
+        match self.blocked.get(jid) {
+            Some(true) => self.run_chat_action(jid.to_owned(), ChatAction::Block(false), cx),
+            Some(false) => self.begin_chat_confirmation(jid, Irreversible::Block, cx),
+            None => {}
+        }
+    }
+
     fn mark_chat_read_from_menu(
         &mut self,
         jid: String,
@@ -315,6 +325,7 @@ impl WhatsAppApp {
         let action = match confirmation.kind {
             Irreversible::Clear => ChatAction::Clear,
             Irreversible::Delete => ChatAction::Delete,
+            Irreversible::Block => ChatAction::Block(true),
             Irreversible::Group { actor, command, .. } => {
                 self.dispatch_group_command(confirmation.jid, actor, command, cx);
                 cx.notify();
@@ -430,6 +441,18 @@ impl WhatsAppApp {
                 self.message_list_cache.borrow_mut().remove(jid);
                 self.notify_user("Chat deleted", notices::Tone::Info, cx);
             }
+            ChatAction::Block(block) => {
+                self.blocked.insert(jid.to_owned(), *block);
+                self.notify_user(
+                    if *block {
+                        crate::tr!(ContactBlocked)
+                    } else {
+                        crate::tr!(ContactUnblocked)
+                    },
+                    notices::Tone::Info,
+                    cx,
+                );
+            }
             other => {
                 if let Some(chat) = self.find_chat_mut(jid) {
                     match other {
@@ -450,6 +473,7 @@ impl WhatsAppApp {
                             chat.last_message = None;
                         }
                         ChatAction::Delete
+                        | ChatAction::Block(_)
                         | ChatAction::ManageMember { .. }
                         | ChatAction::Group { .. } => {}
                     }
@@ -495,6 +519,8 @@ fn chat_action_failed(action: &ChatAction) -> &'static str {
         ChatAction::MarkUnread => "Couldn't mark this chat unread.",
         ChatAction::Clear => "Couldn't clear this chat.",
         ChatAction::Delete => "Couldn't delete this chat.",
+        ChatAction::Block(true) => crate::tr!(BlockFailed),
+        ChatAction::Block(false) => crate::tr!(UnblockFailed),
         ChatAction::ManageMember { .. } => crate::tr!(MembershipUnconfirmed),
         ChatAction::Group { .. } => crate::tr!(GroupOperationFailed),
         ChatAction::UnmuteStatus => "Couldn't unmute this contact's status updates.",
@@ -532,6 +558,11 @@ pub(super) fn render_chat_confirmation(
                 action,
             )
         }
+        Irreversible::Block => (
+            crate::tr!(confirm_block, confirmation.name),
+            crate::tr!(BlockExplained),
+            crate::tr!(Block),
+        ),
         Irreversible::Delete => (
             format!("Delete chat with {}?", confirmation.name),
             if confirmation.is_group {
@@ -788,6 +819,29 @@ mod tests {
                 assert!(app.member_writes.is_empty());
                 assert!(!app.group_members(jid).unwrap().members[1].is_admin);
             })
+        });
+    }
+
+    /// Blocking asks, and is only offered once WhatsApp has said how it is.
+    #[gpui::test]
+    fn blocking_asks_first_and_shows_the_other_way_round(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = fixture(cx);
+        let jid = "peer@example.invalid";
+        cx.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                app.toggle_blocked(jid, cx);
+                assert!(app.chat_confirmation.is_none());
+                app.blocked.insert(jid.into(), false);
+                app.toggle_blocked(jid, cx);
+                let pending = app.chat_confirmation.as_ref().unwrap();
+                assert_eq!(pending.kind, Irreversible::Block);
+                assert!(app.cancel_chat_confirmation(cx));
+                assert_eq!(app.blocked.get(jid), Some(&false));
+                app.apply_chat_action(jid, &ChatAction::Block(true), cx);
+                assert_eq!(app.blocked.get(jid), Some(&true));
+                app.toggle_blocked(jid, cx);
+                assert!(app.chat_confirmation.is_none(), "unblocking does not ask");
+            });
         });
     }
 

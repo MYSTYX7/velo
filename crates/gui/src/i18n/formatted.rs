@@ -22,6 +22,10 @@ formatted_catalog! {
     react_emoji(emoji) => ("React {emoji}", "Reagir com {emoji}");
     vote_for(option) => ("Vote for {option}", "Votar em {option}");
     select_up_to(count) => ("Select up to {count}", "Selecione até {count}");
+    confirm_block(name) => ("Block {name}?", "Bloquear {name}?");
+    reply_to_name(name) => ("Reply to {name}", "Responder a {name}");
+    reply_sent_to(name) => ("Reply sent to {name}", "Resposta enviada a {name}");
+    replies_count(count) => ("{count} replies", "{count} respostas");
     people_voted(count) => ("{count} people voted", "{count} pessoas votaram");
     open_target(target) => ("Open {target}", "Abrir {target}");
     allowed_to(capabilities) => ("Allowed to: {capabilities}", "Permitido: {capabilities}");
