@@ -35,6 +35,7 @@
     <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
     <symbol id="star" viewBox="0 0 24 24"><path d="m12 2 3 6.4 7 1-5 5 1.2 7L12 18l-6.2 3.4 1.2-7-5-5 7-1z"/></symbol>
+    <symbol id="heart" viewBox="0 0 24 24"><path d="M12 20.5C5 15.7 2.5 12.3 2.5 8.7A5.2 5.2 0 0 1 12 5.9a5.2 5.2 0 0 1 9.5 2.8c0 3.6-2.5 7-9.5 11.8Z"/></symbol>
     <symbol id="moon" viewBox="0 0 24 24"><path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/></symbol>
     <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></symbol>
     <symbol id="chat" viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 0 1-12.3 7.6L3 21l1.4-5.2A8.5 8.5 0 1 1 20.5 12ZM8 10h8m-8 4h5"/></symbol>
@@ -46,7 +47,7 @@
   <header class="bar wrap">
     <a class="brand" href="./"><img src="velo-logo.svg" width="40" height="40" alt="">Velo</a>
     <nav aria-label="Main">
-      <a href="#preview">Preview</a><a href="#features">Features</a><a href="#files">Downloads</a><a href="#faq">FAQ</a>
+      <a href="#preview">Preview</a><a href="#features">Features</a><a href="#files">Downloads</a><a href="#faq">FAQ</a><a href="#support">Support</a>
     </nav>
     <div class="tools">
       <button hidden id="theme" class="icon" type="button" aria-label="Switch theme">
@@ -203,10 +204,14 @@
       <div>
         <h2 id="support-heading">Support Velo</h2>
         <p>Velo stays free and open source for everyone. Voluntary sponsorships help fund sync fixes, accessibility improvements and release testing on Windows, Linux and macOS.</p>
-        <p>For ongoing sponsorship, <a href="https://x.com/itsRuchin">message Ruchin on X</a>. Keep payment details private.</p>
+        <div class="thanks">
+          <a class="thanks-open" href="https://justathanks.com/roozinoddy"><svg aria-hidden="true"><use href="#heart"/></svg>Say thanks with card or UPI</a>
+          <p>Choose any amount on Just a Thanks. No account needed.</p>
+        </div>
+        <p>To sponsor Velo another way, <a href="https://x.com/itsRuchin">message Ruchin on X</a>. Keep payment details private.</p>
       </div>
       <div class="support-contact">
-        <h3>Support via UPI</h3>
+        <h3>Or pay by UPI directly</h3>
         <img class="upi-qr" src="velo-upi.png" width="205" height="205" loading="lazy" alt="UPI payment QR for Ruchin Audichya, ruchin24@icici">
         <a class="upi-open" href="upi://pay?pa=ruchin24@icici&amp;pn=Ruchin%20Audichya&amp;tn=Support%20Velo&amp;cu=INR">Open UPI app</a>
         <p>UPI ID <strong class="upi-id">ruchin24@icici</strong></p>

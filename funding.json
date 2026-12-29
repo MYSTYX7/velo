@@ -27,6 +27,12 @@
         "type": "bank",
         "address": "",
         "description": "Indian bank account. Please email me for details."
+      },
+      {
+        "guid": "just-a-thanks",
+        "type": "payment-provider",
+        "address": "https://justathanks.com/roozinoddy",
+        "description": "Card or UPI, for people who want to support Velo in small amounts."
       }
     ],
     "plans": [

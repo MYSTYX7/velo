@@ -148,6 +148,10 @@ details p { margin-bottom: 1.25rem; }
 .support .upi-open { display: inline-block; background: #125339; color: white; padding: .85rem 1.5rem; border-radius: 2rem; text-decoration: none; }
 .support .upi-open:hover { text-decoration: underline; }
 .upi-id { user-select: all; overflow-wrap: anywhere; }
+.thanks { margin-top: 1.7rem; }
+.support .thanks p { margin-top: .7rem; font-size: 1rem; }
+.support > div:first-child .thanks-open { display: inline-flex; align-items: center; justify-content: center; gap: .7rem; min-height: 3.5rem; padding: .85rem 1.6rem; border-radius: 2rem; background: var(--brand); color: #062719; font-weight: 650; text-decoration: none; }
+.support > div:first-child .thanks-open:hover { background: #47e28f; }
 .support > div:first-child a { color: var(--link); text-decoration: underline; }
 footer { border-top: 1px solid var(--line); flex-wrap: wrap; justify-content: space-between; gap: 1.3rem; padding: 2rem 0 3rem; }
 footer div { flex-wrap: wrap; row-gap: .15rem; }
