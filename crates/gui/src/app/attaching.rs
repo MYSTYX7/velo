@@ -607,9 +607,9 @@ impl WhatsAppApp {
 ///
 /// A picture is drawn from the bytes in hand, because they are the picture —
 /// the sender should see what they sent, not a placeholder that resolves into
-/// it a second later. A video and a document have nothing to draw until the
-/// store hands the message back: this side holds no decoder it can run here,
-/// and inventing a poster frame is not something a composer can do.
+/// it a second later. A video gets its picture from [`video_echo`], off the
+/// thread that draws the window. A document has nothing to draw until the
+/// store hands the message back.
 pub(super) fn echo_of(
     file: &crate::platform::picker::Picked,
     kind: OutgoingMedia,
@@ -651,6 +651,33 @@ pub(super) fn echo_of(
     }
 }
 
+/// A video on its way, with its first picture. `None` where that cannot be
+/// read. Whole-file work, for the background executor.
+pub(super) fn video_echo(bytes: &[u8]) -> Option<velo_core::MediaContent> {
+    /// A bubble draws it smaller than this.
+    const EDGE: u32 = 640;
+
+    let picture = velo_video::first_picture(bytes).ok()?;
+    let (width, height) = (picture.width, picture.height);
+    let picture = image::RgbImage::from_raw(width, height, picture.rgb)?;
+    let picture = image::DynamicImage::ImageRgb8(picture);
+    let small = if width.max(height) > EDGE {
+        picture.thumbnail(EDGE, EDGE).to_rgb8()
+    } else {
+        picture.to_rgb8()
+    };
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85)
+        .encode_image(&small)
+        .ok()?;
+    let mut video =
+        velo_core::MediaContent::video(Arc::default(), None).with_size(Some(width), Some(height));
+    // As the larger preview: the message comes back from the store with the
+    // tiny one it was sent with, and that must not replace this.
+    video.adopt_server_preview(Arc::new(jpeg.into_inner()));
+    Some(video)
+}
+
 /// A picture's dimensions, from its header alone.
 ///
 /// The bubble lays the image out before it is decoded, and without these it
@@ -675,7 +702,45 @@ fn image_size(bytes: &[u8]) -> (Option<u32>, Option<u32>) {
 mod tests {
     use velo_core::{MediaType, OutgoingMedia};
 
-    use super::echo_of;
+    /// The sender sees the video they sent, and goes on seeing it once the
+    /// store hands the message back with its tiny picture.
+    #[test]
+    fn a_sent_video_is_drawn_with_its_first_picture() {
+        let mut gif = Vec::new();
+        image::codecs::gif::GifEncoder::new(&mut gif)
+            .encode_frame(image::Frame::new(image::RgbaImage::from_pixel(
+                64,
+                32,
+                image::Rgba([220, 20, 20, 255]),
+            )))
+            .unwrap();
+        let echo = video_echo(&velo_video::gif_to_mp4(&gif).unwrap()).unwrap();
+        assert_eq!(echo.media_type, MediaType::Video);
+        assert_eq!((echo.width, echo.height), (Some(64), Some(32)));
+        assert!(
+            echo.data_is_preview,
+            "a picture of the video, not the video"
+        );
+        let picture = image::load_from_memory(&echo.data).unwrap();
+        assert_eq!((picture.width(), picture.height()), (64, 32));
+
+        let message = |id: &str, media| {
+            velo_core::ChatMessage::new_outgoing_with_media(id.into(), String::new(), media)
+        };
+        let mut chat = velo_core::Chat::new("peer@example.invalid".into());
+        chat.messages.push(message("a", echo.clone()));
+        let mut stored = velo_core::Chat::new("peer@example.invalid".into());
+        let tiny = velo_core::MediaContent::video(std::sync::Arc::new(vec![1]), Some(3));
+        stored.messages.push(message("a", tiny));
+        chat.merge_history(stored);
+        let kept = chat.messages[0].media.as_ref().unwrap();
+        assert_eq!(kept.data, echo.data);
+        assert_eq!(kept.duration_secs, Some(3));
+
+        assert!(video_echo(b"not a video").is_none());
+    }
+
+    use super::{echo_of, video_echo};
     use crate::platform::picker::{Picked, kind_for};
 
     /// Document bytes need no signature; photo echoes must match real bytes.
