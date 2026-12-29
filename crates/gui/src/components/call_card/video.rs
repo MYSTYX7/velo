@@ -51,7 +51,7 @@ pub fn active_video(
                 // Over the pictures rather than between them and the dock:
                 // the dock must not move under the pointer.
                 .children(
-                    super::dock::unheard_notice(call, entity.clone(), app, metrics, cx).map(
+                    super::dock::sound_notice(call, entity.clone(), app, metrics, cx).map(
                         |notice| {
                             div()
                                 .absolute()

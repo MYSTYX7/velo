@@ -18,6 +18,7 @@ use wacore::time::Instant;
 
 use crate::CALL_FRAME_SAMPLES as FRAME_SAMPLES;
 use crate::call_device::{mic_from_device, open_chosen_mic, speaker_from_device};
+use crate::call_trouble::Listener;
 use crate::devices::{call_preferences, candidates, name_of, select};
 
 pub(crate) type Frames = async_channel::Receiver<Vec<i16>>;
@@ -88,6 +89,7 @@ struct Readings {
     speaker: String,
     speaker_fallback: bool,
     speaker_level: Level,
+    listener: Listener,
 }
 
 #[derive(Default)]
@@ -122,7 +124,10 @@ impl Meter {
     }
     fn played(&self, frame: &[i16]) {
         let peak = peak_of(frame);
-        self.with(|r| r.speaker_level.take(peak));
+        self.with(|r| {
+            r.speaker_level.take(peak);
+            r.listener.heard(frame, Instant::now());
+        });
     }
     fn status(&self) -> CallAudioStatus {
         self.with(|r| CallAudioStatus {
@@ -133,6 +138,7 @@ impl Meter {
             unheard_ms: r.unheard_since.map_or(0, |at| {
                 at.elapsed().as_millis().min(u128::from(u32::MAX)) as u32
             }),
+            trouble: r.listener.trouble(Instant::now()),
         })
     }
 }
@@ -181,6 +187,23 @@ pub(crate) fn route(microphone: Opened<Frames>, speaker: Opened<Playback>) -> (F
 pub fn call_audio_status() -> Option<CallAudioStatus> {
     let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
     Some(live.as_ref()?.meter.upgrade()?.status())
+}
+
+/// Nothing has arrived from the other side of the live call for some seconds.
+pub fn nothing_arrives() {
+    listen(Listener::stopped);
+}
+
+/// What the other side of the live call reports lost of our sound, in 256ths.
+pub fn lost_on_the_way(fraction: u8) {
+    listen(|listener| listener.lost(fraction, Instant::now()));
+}
+
+fn listen(tell: impl FnOnce(&mut Listener)) {
+    let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(meter) = live.as_ref().and_then(|live| live.meter.upgrade()) {
+        meter.with(|r| tell(&mut r.listener));
+    }
 }
 
 async fn reopen<T: Send + 'static>(
