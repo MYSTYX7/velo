@@ -109,7 +109,10 @@ pub fn show(message: Message, cx: &mut App) -> bool {
 /// Show that somebody is calling, soon. `false` when that is for Windows to
 /// say.
 pub fn ring(call: Call, cx: &App) -> bool {
-    if !cx.has_global::<Notifications>() || !velo_platform::windows_desktop::may_show_own() {
+    if !crate::labs::tries(crate::labs::Trial::OwnNotifications)
+        || !cx.has_global::<Notifications>()
+        || !velo_platform::windows_desktop::may_show_own()
+    {
         return false;
     }
     cx.spawn(async move |cx| {
