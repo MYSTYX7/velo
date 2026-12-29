@@ -46,6 +46,10 @@ pub use chat_header::{render_chat_header, typing_for_header};
 pub use chat_item::render_chat_item;
 pub use chat_list::{AccountSummary, ChatListProps, ChatListRows, render_chat_list};
 pub use conversation_search::render_conversation_search;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use emoji_art::FONT as EMOJI_FONT;
+#[cfg(all(test, windows))]
+pub(crate) use emoji_grid::every_emoji;
 pub use empty_state::EmptyState;
 pub use icons::ProductIcon;
 pub use input_area_view::{InputAreaEvent, InputAreaView, PickerMedia, ReplyDraft};

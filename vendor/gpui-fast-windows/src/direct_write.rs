@@ -81,6 +81,8 @@ pub(crate) struct DirectWriteState {
     font_to_font_id: HashMap<Font, FontId>,
     font_info_cache: HashMap<usize, FontId>,
     layout_line_scratch: Vec<u16>,
+    /// Velo: see `emoji_fallback`.
+    emoji_fallback: Option<IDWriteFontFallback>,
 }
 
 impl GPUState {
@@ -219,6 +221,7 @@ impl DirectWriteTextSystem {
                 font_to_font_id: HashMap::default(),
                 font_info_cache: HashMap::default(),
                 layout_line_scratch: Vec::new(),
+                emoji_fallback: None,
             }),
         })
     }
@@ -374,7 +377,9 @@ impl DirectWriteState {
                             &components.factory,
                             data.as_ptr().cast(),
                             data.len() as _,
-                            None,
+                            // Velo: these bytes outlive everything. Without
+                            // an owner DirectWrite would copy them.
+                            &components.factory,
                         )?;
                     components.builder.AddFontFile(&font_file)?;
                 },
@@ -394,6 +399,14 @@ impl DirectWriteState {
         let set = unsafe { components.builder.CreateFontSet()? };
         let collection = unsafe { components.factory.CreateFontCollectionFromFontSet(&set)? };
         self.custom_font_collection = collection;
+        // Velo: text goes on without these when they cannot be had.
+        self.emoji_fallback = crate::emoji_fallback::fallback(
+            &components.factory,
+            &self.system_font_collection,
+            &self.custom_font_collection,
+        )
+        .log_err()
+        .flatten();
 
         Ok(())
     }
@@ -631,7 +644,11 @@ impl DirectWriteState {
                         &components.locale,
                     )?
                     .cast()?;
-                if let Some(ref fallbacks) = font_info.fallbacks {
+                if let Some(fallbacks) = font_info
+                    .fallbacks
+                    .as_ref()
+                    .or(self.emoji_fallback.as_ref())
+                {
                     format.SetFontFallback(fallbacks)?;
                 }
 
@@ -841,6 +858,11 @@ impl DirectWriteState {
         components: &DirectWriteComponents,
         params: &RenderGlyphParams,
     ) -> Result<Bounds<DevicePixels>> {
+        if params.is_emoji
+            && let Some(picture) = self.emoji_picture(params)
+        {
+            return Ok(picture.bounds);
+        }
         let glyph_analysis = self.create_glyph_run_analysis(components, params)?;
 
         let texture_type = if params.subpixel_rendering {
@@ -867,6 +889,10 @@ impl DirectWriteState {
         }
     }
 
+    fn emoji_picture(&self, params: &RenderGlyphParams) -> Option<crate::emoji_fallback::Picture> {
+        crate::emoji_fallback::picture(&self.fonts[params.font_id.0].font_face, params)
+    }
+
     fn glyph_for_char(&self, font_id: FontId, ch: char) -> Option<GlyphId> {
         let font_info = &self.fonts[font_id.0];
         let codepoints = ch as u32;
@@ -891,7 +917,9 @@ impl DirectWriteState {
         }
 
         let bitmap_data = if params.is_emoji {
-            if let Ok(color) = self.rasterize_color(components, params, glyph_bounds) {
+            if let Some(picture) = self.emoji_picture(params) {
+                picture.pixels()?
+            } else if let Ok(color) = self.rasterize_color(components, params, glyph_bounds) {
                 color
             } else {
                 let monochrome = self.rasterize_monochrome(components, params, glyph_bounds)?;
