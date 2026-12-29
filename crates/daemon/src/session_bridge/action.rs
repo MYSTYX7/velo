@@ -51,6 +51,12 @@ pub enum Action {
     Typing(velo_ipc::Typing),
     SetOnline(bool),
     Call(CallAction),
+    LoadWrapped {
+        id: RequestId,
+        year: i32,
+        hidden: Vec<String>,
+        answer_to: Outbox,
+    },
     LoadCallHistory {
         id: RequestId,
         refresh: bool,
@@ -381,6 +387,7 @@ impl Action {
                     | Self::MarkAudioPlayed(_)
                     | Self::MarkStatusWatched(_)
                     | Self::LoadMessages { .. }
+                    | Self::LoadWrapped { .. }
                     | Self::LoadCallHistory { refresh: false, .. }
                     | Self::SearchEverywhere { .. }
                     | Self::ListContacts { .. }

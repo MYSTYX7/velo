@@ -103,6 +103,39 @@ impl Bridge {
         reply: tokio::sync::oneshot::Sender<CommandOutcome>,
     ) -> Option<(Action, tokio::sync::oneshot::Sender<CommandOutcome>)> {
         match action {
+            Action::LoadWrapped {
+                id,
+                year,
+                hidden,
+                answer_to,
+            } => {
+                let Some(permit) = self.permit() else {
+                    let _ = reply.send(too_busy());
+                    return None;
+                };
+                let hub = self.hub.clone();
+                let generation = hub.account_generation();
+                let task = client.load_wrapped(year, hidden);
+                velo_session::spawn(async move {
+                    let result = task
+                        .await
+                        .map_err(|error| error.to_string())
+                        .and_then(|result| result)
+                        .and_then(|stats| {
+                            if generation != hub.account_generation() {
+                                return Err("The linked account changed.".into());
+                            }
+                            Ok(Box::new(stats))
+                        });
+                    answer_now(
+                        &answer_to,
+                        answered(id, Ok(DaemonMessage::Wrapped { id, result })),
+                    );
+                    let _ = reply.send(CommandOutcome::Accepted);
+                    drop(permit);
+                });
+                None
+            }
             Action::LoadCallHistory {
                 id,
                 refresh,
@@ -2394,6 +2427,7 @@ impl Bridge {
             Action::MarkAudioPlayed(_)
             | Action::MarkStatusWatched(_)
             | Action::LoadMessages { .. }
+            | Action::LoadWrapped { .. }
             | Action::LoadCallHistory { .. }
             | Action::SearchEverywhere { .. }
             | Action::ChatAction { .. }

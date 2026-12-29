@@ -452,6 +452,7 @@ impl WhatsAppApp {
             || self.cancel_account_confirmation(cx)
             || self.cancel_account_rename(cx)
             || self.cancel_invite_prompt(cx)
+            || self.close_wrapped(cx)
         {
             return;
         }

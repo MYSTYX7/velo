@@ -50,6 +50,9 @@ pub use conversation_search::render_conversation_search;
 pub(crate) use emoji_art::FONT as EMOJI_FONT;
 #[cfg(all(test, windows))]
 pub(crate) use emoji_grid::every_emoji;
+#[cfg(windows)]
+pub(crate) use emoji_art::symbol as emoji_symbol;
+pub(crate) use emoji_art::wrapped_bitmap;
 pub use empty_state::EmptyState;
 pub use icons::ProductIcon;
 pub use input_area_view::{InputAreaEvent, InputAreaView, PickerMedia, ReplyDraft};

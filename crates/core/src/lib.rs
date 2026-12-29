@@ -105,6 +105,9 @@ pub use rich_text::{
 };
 pub use sender_device::SenderDevice;
 pub use status::{StatusAuthor, StatusFeed};
+mod wrapped;
+pub use wrapped::Wrapped;
+
 mod call_history;
 pub use call_history::CallHistoryEntry;
 pub use system_notice::{CallOutcome, CallRecord, SystemNotice, format_duration};

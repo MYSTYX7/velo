@@ -164,6 +164,11 @@ impl<'a> Frames<'a> {
     #[allow(clippy::too_many_lines)]
     pub(super) fn apply(&mut self, message: DaemonMessage) -> ControlFlow<()> {
         match message {
+            DaemonMessage::Wrapped { id, result } => {
+                if let Some(Awaiting::Wrapped(tx)) = take_pending(self.pending, id) {
+                    let _ = tx.send(result);
+                }
+            }
             DaemonMessage::CallHistory { id, result } => {
                 if let Some(Awaiting::CallHistory(tx)) = take_pending(self.pending, id) {
                     let _ = tx.send(result);

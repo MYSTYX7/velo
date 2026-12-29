@@ -345,7 +345,10 @@ use std::path::PathBuf;
 /// reaction back.
 ///
 /// 65 combines these changes with native tray navigation. Reject partial builds.
-pub const PROTOCOL_VERSION: u32 = 65;
+///
+/// 66 adds `LoadWrapped` and its `Wrapped` response, which a v65 daemon cannot
+/// answer, and the tags in a file's caption, which it would drop.
+pub const PROTOCOL_VERSION: u32 = 66;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

@@ -35,6 +35,7 @@ pub(crate) mod retirement;
 mod revoke;
 pub use revoke::set_keep_deleted_probe;
 pub(crate) mod shared_history;
+mod wrapped;
 mod writer;
 
 use std::sync::{Arc, Mutex};

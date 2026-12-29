@@ -481,6 +481,10 @@ pub enum DaemonMessage {
         snapshot: Box<StateSnapshot>,
     },
     /// Device work answered only to the front end that requested it.
+    Wrapped {
+        id: RequestId,
+        result: Result<Box<velo_core::Wrapped>, String>,
+    },
     CallHistory {
         id: RequestId,
         result: Result<Vec<velo_core::CallHistoryEntry>, String>,
@@ -1447,6 +1451,10 @@ pub enum ClientRequest {
     },
     Call(CallAction),
     CallDevices(Box<CallDeviceAction>),
+    LoadWrapped {
+        year: i32,
+        hidden: Vec<String>,
+    },
     LoadCallHistory {
         refresh: bool,
     },

@@ -29,6 +29,8 @@ diesel_migrations = { workspace = true }
 # Legacy vCards can encode names using UTF-8 or a declared legacy charset.
 encoding_rs = "0.8.42"
 log = { workspace = true }
+unicode-properties = "0.1.3"
+unicode-segmentation = "1.13"
 velo-core = { workspace = true }
 # The one executor this crate names, on both targets: `tokio::spawn` inside
 # the session's runtime, the page's own loop in a browser. See `src/spawn.rs`.
