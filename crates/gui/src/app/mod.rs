@@ -448,6 +448,13 @@ pub struct OpenMessageLink {
     pub url: gpui::SharedString,
 }
 
+/// Answer a message of the open group in the chat with its sender.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = message, no_json)]
+pub struct ReplyPrivately {
+    pub id: gpui::SharedString,
+}
+
 /// Send a message that failed again.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = message, no_json)]
@@ -6501,6 +6508,9 @@ impl Render for WhatsAppApp {
             }))
             .on_action(cx.listener(|app, reply: &ReplyToMessage, window, cx| {
                 app.begin_reply(&reply.id, window, cx);
+            }))
+            .on_action(cx.listener(|app, reply: &ReplyPrivately, window, cx| {
+                app.begin_private_reply(&reply.id, window, cx);
             }))
             .on_action(cx.listener(|app, retry: &RetryMessage, window, cx| {
                 app.retry_send(&retry.id, window, cx);

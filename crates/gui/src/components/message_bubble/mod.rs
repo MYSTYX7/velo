@@ -104,6 +104,8 @@ pub struct BubbleProps {
     pub announcements: bool,
     /// Resolved while the list holds the app, so rendering never re-enters it.
     pub quoted_sender_is_self: bool,
+    /// The group a private answer is about.
+    pub quoted_group: Option<SharedString>,
     /// First message of a run by this author, which is what earns the sender
     /// name.
     pub starts_run: bool,
@@ -589,6 +591,7 @@ pub fn render_message_bubble(
                         render_quote(
                             quoted,
                             props.quoted_sender_is_self,
+                            props.quoted_group.clone(),
                             entity.clone(),
                             metrics,
                             cx,
@@ -1250,6 +1253,14 @@ fn message_commands(
         ProductIcon::Reply,
         ReplyToMessage { id: id.clone() },
     )];
+    if jid.ends_with("@g.us") && !message.is_from_me && forwardable {
+        entries.push(MenuEntry::new(
+            Command::ReplyPrivately,
+            crate::tr!(ReplyPrivately),
+            ProductIcon::Reply,
+            crate::app::ReplyPrivately { id: id.clone() },
+        ));
+    }
     // A picture or a file is copied as well as words, and the name says which.
     if can_copy(message, saved) {
         entries.push(MenuEntry::new(
@@ -1772,6 +1783,17 @@ mod tests {
             sorted(&deleted, "peer@example.invalid", false),
             (vec![Reply], vec![RemindMe])
         );
+    }
+
+    #[test]
+    fn only_somebody_elses_message_in_a_group_is_answered_in_private() {
+        let offered = |message: &ChatMessage, jid| {
+            let (_, list) = sorted(message, jid, false);
+            list.contains(&Command::ReplyPrivately)
+        };
+        assert!(offered(&received("hello"), "999000@g.us"));
+        assert!(!offered(&sent("hello"), "999000@g.us"));
+        assert!(!offered(&received("hello"), "peer@example.invalid"));
     }
 
     #[test]

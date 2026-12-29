@@ -471,6 +471,18 @@ impl WhatsAppApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.message_person_about(jid, name, None, window, cx);
+    }
+
+    /// The same, with a message of theirs from elsewhere to answer.
+    pub(super) fn message_person_about(
+        &mut self,
+        jid: String,
+        name: Option<String>,
+        about: Option<ReplyDraft>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.find_chat(&jid).is_none()
             && let Some(client) = self.client.as_ref()
         {
@@ -489,13 +501,13 @@ impl WhatsAppApp {
                     let target = found
                         .filter(|stored| app.find_chat(stored).is_some())
                         .unwrap_or(jid);
-                    app.open_person_chat(target, name, window, cx);
+                    app.open_person_chat(target, name, about, window, cx);
                 });
             })
             .detach();
             return;
         }
-        self.open_person_chat(jid, name, window, cx);
+        self.open_person_chat(jid, name, about, window, cx);
     }
 
     /// [`message_person`](Self::message_person) once the address is settled.
@@ -503,6 +515,7 @@ impl WhatsAppApp {
         &mut self,
         jid: String,
         name: Option<String>,
+        about: Option<ReplyDraft>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -524,6 +537,9 @@ impl WhatsAppApp {
         self.group_panel = None;
         self.contact_info_open = false;
         self.select_chat(jid, ChatOpen::ToCompose, window, cx);
+        if let Some(draft) = about {
+            self.set_reply(draft, window, cx);
+        }
     }
 
     /// Move the picker's highlight by `step` rows, clamped to the list.

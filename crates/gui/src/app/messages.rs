@@ -624,6 +624,7 @@ mod tests {
                         is_group,
                         is_own_number: false,
                         quoted_sender_is_self: false,
+                        quoted_group: None,
                         starts_run: true,
                         picture_place: None,
                         in_sight: Default::default(),
@@ -734,6 +735,7 @@ mod tests {
                     preview: "which?".into(),
                     kind: None,
                     from_status: false,
+                    from_chat: None,
                 })
             },
             |m| m.revoked = true,
@@ -1202,6 +1204,7 @@ mod tests {
             preview: "Lunch?".into(),
             kind: None,
             from_status: false,
+            from_chat: None,
         });
         let mut sticker = said("STICKER", "");
         sticker.2.media = Some(velo_core::MediaContent::sticker(
@@ -1564,6 +1567,7 @@ mod tests {
             preview: long.into(),
             kind: None,
             from_status: false,
+            from_chat: None,
         });
         let mut card = received("CARD", "It is at the front desk.", photo(1600, 1000));
         card.business = Some(BusinessContent {

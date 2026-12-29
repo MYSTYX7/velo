@@ -234,6 +234,7 @@ mod tests {
             preview: "Lunch?".into(),
             kind: None,
             from_status: false,
+            from_chat: None,
         });
         assert!(of_message(&reply).is_none());
 

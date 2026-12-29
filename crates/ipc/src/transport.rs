@@ -361,7 +361,10 @@ use std::path::PathBuf;
 ///
 /// 70 adds `ForwardMessage.source_account`. An older daemon would drop it, and
 /// look for the message in the account it is being sent from.
-pub const PROTOCOL_VERSION: u32 = 70;
+///
+/// 71 adds `QuotedMessage.from_chat`. An older daemon would drop it, and the
+/// answer would point at a message that is not in its chat.
+pub const PROTOCOL_VERSION: u32 = 71;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

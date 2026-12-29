@@ -2695,6 +2695,7 @@ mod tests {
             preview: "a linha citada".into(),
             kind: None,
             from_status: false,
+            from_chat: None,
         };
         // Read back rather than constructed: the download type is spelled in a
         // crate this one does not depend on, and the bytes are the subject
