@@ -726,7 +726,7 @@ pub(super) mod tests {
             return;
         }
         let (mut visual, app) = connected_app_fixture(cx);
-        for language in crate::i18n::Language::ALL {
+        for &language in crate::i18n::Language::ALL {
             for width in [1000.0, 360.0] {
                 // Enough height to measure the complete form without scrolling;
                 // the production pane still scrolls at ordinary window heights.

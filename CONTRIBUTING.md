@@ -5,7 +5,7 @@ Thanks for wanting to help. Velo is a native WhatsApp client for Windows, Linux 
 ## Ways to help
 
 - **Report a bug.** [Open an issue](https://github.com/Ruchin-Audichya/velo/issues/new/choose) with a synthetic example, your operating system, package and reproduction steps.
-- **Help translate the interface.** Start with [localization](docs/localization.md) and check longer strings in a narrow window.
+- **Bring Velo to your language.** It is one file of plain sentences, and you can check it without building Velo. [Here is how](docs/localization.md#add-your-language).
 - **Suggest a feature.** Use the feature request form. Say what problem it solves for you, not only what it should look like.
 - **Pick up an issue.** Anything labelled [`good first issue`](https://github.com/Ruchin-Audichya/velo/labels/good%20first%20issue) is a gentle way in. Comment on it first so two people don't do the same work.
 - **Ask or share ideas** in [Discussions](https://github.com/Ruchin-Audichya/velo/discussions) or on the [Velo Discord](https://discord.gg/BaYD2g4WCP).

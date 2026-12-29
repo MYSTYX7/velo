@@ -1333,7 +1333,7 @@ fn render_language(
             .flex_col()
             .gap(metrics.space_md())
             .child(div().flex().flex_wrap().gap(metrics.space_md()).children(
-                crate::i18n::Language::ALL.into_iter().map(|language| {
+                crate::i18n::Language::ALL.iter().map(|&language| {
                     let entity = entity.clone();
                     Button::new(SharedString::from(format!("language-{}", language.code())))
                         .label(language.name())

@@ -2,16 +2,6 @@
 #[cfg(not(test))]
 use std::sync::atomic::{AtomicU8, Ordering};
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-pub enum Language {
-    #[default]
-    English,
-    Portuguese,
-    /// हिन्दी. Anything not yet translated shows in English.
-    Hindi,
-}
-
 // Each parallel UI fixture owns a different application. Changing the
 // language in one must not change strings midway through another test.
 #[cfg(test)]
@@ -22,46 +12,119 @@ thread_local! {
 #[cfg(not(test))]
 static LANGUAGE: AtomicU8 = AtomicU8::new(Language::English as u8);
 
+/// English and Portuguese are whole and live in `catalog.rs`. Every other
+/// language is one file under `languages/` and one line in the list below.
+/// What a file does not translate is shown in English.
+macro_rules! languages {
+    ($($language:ident($module:ident, $file:literal), $code:literal, $name:literal;)*) => {
+        #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+        #[repr(u8)]
+        pub enum Language {
+            #[default]
+            English,
+            Portuguese,
+            $($language,)*
+        }
+
+        $(#[path = $file] mod $module;)*
+
+        impl Language {
+            pub const ALL: &'static [Self] = &[Self::English, $(Self::$language,)* Self::Portuguese];
+
+            pub fn parse(code: &str) -> Self {
+                match code
+                    .split(['-', '_'])
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+                    .as_str()
+                {
+                    "pt" => Self::Portuguese,
+                    $($code => Self::$language,)*
+                    _ => Self::English,
+                }
+            }
+
+            pub const fn code(self) -> &'static str {
+                match self {
+                    Self::English => "en",
+                    Self::Portuguese => "pt",
+                    $(Self::$language => $code,)*
+                }
+            }
+
+            pub const fn name(self) -> &'static str {
+                match self {
+                    Self::English => "English",
+                    Self::Portuguese => "Português",
+                    $(Self::$language => $name,)*
+                }
+            }
+
+            #[cfg(not(test))]
+            const fn from_stored(stored: u8) -> Self {
+                $(if stored == Self::$language as u8 { return Self::$language; })*
+                if stored == Self::Portuguese as u8 { Self::Portuguese } else { Self::English }
+            }
+
+            /// What this language's own file says for a label.
+            const fn translated(self, message: TextKey) -> Option<&'static str> {
+                match self {
+                    Self::English | Self::Portuguese => None,
+                    $(Self::$language => $module::text(message),)*
+                }
+            }
+
+            /// The same, for a sentence with places to fill in.
+            const fn translated_sentence(self, sentence: Sentence) -> Option<&'static str> {
+                match self {
+                    Self::English | Self::Portuguese => None,
+                    $(Self::$language => $module::sentence(sentence),)*
+                }
+            }
+        }
+    };
+}
+
+/// The labels of one language file.
+macro_rules! translation {
+    ($($key:ident => $text:literal;)*) => {
+        pub(super) const fn text(message: super::TextKey) -> Option<&'static str> {
+            #[allow(unreachable_patterns, reason = "a complete table is allowed too")]
+            match message {
+                $(super::TextKey::$key => Some($text),)*
+                _ => None,
+            }
+        }
+    };
+}
+
+/// The sentences of one language file, with their `{places}` to fill in.
+macro_rules! sentences {
+    ($($key:ident => $text:literal;)*) => {
+        pub(super) const fn sentence(sentence: super::Sentence) -> Option<&'static str> {
+            #[allow(unreachable_patterns, reason = "a complete table is allowed too")]
+            match sentence {
+                $(super::Sentence::$key => Some($text),)*
+                _ => None,
+            }
+        }
+    };
+}
+
+// To add a language, add its line here, by its English name, and its file.
+languages! {
+    Hindi(hindi, "languages/hindi.rs"), "hi", "हिन्दी";
+}
+
 impl Language {
-    pub const ALL: [Self; 3] = [Self::English, Self::Hindi, Self::Portuguese];
-    pub fn parse(code: &str) -> Self {
-        match code
-            .split(['-', '_'])
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "pt" => Self::Portuguese,
-            "hi" => Self::Hindi,
-            _ => Self::English,
-        }
-    }
-    pub const fn code(self) -> &'static str {
-        match self {
-            Self::English => "en",
-            Self::Portuguese => "pt",
-            Self::Hindi => "hi",
-        }
-    }
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::English => "English",
-            Self::Portuguese => "Português",
-            Self::Hindi => "हिन्दी",
-        }
-    }
     pub fn current() -> Self {
         #[cfg(test)]
         {
             TEST_LANGUAGE.get()
         }
         #[cfg(not(test))]
-        match LANGUAGE.load(Ordering::Relaxed) {
-            1 => Self::Portuguese,
-            2 => Self::Hindi,
-            _ => Self::English,
-        }
+        Self::from_stored(LANGUAGE.load(Ordering::Relaxed))
     }
     pub fn activate(self) {
         #[cfg(test)]
@@ -81,7 +144,7 @@ macro_rules! catalog {
                 match self {
                     Self::English => match message { $(TextKey::$key => $en,)* },
                     Self::Portuguese => match message { $(TextKey::$key => $pt,)* },
-                    Self::Hindi => match hindi(message) {
+                    _ => match self.translated(message) {
                         Some(text) => text,
                         None => match message { $(TextKey::$key => $en,)* },
                     },
@@ -91,10 +154,22 @@ macro_rules! catalog {
         #[cfg(test)]
         #[test]
         fn every_message_has_a_translation() {
-            for language in Language::ALL {
+            for &language in Language::ALL {
                 for message in [$(TextKey::$key,)*] {
                     assert!(!language.text(message).is_empty(), "{language:?} {message:?}");
                 }
+            }
+        }
+        /// What each language file still shows in English, ready to paste.
+        #[cfg(test)]
+        #[test]
+        #[ignore = "a list for translators, not a check"]
+        fn untranslated_labels() {
+            for &language in Language::ALL.iter().filter(|l| l.code() != "en" && l.code() != "pt") {
+                println!("{} ({}):", language.name(), language.code());
+                $(if language.translated(TextKey::$key).is_none() {
+                    println!("    {} => {:?};", stringify!($key), $en);
+                })*
             }
         }
     }
@@ -102,33 +177,39 @@ macro_rules! catalog {
 
 include!("catalog.rs");
 
-/// A partial table: what is listed is Hindi, everything else falls back to
-/// English. See `hindi.rs`.
-macro_rules! hindi_catalog {
-    ($($key:ident => $hi:literal;)*) => {
-        const fn hindi(message: TextKey) -> Option<&'static str> {
-            #[allow(unreachable_patterns, reason = "a complete table is allowed too")]
-            match message {
-                $(TextKey::$key => Some($hi),)*
-                _ => None,
+/// Put the values in their `{places}`. One pass, so a value that has braces
+/// of its own is left as it is.
+fn fill(sentence: &str, values: &[(&str, &dyn std::fmt::Display)]) -> String {
+    use std::fmt::Write as _;
+    let mut filled = String::with_capacity(sentence.len() + 16);
+    let mut rest = sentence;
+    while let Some((before, after)) = rest.split_once('{') {
+        filled.push_str(before);
+        let value = after
+            .split_once('}')
+            .and_then(|(name, after)| Some((values.iter().find(|(n, _)| *n == name)?.1, after)));
+        rest = match value {
+            Some((value, after)) => {
+                let _ = write!(filled, "{value}");
+                after
             }
-        }
+            None => {
+                filled.push('{');
+                after
+            }
+        };
     }
-}
-
-include!("hindi.rs");
-
-macro_rules! hindi_format {
-    ($en:literal,$hi:literal) => {
-        $hi
-    };
-    ($en:literal) => {
-        $en
-    };
+    filled.push_str(rest);
+    filled
 }
 
 macro_rules! formatted_catalog {
-    ($($key:ident($($arg:ident),*) => ($en:literal, $pt:literal $(, $hi:literal)?);)*) => {
+    ($($key:ident($($arg:ident),*) => ($en:literal, $pt:literal);)*) => {
+        /// A sentence with places to fill in, by the name of its method.
+        #[derive(Debug, Clone, Copy)]
+        #[allow(non_camel_case_types, dead_code, reason = "named after the methods")]
+        enum Sentence { $($key,)* }
+
         #[cfg_attr(
             not(windows),
             allow(dead_code, reason = "the notification Velo draws itself is only on Windows")
@@ -138,17 +219,32 @@ macro_rules! formatted_catalog {
                 match self {
                     Self::English => format!($en, $($arg = $arg),*),
                     Self::Portuguese => format!($pt, $($arg = $arg),*),
-                    Self::Hindi => format!(hindi_format!($en $(,$hi)?), $($arg = $arg),*),
+                    _ => match self.translated_sentence(Sentence::$key) {
+                        Some(sentence) => fill(sentence, &[$((stringify!($arg), &$arg)),*]),
+                        None => format!($en, $($arg = $arg),*),
+                    },
                 }
             })*
         }
         #[cfg(test)]
         #[test]
         fn formatted_messages_preserve_each_named_argument() {
-            for language in Language::ALL {
+            for &language in Language::ALL {
                 $(let value = language.$key($(stringify!($arg)),*);
                   $(assert!(value.contains(stringify!($arg)), "{language:?}: {value}");)*
+                  assert!(!value.contains(['{', '}']), "{language:?} names a place that is not there: {value}");
                 )*
+            }
+        }
+        #[cfg(test)]
+        #[test]
+        #[ignore = "a list for translators, not a check"]
+        fn untranslated_sentences() {
+            for &language in Language::ALL.iter().filter(|l| l.code() != "en" && l.code() != "pt") {
+                println!("{} ({}):", language.name(), language.code());
+                $(if language.translated_sentence(Sentence::$key).is_none() {
+                    println!("    {} => {:?};", stringify!($key), $en);
+                })*
             }
         }
     }
@@ -169,7 +265,7 @@ mod tests {
         for tag in ["pt", "pt-BR", "pt-PT", "PT_br"] {
             assert_eq!(Language::parse(tag), Language::Portuguese, "{tag}");
         }
-        for language in Language::ALL {
+        for &language in Language::ALL {
             assert_eq!(Language::parse(language.code()), language);
         }
     }
@@ -207,5 +303,8 @@ mod tests {
         assert_eq!(Language::Portuguese.match_count(2, 5), "2 de 5");
         assert_eq!(Language::Portuguese.to_chat("Ana"), "Para Ana");
         assert_eq!(Language::Portuguese.files(0), "0 arquivos");
+        assert_eq!(Language::Hindi.to_chat(name), format!("{name} को"));
+        // Not translated yet, so in English.
+        assert_eq!(Language::Hindi.on_call_with("Ana"), "On call with Ana");
     }
 }
