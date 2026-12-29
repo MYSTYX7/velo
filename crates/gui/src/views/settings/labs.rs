@@ -841,6 +841,7 @@ fn trial_text(trial: Trial) -> (&'static str, &'static str) {
         Trial::StatusReplies => (crate::tr!(TrialStatus), crate::tr!(TrialStatusHint)),
         Trial::Block => (crate::tr!(TrialBlock), crate::tr!(TrialBlockHint)),
         Trial::OwnNotifications => (crate::tr!(TrialNotices), crate::tr!(TrialNoticesHint)),
+        Trial::MessageCards => (crate::tr!(TrialCards), crate::tr!(TrialCardsHint)),
     }
 }
 
