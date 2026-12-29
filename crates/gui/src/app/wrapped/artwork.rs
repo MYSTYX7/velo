@@ -23,6 +23,12 @@ fn number(value: u64) -> String {
     out
 }
 
+/// "1 use", "2 uses".
+fn counted(value: u64, one: &str) -> String {
+    let plural = if value == 1 { "" } else { "s" };
+    format!("{} {one}{plural}", number(value))
+}
+
 fn label(name: &str) -> String {
     let clean = name.chars().filter(|c| !c.is_control());
     let mut result: String = clean.take(17).collect();
@@ -54,21 +60,75 @@ fn personality(stats: &Wrapped) -> (&'static str, String) {
     (title, format!("Most active at {clock} {period}"))
 }
 
+/// The size at which `value` fits across a card.
+fn fitting(size: usize, value: &str) -> usize {
+    // An escaped `&` is drawn as one character.
+    let entities = value.matches("&amp;").count() * 4
+        + (value.matches("&lt;").count() + value.matches("&gt;").count()) * 3;
+    size.min(570 / (value.chars().count() - entities).max(1))
+}
+
+/// How wide `value` is drawn.
+fn advance(options: &usvg::Options<'_>, size: usize, value: &str) -> f32 {
+    let mut card = Card::blank("#000");
+    card.text(200, 100, size, "#000", value);
+    card.0.push_str("</g></svg>");
+    let Ok(tree) = usvg::Tree::from_str(&card.0, options) else {
+        return 0.0;
+    };
+    let mut nodes: Vec<_> = tree.root().children().iter().collect();
+    while let Some(node) = nodes.pop() {
+        match node {
+            usvg::Node::Text(text) => return text.bounding_box().width(),
+            usvg::Node::Group(group) => nodes.extend(group.children()),
+            _ => {}
+        }
+    }
+    0.0
+}
+
+/// Every font of the computer, those nearest to the cards' own first: the
+/// first that has a letter draws it, and that could be a hairline.
+#[cfg(not(target_family = "wasm"))]
+fn load_system_fonts(fonts: &mut usvg::fontdb::Database) {
+    fonts.load_system_fonts();
+    let mut faces: Vec<_> = fonts.faces().cloned().collect();
+    faces.sort_by_key(|face| {
+        let family = |word| face.families.iter().any(|(name, _)| name.contains(word));
+        (
+            // These have a box or a bitmap for every letter there is.
+            family("LastResort") || family("Unifont"),
+            face.style != usvg::fontdb::Style::Normal,
+            face.weight.0.abs_diff(600),
+            face.monospaced || family("Serif"),
+        )
+    });
+    let mut sorted = usvg::fontdb::Database::new();
+    for face in faces {
+        sorted.push_face_info(face);
+    }
+    *fonts = sorted;
+}
+
 struct Card(String);
 
 impl Card {
-    fn new(index: usize, color: &str, ink: &str) -> Self {
-        let mut card = Self(format!(
+    fn blank(color: &str) -> Self {
+        Self(format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="800" height="1200" viewBox="0 0 400 600">
             <rect width="400" height="600" rx="18" fill="{color}"/>
-            <g font-family="IBM Plex Sans" font-weight="600" fill="{ink}">"#
-        ));
+            <g font-family="IBM Plex Sans" font-weight="600">"#
+        ))
+    }
+
+    fn new(index: usize, color: &str, ink: &str) -> Self {
+        let mut card = Self::blank(color);
         for i in 0..8 {
             let alpha = if i <= index { "1" } else { ".22" };
             let x = 20 + 46 * i;
             let _ = write!(
                 card.0,
-                r#"<rect x="{x}" y="16" width="38" height="4" rx="2" opacity="{alpha}"/>"#
+                r#"<rect x="{x}" y="16" width="38" height="4" rx="2" fill="{ink}" opacity="{alpha}"/>"#
             );
         }
         card.text(90, 48, 17, ink, "VELO WRAPPED");
@@ -76,7 +136,7 @@ impl Card {
         card
     }
 
-    fn text(&mut self, x: usize, y: usize, size: usize, color: &str, value: &str) {
+    fn text(&mut self, x: impl std::fmt::Display, y: usize, size: usize, color: &str, value: &str) {
         let _ = write!(
             self.0,
             r#"<text x="{x}" y="{y}" font-size="{size}" text-anchor="middle" fill="{color}">{value}</text>"#
@@ -84,8 +144,37 @@ impl Card {
     }
 
     fn center(&mut self, y: usize, size: usize, color: &str, value: &str) {
-        let width = value.chars().count().max(1);
-        self.text(200, y, size.min(570 / width), color, value);
+        self.text(200, y, fitting(size, value), color, value);
+    }
+
+    /// Text around `x` that may hold a person's name in any script.
+    ///
+    /// The drawing library takes the script of a whole line from its first
+    /// letter, so Hindi after a Latin word loses its joined letters and has
+    /// its vowels in the wrong place. Those Latin words are drawn on their own.
+    fn name(
+        &mut self,
+        options: &usvg::Options<'_>,
+        (x, y): (usize, usize),
+        size: usize,
+        color: &str,
+        value: &str,
+    ) {
+        let latin: usize = value
+            .split_inclusive(' ')
+            .take_while(|word| word.is_ascii())
+            .map(str::len)
+            .sum();
+        let (first, rest) = value.split_at(latin);
+        let first = first.trim_end();
+        if first.is_empty() || rest.is_empty() {
+            return self.text(x, y, size, color, value);
+        }
+        let (left, right) = (advance(options, size, first), advance(options, size, rest));
+        let gap = size as f32 * 0.25;
+        let start = x as f32 - (left + gap + right) / 2.0;
+        self.text(start + left / 2.0, y, size, color, first);
+        self.text(start + left + gap + right / 2.0, y, size, color, rest);
     }
 
     fn path(&mut self, color: &str, d: &str) {
@@ -144,7 +233,7 @@ fn calendar(stats: &Wrapped) -> Card {
     }
     let days = stats.days.iter().filter(|&&n| n > 0).count();
     c.pill(520, PAPER);
-    c.center(560, 32, INK, &format!("{days} active days"));
+    c.center(560, 32, INK, &counted(days as u64, "active day"));
     c
 }
 
@@ -171,7 +260,7 @@ fn favorite(stats: &Wrapped) -> Card {
             c.center(370, 96, INK, &label(glyph));
         }
         c.pill(462, PAPER);
-        c.center(505, 42, INK, &format!("{} uses", number(*count)));
+        c.center(505, 42, INK, &counted(*count, "use"));
     } else {
         c.center(355, 30, INK, "No emoji sent yet");
     }
@@ -210,10 +299,9 @@ fn recap(stats: &Wrapped) -> Card {
     let mut c = Card::new(7, LILAC, INK);
     c.ribbon(INK, "M-12 132C90 16 148 202 206 106S326 156 415 81");
     c.center(224, 68, INK, &format!("My {}", stats.year));
-    let count = number(stats.sent + stats.received);
     let days = stats.streak.as_ref().map_or(0, |pair| pair.1);
     for (y, value) in [
-        (266, format!("{count} messages")),
+        (266, counted(stats.sent + stats.received, "message")),
         (344, format!("{days}-day streak")),
         (422, personality(stats).0.to_owned()),
     ] {
@@ -236,13 +324,18 @@ pub(super) fn render(stats: &Wrapped) -> Option<Vec<Vec<u8>>> {
     options.fontdb_mut().load_font_data(font.to_vec());
     #[cfg(not(target_family = "wasm"))]
     if needs_fallback(stats) {
-        options.fontdb_mut().load_system_fonts();
+        load_system_fonts(options.fontdb_mut());
     }
     let mut intro = Card::new(0, "#231863", PAPER);
     intro.ribbon(LILAC, "M-9 165C115 20 288 210 241 149S361 86 411 135");
     intro.ribbon(MINT, "M-9 110Q93 171 187 126T416 166");
     intro.center(284, 92, PAPER, &number(stats.sent + stats.received));
-    intro.center(340, 60, PAPER, "messages");
+    let messages = if stats.sent + stats.received == 1 {
+        "message"
+    } else {
+        "messages"
+    };
+    intro.center(340, 60, PAPER, messages);
     intro.center(407, 30, MINT, &format!("{} sent", number(stats.sent)));
     intro.center(
         451,
@@ -259,7 +352,7 @@ pub(super) fn render(stats: &Wrapped) -> Option<Vec<Vec<u8>>> {
         let y = 183 + i * 74;
         top.pill(y, INK);
         top.text(50, y + 37, 21, MINT, &(i + 1).to_string());
-        top.text(164, y + 37, 18, PAPER, &label(name));
+        top.name(&options, (164, y + 37), 18, PAPER, &label(name));
         top.text(317, y + 37, 18, MINT, &number(*count));
     }
     top.ribbon(
@@ -280,7 +373,8 @@ pub(super) fn render(stats: &Wrapped) -> Option<Vec<Vec<u8>>> {
         streak.center(292, 88, INK, &days.to_string());
         streak.center(345, 52, INK, if *days == 1 { "day" } else { "days" });
         streak.center(474, 39, INK, "Longest streak");
-        streak.center(526, 31, INK, &format!("with {}", label(name)));
+        let with = format!("with {}", label(name));
+        streak.name(&options, (200, 526), fitting(31, &with), INK, &with);
     }
 
     let mut busy = Card::new(4, "#164ccd", PAPER);
@@ -337,6 +431,47 @@ mod tests {
         assert_eq!(season(2026, 12, 24), Some(2026));
         assert_eq!(season(2027, 1, 7), Some(2026));
         assert_eq!(season(2027, 1, 8), None);
+    }
+
+    /// Hindi is written with marks that sit beside their letter, and drawing
+    /// them on top of each other made names unreadable. Says nothing on a
+    /// computer without a font for it.
+    #[test]
+    fn letters_of_one_syllable_do_not_lie_on_top_of_each_other() {
+        let width = |text: &str| {
+            let mut options = usvg::Options::default();
+            options.fontdb_mut().load_system_fonts();
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="60"><text y="40" font-size="30">{text}</text></svg>"#
+            );
+            let tree = usvg::Tree::from_str(&svg, &options).unwrap();
+            tree.root().abs_bounding_box().width()
+        };
+        let (syllable, letter) = (width("रि"), width("र"));
+        if letter > 1.0 {
+            assert!(syllable > letter * 1.2, "{syllable} beside {letter}");
+        }
+    }
+
+    /// "with सिंह" was drawn as "with संहि".
+    #[test]
+    fn a_hindi_name_after_latin_words_keeps_its_letters_in_order() {
+        let options = usvg::Options::default();
+        let mut card = Card::blank(PAPER);
+        card.name(&options, (200, 40), 30, INK, "with Raj सिंह & Co");
+        assert!(card.0.contains(">with Raj</text>"));
+        assert!(card.0.contains(">सिंह & Co</text>"));
+        for whole in ["with Raj", "सिंह Raj"] {
+            let mut card = Card::blank(PAPER);
+            card.name(&options, (200, 40), 30, INK, whole);
+            assert!(card.0.contains(&format!(">{whole}</text>")));
+        }
+    }
+
+    #[test]
+    fn one_of_something_is_not_plural() {
+        assert_eq!(counted(1, "use"), "1 use");
+        assert_eq!(counted(1200, "active day"), "1,200 active days");
     }
 
     #[test]
