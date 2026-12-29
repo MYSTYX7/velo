@@ -16,6 +16,7 @@ Every release, newest first. The full notes, with downloads, are on the
 - Replies to a community's announcement stay under it. A post with replies has a button with their number, which opens a panel to read them. A tagged group shows its name. (#37)
 - Save the photo, video or sound of a status while you watch it. A reply that answers a status says so. (#44)
 - Velo no longer gets stuck on "Can't reach WhatsApp" after you scan the QR code. A large first sync could restart the connection again and again. Contacts beyond the first few hundred in that sync are no longer missed either. Thanks to @MYSTYX7 for finding the cause. (#132)
+- On Windows, the desktop shortcut appears when OneDrive or a policy keeps your desktop in another folder. Thanks to @MYSTYX7 for the report.
 - A message in the phone's history that cannot be stored is left out. Before, one of them could stop everything after it from being saved. Reported cases of messages not syncing may have had this cause. (#38)
 - Files show their first page, and files sent together share a block. Pictures and files you add wait at the message box, where each picture can be turned and cropped, and a tall one stays inside its tile. Videos open large, with controls, and a video you send carries its first picture. Thanks to @wachi35676. (#104, #115, #116, #121, #131)
 - React with any emoji, and choose the quick reactions. Type `:` and a name to find an emoji. The newest emoji are no longer empty boxes on Windows. Thanks to @wachi35676. (#95, #114, #119)
