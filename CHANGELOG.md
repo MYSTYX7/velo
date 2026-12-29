@@ -3,6 +3,23 @@
 Every release, newest first. The full notes, with downloads, are on the
 [releases page](https://github.com/Ruchin-Audichya/velo/releases).
 
+## Next version · not released yet
+
+- Calls keep their sound on a weak connection. When WhatsApp lowers the sound quality to save data, Velo could not play what arrived, so the voice cut out. In a test with that kind of sound, all of it was silent before and none of it is now. A lost piece of a video call is repaired where it can be. Thanks to @wachi35676. (#142)
+- Velo says so when a call has trouble: nothing arrives, their sound comes in pieces, or yours is lost on the way. Thanks to @wachi35676. (#133)
+- Video calls show a bigger picture that reaches the edges. Your own picture is larger and mirrored on your screen only. Click it to swap the two, and double-click the call to fill the window. Velo says when their camera is off or their video has stopped.
+- A call you place says "calling" until their phone rings, and you hear a soft tone while it does. Thanks to @wachi35676. (#130)
+- With Velo's own notifications on Windows, a Velo Labs switch, a call has a card with the caller's picture. You can answer, decline or send a message from it. Thanks to @wachi35676. (#134)
+- Those notifications also come for your other accounts, and a reply goes out from the right one. Thanks to @wachi35676. (#128)
+- Answer a group's message in private, from its menu. The quote says which group it is from. Thanks to @wachi35676. (#149)
+- Forward by picking the pictures of your chats, and from any of your accounts. Thanks to @wachi35676. (#148)
+- While Velo is in front, new messages from other chats can wait as cards at the top right. Turn it on in Settings → Velo Labs. Thanks to @wachi35676. (#137)
+- The chat filters are icons in one line. Thanks to @wachi35676. (#144)
+- Velo Wrapped writes Hindi names properly. Letters lay on top of each other or came in the wrong order. Thanks again to @yugdabgar21, who made Wrapped.
+- Velo is built on GPUI Kit 1.2.0. Thanks to @EggFine. (#135)
+- Adding a language takes one file. (#126)
+- Update the window and the background service together. The IPC protocol is now version 71.
+
 ## [1.8.1](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.8.1) · 29 December 2026 UTC
 
 - New features that few real accounts have tried are in Settings → Velo Labs, under "New in 1.8.1". They are off until you turn on Labs and the feature:

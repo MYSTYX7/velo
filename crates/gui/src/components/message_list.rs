@@ -682,7 +682,9 @@ fn render_row(
                 quoted_group: msg
                     .quoted
                     .as_ref()
-                    .and_then(|quote| app.find_chat(quote.from_chat.as_deref()?))
+                    .and_then(|quote| quote.from_chat.as_deref())
+                    .filter(|group| *group != chat_jid.as_str())
+                    .and_then(|group| app.find_chat(group))
                     .map(|chat| chat.name.clone().into()),
                 quoted_sender_is_self: msg
                     .quoted
