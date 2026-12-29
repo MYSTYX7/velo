@@ -349,7 +349,7 @@ impl VideoPlayer {
             );
         }
         if self.poster.is_none() {
-            self.poster = Some(super::geometry::poster(&frame.image));
+            self.poster = Some(super::poster::poster(&frame.image));
         }
         self.current_frame = Some(Arc::clone(&frame.image));
         self.current_timestamp = frame.timestamp;

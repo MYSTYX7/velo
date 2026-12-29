@@ -141,10 +141,25 @@ fn a_reaction_and_a_right_click_reach_the_file_they_are_on(cx: &mut gpui::TestAp
         .expect("the reaction");
     assert!(tile.contains(&chip.origin) && tile.contains(&chip.bottom_right()));
     assert!(tile.right() - chip.right() < tile.size.width * 0.1);
-    files.click(chip.center());
-    let from = files.update(|app, _, _| app.chats[0].messages[1].reactions["👍"].len());
-    assert_eq!(from, 2, "ours is beside Ana's");
-    assert_eq!((files.reactions(0), files.reactions(2)), (0, 0));
+    // Ours is drawn once a daemon can be asked, and a session that only
+    // records exists on Linux alone.
+    #[cfg(target_os = "linux")]
+    {
+        let path =
+            std::env::temp_dir().join(format!("velo-file-tiles-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let endpoint = velo_ipc::Endpoint::connect_at(&path).unwrap();
+        let (_peer, _) = listener.accept().unwrap();
+        files.update(|app, _, _| {
+            app.client = Some(crate::session::Session::recording_test_session(endpoint));
+        });
+        let _ = std::fs::remove_file(&path);
+        files.click(chip.center());
+        let from = files.update(|app, _, _| app.chats[0].messages[1].reactions["👍"].len());
+        assert_eq!(from, 2, "ours is beside Ana's");
+        assert_eq!((files.reactions(0), files.reactions(2)), (0, 0));
+    }
 
     for ix in [2, 0, 1] {
         let at = files.tile(ix).center();

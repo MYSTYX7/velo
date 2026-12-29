@@ -28,6 +28,7 @@ mod demux;
 /// What every decoded picture obeys, whichever decoder produced it.
 mod geometry;
 mod player;
+mod poster;
 mod recovery;
 #[cfg_attr(target_family = "wasm", allow(dead_code, reason = "no decoder here"))]
 mod sps;
