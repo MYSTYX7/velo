@@ -118,15 +118,15 @@ Would you use Velo in your own language? [Add a translation](docs/localization.m
 
 ## Performance
 
-**168 MB. That’s Velo, freshly opened, on my own laptop.** I built Velo because my chat app was eating my memory, so I measured both.
+**226 MB for Velo. 757 MB for WhatsApp Desktop. Same laptop: mine.** I built Velo because my chat app was eating my memory, so I measured both.
 
 | Private memory on Windows, all processes | |
 | --- | ---: |
-| WhatsApp Desktop, in the background | 754 MB |
-| Velo 1.8, in the background after an hour | **236 MB** |
-| Velo 1.8, window just opened | **168 MB** |
+| WhatsApp Desktop, in the background | 757 MB |
+| Velo 1.8.1, in the background after an hour and a half | **226 MB** |
+| Velo 1.8.0, window just opened | **168 MB** |
 
-Even after an hour, that is under a third of WhatsApp Desktop. And I’m not done: making Velo lighter still is next.
+Even after an hour and a half, that is under a third of WhatsApp Desktop. And I’m not done: making Velo lighter still is next.
 
 Median of ten samples each, 29 December 2026. Everyday use, not a controlled test, so yours will vary. Voice typing was not in use: its model loads while you speak and leaves memory when you stop. [How I measured it, the limits and more tests](docs/benchmarks.md)
 

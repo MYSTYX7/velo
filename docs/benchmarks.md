@@ -2,29 +2,31 @@
 
 Windows 11 Home build 26300, Core i5-11300H (8 logical processors), 16 GB RAM, x64 MSVC Rust 1.100.0. Measurements use synthetic inputs, except the comparison with WhatsApp Desktop. A MiB is 1,048,576 bytes.
 
-## Velo 1.8.0 and WhatsApp Desktop
+## Velo 1.8 and WhatsApp Desktop
 
-Both apps running with a linked account and real history on the same laptop, on 29 December 2026. These replace the figures published for Velo 1.2 (about 136 MB against 1,053 MB). In both readings Velo used less than a third of WhatsApp Desktop's private memory.
+Both apps running with a linked account and real history on the same laptop, on 29 December 2026. These replace the figures published for Velo 1.2 (about 136 MB against 1,053 MB). In all three readings Velo used less than a third of WhatsApp Desktop's private memory.
 
-| Reading | Velo 1.8.0 | WhatsApp 2.2649.103.0 | Velo's share |
+| Reading | Velo | WhatsApp 2.2649.103.0 | Velo's share |
 | --- | ---: | ---: | ---: |
-| 1. Both in the background, after longer use | 236.2 MB, 2 processes | 754.2 MB, 7 processes | 31% |
-| 2. Both windows open, Velo's window restarted | 168.4 MB, 2 processes | 797.1 MB, 8 to 9 processes | 21% |
+| 1. Velo 1.8.0. Both in the background, after longer use | 236.2 MB, 2 processes | 754.2 MB, 7 processes | 31% |
+| 2. Velo 1.8.0. Both windows open, Velo's window restarted | 168.4 MB, 2 processes | 797.1 MB, 8 to 9 processes | 21% |
+| 3. Velo 1.8.1. Both in the background, after longer use | 225.8 MB, 2 processes | 757.1 MB, 8 to 10 processes | 30% |
 
-Each figure is the median of 10 samples, 30 seconds apart, of private bytes summed over the app and all its child processes. MB is 1,000,000 bytes. Samples ranged from 235.7 to 236.5 MB and 753.9 to 755.1 MB in the first reading, and from 167.3 to 171.6 MB and 795.7 to 864.1 MB in the second.
+Each figure is the median of 10 samples, 30 seconds apart, of private bytes summed over the app and all its child processes. MB is 1,000,000 bytes. Samples ranged from 235.7 to 236.5 MB and 753.9 to 755.1 MB in the first reading, from 167.3 to 171.6 MB and 795.7 to 864.1 MB in the second, and from 225.3 to 229.3 MB and 757.0 to 872.6 MB in the third.
 
-| Velo process | Reading 1 | Reading 2 |
-| --- | ---: | ---: |
-| Window (velo.exe) | 193.6 MB | 124.6 MB |
-| Background service (velod.exe) | 42.7 MB | 44.0 MB |
+| Velo process | Reading 1 | Reading 2 | Reading 3 |
+| --- | ---: | ---: | ---: |
+| Window (velo.exe) | 193.6 MB | 124.6 MB | 197.5 MB |
+| Background service (velod.exe) | 42.7 MB | 44.0 MB | 28.2 MB |
 
 **Read these with care.**
 
-- Neither reading is a controlled test. The second flatters Velo: its window had been open for 6 minutes, while WhatsApp had been running for over 8 hours. WhatsApp was not measured freshly opened. Use the first for comparisons. There, Velo's window had been open for 65 minutes and its service for over a day.
-- In the first reading Velo was minimised and WhatsApp's window was hidden. In the second, other windows covered both for most of the time.
-- Private bytes include memory that Windows has compressed or paged out. Free RAM was low, 1.1 to 2.2 GiB. The part resident in RAM that belongs to each app alone (median private working set) was higher for Velo in the first reading, 34.6 against 19.6 MB, and lower in the second, 38.6 against 89.0 MB.
-- CPU time over the 270 seconds was 2.50 s for Velo and 0.58 s for WhatsApp in the first reading, and 2.58 s and 2.70 s in the second. This does not support a claim of lower CPU use.
+- None of the readings is a controlled test, and WhatsApp was not restarted for any of them. The second flatters Velo: its window had been open for 6 minutes, while WhatsApp had been running for over 8 hours. WhatsApp was not measured freshly opened. Use the first and third for comparisons. In the first, Velo's window had been open for 65 minutes and its service for over a day. In the third, both had been running for 95 minutes and WhatsApp for 12 and a half hours.
+- In the first and third readings Velo was minimised and WhatsApp's window was hidden. In the second, other windows covered both for most of the time.
+- Private bytes include memory that Windows has compressed or paged out. Free RAM was low, 0.6 to 2.3 GiB. The part resident in RAM that belongs to each app alone (median private working set) was higher for Velo in the first reading, 34.6 against 19.6 MB, and lower in the second, 38.6 against 89.0 MB, and third, 25.8 against 46.5 MB.
+- CPU time over the 270 seconds was 2.50 s for Velo and 0.58 s for WhatsApp in the first reading, 2.58 s and 2.70 s in the second, and 2.52 s and 8.99 s in the third. That is too uneven to support a claim of lower CPU use.
 - Velo's window uses more memory than in 1.2, and more after an hour than after a fresh start. The cause has not been established.
+- Readings 1 and 3 differ too little, in uncontrolled conditions, to say that 1.8.1 uses less memory than 1.8.0.
 - Voice typing was not in use. It runs in a process of its own, which ends with the dictation. No such process appeared in any sample. [What it uses while you speak](voice-typing.md).
 - It was not confirmed that both apps were linked to the same account, or that no call was in progress. Your numbers will vary with your history and media.
 
@@ -117,18 +119,18 @@ cargo test --locked -p velo-chat-store --all-features --test history_sync -- --i
 
 ## Release downloads
 
-The table compares bytes on GitHub for the same package type and architecture. Every 1.8.0 download grew. These are compressed downloads, not installed size or RAM. To reproduce, compare the asset size fields for [1.7.2](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.7.2) and [1.8.0](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.8.0) using `gh release view TAG --json assets`.
+The table compares bytes on GitHub for the same package type and architecture. Every download grew in 1.8.0 and again, by about 2%, in 1.8.1. These are compressed downloads, not installed size or RAM. To reproduce, compare the asset size fields for [1.7.2](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.7.2), [1.8.0](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.8.0) and [1.8.1](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.8.1) using `gh release view TAG --json assets`.
 
-| File | 1.7.2 bytes | 1.8.0 bytes | Change |
-| --- | ---: | ---: | ---: |
-| Velo-1.8.0-macos-arm64.dmg | 43,452,486 | 47,482,490 | +9.3% |
-| Velo-1.8.0-macos-arm64.zip | 40,599,200 | 43,730,653 | +7.7% |
-| Velo-1.8.0-x64-portable.zip | 43,703,948 | 47,597,745 | +8.9% |
-| Velo-Setup-1.8.0-x64.exe | 55,606,784 | 59,581,440 | +7.1% |
-| velo-1.8.0-1-x86_64.pkg.tar.zst | 48,723,510 | 52,295,151 | +7.3% |
-| velo-1.8.0-1.x86_64.rpm | 49,776,425 | 53,358,286 | +7.2% |
-| velo-1.8.0-linux-x86_64.tar.gz | 49,832,456 | 53,428,571 | +7.2% |
-| velo_1.8.0_amd64.deb | 41,287,054 | 44,468,768 | +7.7% |
+| 1.8.0 file | 1.7.2 bytes | 1.8.0 bytes | 1.8.1 bytes | 1.8.1 since 1.7.2 |
+| --- | ---: | ---: | ---: | ---: |
+| Velo-1.8.0-macos-arm64.dmg | 43,452,486 | 47,482,490 | 48,561,497 | +11.8% |
+| Velo-1.8.0-macos-arm64.zip | 40,599,200 | 43,730,653 | 44,747,474 | +10.2% |
+| Velo-1.8.0-x64-portable.zip | 43,703,948 | 47,597,745 | 48,804,804 | +11.7% |
+| Velo-Setup-1.8.0-x64.exe | 55,606,784 | 59,581,440 | 60,772,352 | +9.3% |
+| velo-1.8.0-1-x86_64.pkg.tar.zst | 48,723,510 | 52,295,151 | 53,418,103 | +9.6% |
+| velo-1.8.0-1.x86_64.rpm | 49,776,425 | 53,358,286 | 54,526,918 | +9.5% |
+| velo-1.8.0-linux-x86_64.tar.gz | 49,832,456 | 53,428,571 | 54,606,751 | +9.6% |
+| velo_1.8.0_amd64.deb | 41,287,054 | 44,468,768 | 45,373,452 | +9.9% |
 
 ## Limits
 
