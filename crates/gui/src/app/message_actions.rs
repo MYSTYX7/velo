@@ -458,13 +458,17 @@ impl WhatsAppApp {
             );
             return;
         }
-        let preview = if messages.len() == 1 {
-            messages[0].preview_text().chars().take(90).collect()
-        } else {
-            crate::tr!(messages_selected, messages.len())
-        };
         let message_ids = messages.iter().map(|message| message.id.clone()).collect();
-        let note = cx.new(|cx| InputState::new(window, cx).placeholder("Add a message"));
+        let note = cx.new(|cx| InputState::new(window, cx).placeholder(crate::tr!(AddAMessage)));
+        cx.subscribe(
+            &note,
+            |app, _, event: &gpui_component::input::InputEvent, cx| {
+                if matches!(event, gpui_component::input::InputEvent::PressEnter { .. }) {
+                    app.send_forwards(cx);
+                }
+            },
+        )
+        .detach();
         self.open_picker(
             super::forward::Purpose::Forward {
                 source_jid: jid.clone(),
@@ -472,11 +476,12 @@ impl WhatsAppApp {
                 recipients: Vec::new(),
                 note,
             },
-            preview,
-            "Search chats",
+            crate::tr!(Search),
             window,
             cx,
         );
+        self.follow_other_accounts(cx);
+        self.demand_forward_pictures(cx);
     }
 
     /// Copy everything selected: a lone message keeps the media-aware
@@ -926,8 +931,11 @@ mod tests {
                     panic!("expected forwarding mode")
                 };
                 assert_eq!(recipients.len(), 5);
-                assert!(!recipients.iter().any(|jid| jid == "5@example.invalid"));
-                assert_eq!(recipients.last().unwrap(), "replacement@example.invalid");
+                assert!(!recipients.iter().any(|to| to.jid == "5@example.invalid"));
+                assert_eq!(
+                    recipients.last().unwrap().jid,
+                    "replacement@example.invalid"
+                );
                 assert_eq!(app.message_selection.len(), 1);
             });
         });
@@ -965,7 +973,8 @@ mod tests {
                     panic!("expected forwarding mode");
                 };
                 assert_eq!(message_ids.as_slice(), ["SENT-1", "SENT-2"]);
-                assert_eq!(recipients.as_slice(), ["peer@example.invalid", other]);
+                let to: Vec<_> = recipients.iter().map(|to| to.jid.as_str()).collect();
+                assert_eq!(to, ["peer@example.invalid", other]);
                 app.pick_chat(other.into(), window, cx);
                 app.close_overlay(window, cx);
                 assert!(app.forward_picker.is_none());

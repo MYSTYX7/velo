@@ -360,6 +360,12 @@ translation! {
     YourMicrophoneIsMuted => "आपका माइक्रोफ़ोन म्यूट है";
     ChooseMicrophone => "माइक्रोफ़ोन चुनें";
     ChooseSpeaker => "स्पीकर चुनें";
+    CallNothingArrives => "आप तक कोई आवाज़ नहीं पहुँच रही";
+    CallNothingArrivesHint => "कुछ सेकंड से उनकी ओर से कुछ नहीं आया। आपका या उनका कनेक्शन कमज़ोर है।";
+    CallTheyBreakUp => "उनकी आवाज़ कट रही है";
+    CallTheyBreakUpHint => "उनकी आवाज़ टुकड़ों में आ रही है। आपका या उनका कनेक्शन कमज़ोर है।";
+    CallWeBreakUp => "उन्हें आपकी आवाज़ ठीक से नहीं आ रही";
+    CallWeBreakUpHint => "आपकी आवाज़ का कुछ हिस्सा रास्ते में खो रहा है। आपका कनेक्शन कमज़ोर हो सकता है।";
     YourMicrophoneIsSilent => "उन्हें आपकी आवाज़ नहीं आ रही";
     YourMicrophoneIsSilentHint => "इस माइक्रोफ़ोन से कोई आवाज़ नहीं आ रही। दूसरा चुनें, या देखें कि ऐप्स को इसे इस्तेमाल करने की अनुमति है।";
     YourMicrophoneIsOn => "आपका माइक्रोफ़ोन चालू है";
@@ -372,6 +378,7 @@ translation! {
     React => "प्रतिक्रिया दें";
     Reactions => "रिएक्शन";
     Reply => "जवाब दें";
+    ReplyPrivately => "निजी तौर पर जवाब दें";
     NotificationNow => "अभी";
     OneMoreMessage => "1 और संदेश";
     TestNotificationWorks => "आपके नोटिफ़िकेशन काम कर रहे हैं।";
@@ -443,6 +450,8 @@ translation! {
     Copy => "कॉपी करें";
     CopyText => "टेक्स्ट कॉपी करें";
     Forward => "फ़ॉरवर्ड करें";
+    ForwardTo => "इन्हें फ़ॉरवर्ड करें";
+    AddAMessage => "संदेश जोड़ें";
     RemindMe => "याद दिलाएँ";
     DeleteForEveryone => "सबके लिए हटाएँ";
     DeleteForMe => "मेरे लिए हटाएँ";
@@ -755,7 +764,6 @@ sentences! {
     select_up_to => "ज़्यादा से ज़्यादा {count} चुनें";
     people_voted => "{count} लोगों ने वोट दिया";
     forward_chat_limit => "अधिकतम {limit} चैट चुनें। किसी और को भेजने के लिए एक चैट हटाएँ।";
-    forward_summary => "संदेश: {messages} · चैट: {chats}/{limit}";
     unread_messages => "{count} अपठित संदेश";
     mentioned_you => "{name} ने आपका ज़िक्र किया: {text}";
     replied_to_you => "{name} ने आपको जवाब दिया: {text}";

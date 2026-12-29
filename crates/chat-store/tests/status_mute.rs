@@ -124,7 +124,7 @@ async fn a_snapshot_replay_prunes_mutes_the_server_no_longer_sends() {
         [status_mute_event_at(
             jid(PEER_LID),
             true,
-            wacore::time::now_utc() + chrono::Duration::minutes(1),
+            velo_core::clock::now_utc() + chrono::Duration::minutes(1),
         )],
     )
     .await;
@@ -240,7 +240,7 @@ async fn a_pruned_mute_leaves_a_tombstone_that_rejects_the_old_mute() {
         [status_mute_event_at(
             jid(PEER),
             true,
-            wacore::time::now_utc() + chrono::Duration::minutes(1),
+            velo_core::clock::now_utc() + chrono::Duration::minutes(1),
         )],
     )
     .await;

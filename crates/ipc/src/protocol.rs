@@ -1536,6 +1536,10 @@ pub enum ClientRequest {
         source_jid: String,
         message_id: String,
         target_jid: String,
+        /// The account `source_jid` is a chat of, when it is not the one
+        /// this connection is attached to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_account: Option<AccountId>,
     },
     /// Fetch media the daemon has not cached yet.
     ///
@@ -1616,6 +1620,12 @@ pub enum ClientRequest {
     /// been messaged. Answered with [`DaemonMessage::ChatFound`], whose
     /// `Some` is the number's digits.
     ResolvePhone {
+        jid: String,
+    },
+    /// Fetch a person's whole profile picture; the one a chat list uses is too
+    /// small to fill a card. Answered with [`DaemonMessage::ChatFound`], whose
+    /// `Some` is the key it has in the media cache.
+    LargePicture {
         jid: String,
     },
     /// Whether this account has blocked a person. Asked of WhatsApp each time,
@@ -2685,6 +2695,7 @@ mod tests {
             preview: "a linha citada".into(),
             kind: None,
             from_status: false,
+            from_chat: None,
         };
         // Read back rather than constructed: the download type is spelled in a
         // crate this one does not depend on, and the bytes are the subject

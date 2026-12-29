@@ -178,7 +178,7 @@ async fn a_sent_delete_succeeds_when_the_local_writer_has_stopped() {
 
     let result = super::mutations::delete_and_record(
         async { Ok::<_, String>(()) },
-        || chat_store.record_revoke(&chat, "SENT-DELETE", wacore::time::now_utc()),
+        || chat_store.record_revoke(&chat, "SENT-DELETE", velo_core::clock::now_utc()),
         async { panic!("an unqueued delete must not await a flush") },
     )
     .await;
@@ -384,9 +384,7 @@ fn a_contact_sync_burst_is_not_dropped_at_identity_ingress() {
     let update = Arc::new(Event::ContactUpdate(
         ContactUpdate::builder()
             .jid(TEST_PEER.parse().expect("test PN"))
-            .timestamp(
-                whatsapp_rust::wacore::time::from_secs(1_700_000_100).expect("test timestamp"),
-            )
+            .timestamp(wacore::time::from_secs(1_700_000_100).expect("test timestamp"))
             .action(Box::new({
                 let mut constructed: wa::sync_action_value::ContactAction = Default::default();
                 constructed.lid_jid = Some(TEST_AUTHOR.to_string());
@@ -576,7 +574,7 @@ async fn a_status_read_from_another_device_marks_the_update_watched() {
                     ..Default::default()
                 })
                 .message_ids(vec!["UPDATE".into()])
-                .timestamp(whatsapp_rust::wacore::time::now_utc())
+                .timestamp(wacore::time::now_utc())
                 .r#type(ReceiptType::ReadSelf)
                 .offline(false)
                 .build(),
@@ -1193,7 +1191,7 @@ async fn live_message_carries_store_notification_decision() {
         Event::MuteUpdate(
             whatsapp_rust::wacore::types::events::MuteUpdate::builder()
                 .jid(TEST_GROUP.parse().expect("test JID"))
-                .timestamp(whatsapp_rust::wacore::time::from_secs(1_700_000_200).unwrap())
+                .timestamp(wacore::time::from_secs(1_700_000_200).unwrap())
                 .action(Box::new({
                     let mut constructed: wa::sync_action_value::MuteAction = Default::default();
                     constructed.muted = Some(true);
@@ -1235,7 +1233,7 @@ async fn live_message_carries_store_notification_decision() {
         Event::MuteUpdate(
             whatsapp_rust::wacore::types::events::MuteUpdate::builder()
                 .jid(TEST_GROUP.parse().expect("test JID"))
-                .timestamp(whatsapp_rust::wacore::time::from_secs(1_700_000_300).unwrap())
+                .timestamp(wacore::time::from_secs(1_700_000_300).unwrap())
                 .action(Box::new({
                     let mut constructed: wa::sync_action_value::MuteAction = Default::default();
                     constructed.muted = Some(false);
@@ -1302,7 +1300,7 @@ async fn direct_group_mention_respects_mute_and_archive() {
         Event::MuteUpdate(
             whatsapp_rust::wacore::types::events::MuteUpdate::builder()
                 .jid(TEST_GROUP.parse().expect("test JID"))
-                .timestamp(whatsapp_rust::wacore::time::from_secs(1_700_000_200).unwrap())
+                .timestamp(wacore::time::from_secs(1_700_000_200).unwrap())
                 .action(Box::new({
                     let mut constructed: wa::sync_action_value::MuteAction = Default::default();
                     constructed.muted = Some(true);
@@ -1319,7 +1317,7 @@ async fn direct_group_mention_respects_mute_and_archive() {
         Event::ArchiveUpdate(
             whatsapp_rust::wacore::types::events::ArchiveUpdate::builder()
                 .jid(TEST_GROUP.parse().expect("test JID"))
-                .timestamp(whatsapp_rust::wacore::time::from_secs(1_700_000_200).unwrap())
+                .timestamp(wacore::time::from_secs(1_700_000_200).unwrap())
                 .action(Box::new({
                     let mut constructed: wa::sync_action_value::ArchiveChatAction =
                         Default::default();
@@ -1497,7 +1495,7 @@ fn live_info(
             ..Default::default()
         },
         id: id.to_string().into(),
-        timestamp: whatsapp_rust::wacore::time::from_secs(ts_secs).expect("test timestamp"),
+        timestamp: wacore::time::from_secs(ts_secs).expect("test timestamp"),
         push_name: push_name.unwrap_or_default().to_string().into(),
         ..Default::default()
     }
@@ -1514,12 +1512,12 @@ fn a_calls_later_stanza_is_handled_behind_its_offer() {
 
     let call_id = "CALL-ORDER-1";
     let peer: Jid = TEST_PEER.parse().expect("test JID");
-    let at = whatsapp_rust::wacore::time::from_secs(1_700_000_000).expect("test timestamp");
+    let at = velo_core::clock::from_secs(1_700_000_000).expect("test timestamp");
     let offer = Event::IncomingCall(Box::new(
         IncomingCall::builder()
             .from(peer.clone())
             .stanza_id("STANZA-1".to_string())
-            .timestamp(at)
+            .timestamp(velo_core::clock::library(at))
             .offline(false)
             .action(CallAction::Offer {
                 call_id: call_id.to_string(),
@@ -1537,7 +1535,7 @@ fn a_calls_later_stanza_is_handled_behind_its_offer() {
     let missed = Event::MissedCall(MissedCall::new(
         peer,
         call_id.to_string(),
-        at,
+        velo_core::clock::library(at),
         whatsapp_rust::wacore::types::call::MissedReason::Offline,
     ));
 
@@ -1576,8 +1574,7 @@ fn a_batch_spanning_chats_reaches_every_lane_it_is_about() {
                     ..Default::default()
                 },
                 id: format!("MSG-BATCH-{n}").into(),
-                timestamp: whatsapp_rust::wacore::time::from_secs(1_700_000_000)
-                    .expect("test timestamp"),
+                timestamp: wacore::time::from_secs(1_700_000_000).expect("test timestamp"),
                 ..Default::default()
             };
             InboundMessage::builder()
@@ -1843,6 +1840,7 @@ async fn a_quote_of_your_own_message_is_left_for_the_chat_to_name() {
         preview: "ping".to_string(),
         kind: None,
         from_status: false,
+        from_chat: None,
     });
     WhatsAppClient::hydrate_quoted_authors(
         &client,
@@ -2078,7 +2076,7 @@ async fn starred_and_pending_media_reads_project_rehydrated_quotes() {
                 .chat_jid(TEST_PEER.parse().expect("test JID"))
                 .message_id("R".to_string())
                 .from_me(false)
-                .timestamp(whatsapp_rust::wacore::time::from_secs(1_700_000_120).unwrap())
+                .timestamp(wacore::time::from_secs(1_700_000_120).unwrap())
                 .action(Box::new({
                     let mut constructed: wa::sync_action_value::StarAction = Default::default();
                     constructed.starred = Some(true);
@@ -2280,7 +2278,7 @@ fn from(
             ..Default::default()
         },
         id: id.to_string().into(),
-        timestamp: whatsapp_rust::wacore::time::from_secs(ts_secs).expect("test timestamp"),
+        timestamp: wacore::time::from_secs(ts_secs).expect("test timestamp"),
         push_name: push_name.unwrap_or_default().to_string().into(),
         ..Default::default()
     };
@@ -2311,7 +2309,7 @@ fn incoming_in(
             ..Default::default()
         },
         id: id.to_string().into(),
-        timestamp: whatsapp_rust::wacore::time::from_secs(ts_secs).expect("test timestamp"),
+        timestamp: wacore::time::from_secs(ts_secs).expect("test timestamp"),
         ..Default::default()
     };
     Event::Messages(
@@ -2421,7 +2419,7 @@ fn alias_history_unread_deduplicates_only_matching_messages() {
         sender_name: None,
         content: id.to_string(),
         mentions: None,
-        timestamp: whatsapp_rust::wacore::time::now_utc(),
+        timestamp: velo_core::clock::now_utc(),
         is_from_me: false,
         is_read: false,
         media: None,
@@ -2474,7 +2472,7 @@ fn watched_updates_come_back_watched() {
         sender_name: None,
         content: id.to_string(),
         mentions: None,
-        timestamp: whatsapp_rust::wacore::time::now_utc(),
+        timestamp: velo_core::clock::now_utc(),
         is_from_me: from_me,
         is_read: false,
         media: None,
@@ -2603,7 +2601,7 @@ async fn a_scoped_load_finds_a_chat_the_page_left_out() {
                     },
                     id: format!("MSG-{index}").into(),
                     // Ascending, so the target's is the oldest.
-                    timestamp: whatsapp_rust::wacore::time::from_secs(1_700_000_000 + index as i64)
+                    timestamp: wacore::time::from_secs(1_700_000_000 + index as i64)
                         .expect("test timestamp"),
                     ..Default::default()
                 }))
@@ -2673,7 +2671,7 @@ async fn a_coalesced_reload_still_hydrates_the_named_chat() {
                         ..Default::default()
                     },
                     id: format!("MSG-{index}").into(),
-                    timestamp: whatsapp_rust::wacore::time::from_secs(1_700_000_000 + index as i64)
+                    timestamp: wacore::time::from_secs(1_700_000_000 + index as i64)
                         .expect("test timestamp"),
                     ..Default::default()
                 }))
@@ -2742,9 +2740,7 @@ async fn a_scoped_load_skips_an_archived_chat() {
         Event::ArchiveUpdate(
             whatsapp_rust::wacore::types::events::ArchiveUpdate::builder()
                 .jid(peer.parse().expect("test JID"))
-                .timestamp(
-                    whatsapp_rust::wacore::time::from_secs(1_700_000_050).expect("test timestamp"),
-                )
+                .timestamp(wacore::time::from_secs(1_700_000_050).expect("test timestamp"))
                 .action(Box::new({
                     let mut constructed: wa::sync_action_value::ArchiveChatAction =
                         Default::default();
@@ -2804,7 +2800,7 @@ async fn a_chat_that_enters_or_leaves_the_archive_is_told_to_every_window() {
     )
     .await;
     let mut changes = chat_store.subscribe();
-    let at = whatsapp_rust::wacore::time::from_secs(1_700_000_050).expect("test timestamp");
+    let at = velo_core::clock::from_secs(1_700_000_050).expect("test timestamp");
     super::mutations::record_own_archive(&chat_store, peer.parse().expect("test JID"), true, at);
     chat_store.flush().await.expect("flush");
 
@@ -2836,9 +2832,7 @@ async fn a_chat_that_enters_or_leaves_the_archive_is_told_to_every_window() {
         Event::UnarchiveChatsSettingUpdate(
             UnarchiveChatsSettingUpdate::builder()
                 .unarchive_chats(true)
-                .timestamp(
-                    whatsapp_rust::wacore::time::from_secs(1_600_000_000).expect("test timestamp"),
-                )
+                .timestamp(wacore::time::from_secs(1_600_000_000).expect("test timestamp"))
                 .action(Box::default())
                 .from_full_sync(false)
                 .build(),
@@ -2882,7 +2876,7 @@ async fn a_fast_clock_does_not_hold_a_chat_in_the_archive() {
     let chat: Jid = peer.parse().expect("test JID");
     let setting = UnarchiveChatsSettingUpdate::builder()
         .unarchive_chats(true)
-        .timestamp(whatsapp_rust::wacore::time::from_secs(1_600_000_000).expect("test timestamp"))
+        .timestamp(wacore::time::from_secs(1_600_000_000).expect("test timestamp"))
         .action(Box::default())
         .from_full_sync(false)
         .build();
@@ -3065,9 +3059,7 @@ async fn a_contact_update_repairs_an_already_seen_lid_chat() {
     let update = Event::ContactUpdate(
         ContactUpdate::builder()
             .jid(pn.parse().expect("test PN"))
-            .timestamp(
-                whatsapp_rust::wacore::time::from_secs(1_700_000_100).expect("test timestamp"),
-            )
+            .timestamp(wacore::time::from_secs(1_700_000_100).expect("test timestamp"))
             .action(Box::new({
                 let mut constructed: wa::sync_action_value::ContactAction = Default::default();
                 constructed.full_name = Some("Bia".to_string());
@@ -3172,7 +3164,7 @@ fn a_message_cursor_survives_the_round_trip() {
         id: "3EB0".to_string(),
         sender_jid: "5599000000001@s.whatsapp.net".parse().unwrap(),
         from_me: false,
-        timestamp: whatsapp_rust::wacore::time::from_millis(1_700_000_000_123).unwrap(),
+        timestamp: velo_core::clock::from_millis(1_700_000_000_123).unwrap(),
         kind: velo_chat_store::MessageKind::Text,
         text: Some("olá".to_string()),
         message: None,
@@ -3209,7 +3201,7 @@ fn stored_edit_state_reaches_own_and_peer_bubbles_in_direct_and_group_chats() {
 
     const PEER: &str = "559900000001@s.whatsapp.net";
     const GROUP: &str = "120363000000000001@g.us";
-    let timestamp = whatsapp_rust::wacore::time::from_millis(1_700_000_000_000).unwrap();
+    let timestamp = velo_core::clock::from_millis(1_700_000_000_000).unwrap();
     for chat_jid in [PEER, GROUP] {
         for from_me in [false, true] {
             let stored = velo_chat_store::StoredMessage {
@@ -3300,11 +3292,11 @@ fn a_chat_cursor_keeps_an_address_with_a_colon_in_it() {
     let entry = ChatEntry {
         jid: "5599000000001:57@s.whatsapp.net".parse().unwrap(),
         name: None,
-        last_message_at: Some(whatsapp_rust::wacore::time::from_millis(1_700_000_000_123).unwrap()),
+        last_message_at: Some(velo_core::clock::from_millis(1_700_000_000_123).unwrap()),
         last_message_preview: None,
         last_message_kind: None,
         unread_count: 0,
-        pinned_at: Some(whatsapp_rust::wacore::time::from_millis(1_699_999_999_000).unwrap()),
+        pinned_at: Some(velo_core::clock::from_millis(1_699_999_999_000).unwrap()),
         muted_until: None,
         archived: false,
         ephemeral_expiration: None,
@@ -3981,7 +3973,7 @@ async fn membership_labels_refresh_from_contacts_after_persistence_and_history_r
         .group_jid(group.parse().unwrap())
         .notification_id("MEMBERSHIP".to_owned())
         .participant("559900000002@s.whatsapp.net".parse().unwrap())
-        .timestamp(whatsapp_rust::wacore::time::from_secs(1_700_000_000).unwrap())
+        .timestamp(wacore::time::from_secs(1_700_000_000).unwrap())
         .is_lid_addressing_mode(true)
         .action(Box::new(
             GroupNotificationAction::add()
@@ -4022,7 +4014,7 @@ async fn membership_labels_refresh_from_contacts_after_persistence_and_history_r
             Event::ContactUpdate(
                 ContactUpdate::builder()
                     .jid(pn.parse().unwrap())
-                    .timestamp(whatsapp_rust::wacore::time::from_secs(1_700_000_100).unwrap())
+                    .timestamp(wacore::time::from_secs(1_700_000_100).unwrap())
                     .action(Box::new({
                         let mut action: wa::sync_action_value::ContactAction = Default::default();
                         action.full_name = Some(name.to_owned());
@@ -4171,7 +4163,7 @@ async fn offline_phone_delivery_hydrates_two_ticks_in_a_scoped_reload() {
 
     let (store, client) = test_session("offline-phone-delivery-ticks").await;
     let chat: Jid = TEST_PEER.parse().unwrap();
-    let timestamp = whatsapp_rust::wacore::time::from_secs(1_700_000_000).unwrap();
+    let timestamp = velo_core::clock::from_secs(1_700_000_000).unwrap();
     let source = MessageSource {
         chat: chat.clone(),
         sender: chat.clone(),
@@ -4182,7 +4174,7 @@ async fn offline_phone_delivery_hydrates_two_ticks_in_a_scoped_reload() {
         Receipt::builder()
             .source(source.clone())
             .message_ids(vec!["PHONE-OFFLINE-TICKS".into()])
-            .timestamp(timestamp)
+            .timestamp(velo_core::clock::library(timestamp))
             .r#type(ReceiptType::Delivered)
             .offline(true)
             .build(),
@@ -4198,7 +4190,7 @@ async fn offline_phone_delivery_hydrates_two_ticks_in_a_scoped_reload() {
                         ..source
                     },
                     id: "PHONE-OFFLINE-TICKS".into(),
-                    timestamp,
+                    timestamp: velo_core::clock::library(timestamp),
                     is_offline: true,
                     ..Default::default()
                 }))
@@ -4480,7 +4472,7 @@ async fn history_backfill_wait_uses_coverage_even_when_notice_predates_anchor() 
         .group_jid(group.clone())
         .notification_id("BASELINE-NOTICE".to_owned())
         .participant(TEST_PEER.parse().unwrap())
-        .timestamp(whatsapp_rust::wacore::time::from_secs(1_700_000_000).unwrap())
+        .timestamp(wacore::time::from_secs(1_700_000_000).unwrap())
         .is_lid_addressing_mode(false)
         .action(Box::new(
             GroupNotificationAction::add()

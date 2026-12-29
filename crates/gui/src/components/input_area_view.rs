@@ -170,6 +170,8 @@ pub struct ReplyDraft {
     /// client draws. Dropped here, the kind-aware quote builder in the
     /// session had nothing to be aware of.
     pub kind: Option<velo_core::QuotedKind>,
+    /// The group the message is in, when it is answered in private.
+    pub from_chat: Option<String>,
 }
 
 impl ReplyDraft {
@@ -195,6 +197,7 @@ impl From<ReplyDraft> for velo_core::QuotedMessage {
             preview: draft.preview,
             kind: draft.kind,
             from_status: false,
+            from_chat: draft.from_chat,
         }
     }
 }
@@ -1960,6 +1963,7 @@ mod tests {
             sender_is_self: true,
             preview: String::new(),
             kind: None,
+            from_chat: None,
         };
         assert_eq!(draft.sender_label(Language::Portuguese), "Você");
         assert_eq!(draft.sender_label(Language::English), "You");

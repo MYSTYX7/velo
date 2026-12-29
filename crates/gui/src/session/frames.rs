@@ -259,9 +259,11 @@ impl<'a> Frames<'a> {
             DaemonMessage::Hello { protocol, snapshot } if protocol == PROTOCOL_VERSION => {
                 self.applied = snapshot.version;
                 if self.summaries {
-                    return self.publish(FromDaemon::Summaries(
+                    self.publish(FromDaemon::Summaries(
                         snapshot.chats.iter().map(placeholder_chat).collect(),
-                    ));
+                    ))?;
+                    // Somebody may be ringing already.
+                    return self.publish(FromDaemon::Calls(Box::new(snapshot_calls(&snapshot))));
                 }
                 self.follow_calls(&snapshot_calls(&snapshot));
                 for event in catch_up(&snapshot) {
@@ -570,6 +572,10 @@ impl<'a> Frames<'a> {
                     }
                     DaemonEvent::ChatRemoved { jid } => {
                         self.publish(FromDaemon::SummaryGone(jid))?;
+                    }
+                    // A call to that account rings here too.
+                    DaemonEvent::CallsChanged(calls) => {
+                        self.publish(FromDaemon::Calls(Box::new(calls)))?;
                     }
                     _ => {}
                 }

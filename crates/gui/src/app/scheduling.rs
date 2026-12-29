@@ -87,7 +87,7 @@ impl WhatsAppApp {
         let Some(jid) = self.selected_chat.clone() else {
             return;
         };
-        let tomorrow = wacore::time::now_utc()
+        let tomorrow = velo_core::clock::now_utc()
             .with_timezone(&Local)
             .date_naive()
             .succ_opt()
@@ -130,7 +130,7 @@ impl WhatsAppApp {
         let Some(picker) = self.schedule_picker.take() else {
             return;
         };
-        if at <= wacore::time::now_utc().with_timezone(&Local) {
+        if at <= velo_core::clock::now_utc().with_timezone(&Local) {
             self.notify_user("Choose a time in the future.", notices::Tone::Problem, cx);
             self.schedule_picker = Some(picker);
             return;
@@ -305,7 +305,7 @@ pub(super) fn render_schedule_picker(
                         .child(preview),
                 )
                 .children(
-                    presets(wacore::time::now_utc().with_timezone(&Local))
+                    presets(velo_core::clock::now_utc().with_timezone(&Local))
                         .into_iter()
                         .enumerate()
                         .map(|(index, (label, at))| {
@@ -564,7 +564,7 @@ mod tests {
 
     #[test]
     fn every_preset_is_in_the_future() {
-        let now = wacore::time::now_utc().with_timezone(&Local);
+        let now = velo_core::clock::now_utc().with_timezone(&Local);
         for (_, at) in presets(now) {
             assert!(at > now);
         }

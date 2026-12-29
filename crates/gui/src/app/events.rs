@@ -53,7 +53,7 @@ impl WhatsAppApp {
                     if let Some(chat) = self.find_chat_mut(&jid)
                         && chat.last_message_time.is_none()
                     {
-                        chat.last_message_time = Some(wacore::time::now_utc());
+                        chat.last_message_time = Some(velo_core::clock::now_utc());
                         self.chats
                             .sort_by(|a, b| super::chats::chat_list_order(a, b));
                         self.invalidate_chat_cache();
@@ -236,7 +236,7 @@ impl WhatsAppApp {
                         data: code,
                         png_bytes: Arc::new(png_bytes),
                     })
-                    .map(|qr| Issued::new(qr, timeout_secs, wacore::time::now_utc()))
+                    .map(|qr| Issued::new(qr, timeout_secs, velo_core::clock::now_utc()))
                     .or(previous);
                 self.app_state = AppState::WaitingForPairing {
                     qr_code: cached_qr,
@@ -254,7 +254,7 @@ impl WhatsAppApp {
                 };
                 self.app_state = AppState::WaitingForPairing {
                     qr_code,
-                    pair_code: Some(Issued::new(code, timeout_secs, wacore::time::now_utc())),
+                    pair_code: Some(Issued::new(code, timeout_secs, velo_core::clock::now_utc())),
                 };
                 self.ensure_heartbeat(cx);
                 cx.notify();

@@ -239,52 +239,102 @@ pub(super) fn microphone_state(
         )
 }
 
-/// Said when an open microphone has delivered nothing but silence.
-pub(super) fn unheard_notice(
+/// The one thing worth saying about the sound of a call: what keeps them from
+/// hearing us at all comes before a connection that is merely bad.
+pub(super) fn sound_notice(
     call: &ActiveCall,
     entity: Entity<WhatsAppApp>,
     app: &WhatsAppApp,
     m: Metrics,
     cx: &App,
-) -> Option<impl IntoElement + use<>> {
+) -> Option<gpui::Div> {
+    unheard_notice(call, entity, app, m, cx).or_else(|| weak_notice(app, m, cx))
+}
+
+/// Said while the call breaks up, so nobody has to ask whose side it is on.
+fn weak_notice(app: &WhatsAppApp, m: Metrics, cx: &App) -> Option<gpui::Div> {
+    use velo_core::CallTrouble;
+    let (title, hint) = match app.call_audio(cx)?.trouble? {
+        CallTrouble::NothingArrives => (
+            crate::tr!(CallNothingArrives),
+            crate::tr!(CallNothingArrivesHint),
+        ),
+        CallTrouble::TheyBreakUp => (crate::tr!(CallTheyBreakUp), crate::tr!(CallTheyBreakUpHint)),
+        CallTrouble::WeBreakUp => (crate::tr!(CallWeBreakUp), crate::tr!(CallWeBreakUpHint)),
+    };
+    Some(
+        notice(title, hint, Some(ProductIcon::WifiOff), m, cx)
+            .debug_selector(|| "call-weak".into()),
+    )
+}
+
+fn notice(
+    title: &'static str,
+    hint: &'static str,
+    icon: Option<ProductIcon>,
+    m: Metrics,
+    cx: &App,
+) -> gpui::Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(m.space_xs())
+        .p(m.space_md())
+        .rounded(m.radius_lg())
+        .bg(cx.theme().warning.opacity(ACTIVE))
+        .text_size(m.text_secondary())
+        .text_color(cx.theme().foreground)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(m.space_sm())
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .children(icon.map(|icon| {
+                    Icon::new(icon)
+                        .size(m.icon_small())
+                        .flex_shrink_0()
+                        .text_color(cx.theme().warning)
+                }))
+                .child(title),
+        )
+        .child(div().text_size(m.text_meta()).child(hint))
+}
+
+/// Said when an open microphone has delivered nothing but silence.
+fn unheard_notice(
+    call: &ActiveCall,
+    entity: Entity<WhatsAppApp>,
+    app: &WhatsAppApp,
+    m: Metrics,
+    cx: &App,
+) -> Option<gpui::Div> {
     let unheard = !call.muted
         && !app.call_card(cx).device_menu
         && app
             .call_audio(cx)
             .is_some_and(|status| status.unheard_ms >= crate::app::UNHEARD_AFTER_MS);
     unheard.then(|| {
-        div()
-            .debug_selector(|| "call-unheard".into())
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(m.space_xs())
-            .p(m.space_md())
-            .rounded(m.radius_lg())
-            .bg(cx.theme().warning.opacity(ACTIVE))
-            .text_size(m.text_secondary())
-            .text_color(cx.theme().foreground)
-            .child(
-                div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(crate::tr!(YourMicrophoneIsSilent)),
-            )
-            .child(
-                div()
-                    .text_size(m.text_meta())
-                    .child(crate::tr!(YourMicrophoneIsSilentHint)),
-            )
-            .child(
-                div().flex().child(
-                    Button::new("call-unheard-choose")
-                        .small()
-                        .outline()
-                        .label(crate::tr!(ChooseMicrophone))
-                        .cursor_pointer()
-                        .on_click(move |_, _, cx| {
-                            entity.update(cx, |app, cx| app.show_call_devices(true, cx))
-                        }),
-                ),
-            )
+        notice(
+            crate::tr!(YourMicrophoneIsSilent),
+            crate::tr!(YourMicrophoneIsSilentHint),
+            None,
+            m,
+            cx,
+        )
+        .debug_selector(|| "call-unheard".into())
+        .child(
+            div().flex().child(
+                Button::new("call-unheard-choose")
+                    .small()
+                    .outline()
+                    .label(crate::tr!(ChooseMicrophone))
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| {
+                        entity.update(cx, |app, cx| app.show_call_devices(true, cx))
+                    }),
+            ),
+        )
     })
 }

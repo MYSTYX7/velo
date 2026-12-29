@@ -510,6 +510,7 @@ pub(super) fn quote_of(stored: velo_chat_store::StoredMessage) -> velo_core::Quo
             .unwrap_or(body),
         kind,
         from_status: false,
+        from_chat: None,
     }
 }
 
@@ -642,7 +643,7 @@ mod announcement_tests {
                             &chat,
                             format!("FILL-{index}"),
                             &message,
-                            whatsapp_rust::wacore::time::now_utc(),
+                            velo_core::clock::now_utc(),
                         )
                         .unwrap();
                 }

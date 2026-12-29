@@ -70,7 +70,7 @@ fn others_connected(update: &GroupCallUpdate, own: &[Jid]) -> Option<bool> {
 fn ringable_offer(offer: &WaIncomingCall, now_ms: i64) -> bool {
     !offer.offline
         && offer.timestamp.is_some_and(|timestamp| {
-            now_ms.saturating_sub(timestamp.timestamp_millis()) <= MAX_RINGABLE_OFFER_AGE_MS
+            now_ms.saturating_sub(timestamp.as_millis()) <= MAX_RINGABLE_OFFER_AGE_MS
         })
 }
 
@@ -2700,8 +2700,12 @@ impl WhatsAppClient {
                 CallEvent::RtcpReceived {
                     reports_video,
                     feedback,
+                    report_blocks,
                     ..
                 } => {
+                    if let Some(lost) = report_blocks.iter().map(|b| b.fraction_lost).max() {
+                        velo_audio::devices::lost_on_the_way(lost);
+                    }
                     // Which streams the feedback names, off the decrypted
                     // packet: the relay report cannot say, SRTCP encrypts
                     // past byte 8. A PLI or NACK naming our video SSRC here
@@ -2761,6 +2765,10 @@ impl WhatsAppClient {
                         );
                         calls.ask_for_keyframe(&call_id);
                     }
+                }
+                CallEvent::AudioReceptionStalled { silent_for_ms } => {
+                    warn!("call {call_id}: no sound has arrived for {silent_for_ms} ms");
+                    velo_audio::devices::nothing_arrives();
                 }
                 // The reason the call is about to end, and the only
                 // place it is ever said. `wait_ended` fires right behind
@@ -2925,6 +2933,8 @@ impl WhatsAppClient {
         crate::exec::spawn(async move {
             handle.wait_ended().await;
             let call_id = handle.call_id().to_string();
+            // Counts only. A call that broke up says here what was lost.
+            info!("call {call_id} media: {:?}", handle.media_stats());
             if let Some(camera) = calls.ended(&call_id) {
                 camera.stop().await;
             }
@@ -3253,8 +3263,7 @@ mod tests {
             &ui,
         );
         let mut old = (*replay_offer("BACKLOG")).clone();
-        old.timestamp =
-            wacore::time::from_millis(old.timestamp.unwrap().timestamp_millis() - 300_000);
+        old.timestamp = wacore::time::from_millis(old.timestamp.unwrap().as_millis() - 300_000);
         assert!(
             !old.offline,
             "an offline flag is not required for freshness"
@@ -3287,8 +3296,7 @@ mod tests {
             Arc::new(ui_queue::HistoryBudget::new()),
         );
         let mut old = (*replay_offer("LOOKUP")).clone();
-        old.timestamp =
-            wacore::time::from_millis(old.timestamp.unwrap().timestamp_millis() - 300_000);
+        old.timestamp = wacore::time::from_millis(old.timestamp.unwrap().as_millis() - 300_000);
         let old = Arc::new(old);
         // The registered offer is the one held across the name lookup; age
         // can change without either its identity or its epoch changing.

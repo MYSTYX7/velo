@@ -26,6 +26,7 @@ mod call;
 mod call_devices;
 mod calls;
 mod chat;
+pub mod clock;
 mod events;
 mod group;
 mod group_membership;

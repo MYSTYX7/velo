@@ -121,7 +121,7 @@ mod imp {
     /// Write into this week's folder of the download cache.
     pub(super) fn save(file_name: &str, data: &[u8]) -> Result<super::DownloadOutcome, String> {
         let root = cache_root().ok_or("Velo's data folder could not be located.")?;
-        let today = wacore::time::now_utc()
+        let today = velo_core::clock::now_utc()
             .with_timezone(&chrono::Local)
             .date_naive();
         write_in(&root.join(super::week_folder(today)), file_name, data)
@@ -140,7 +140,7 @@ mod imp {
         let Ok(read) = std::fs::read_dir(&root) else {
             return;
         };
-        let today = wacore::time::now_utc()
+        let today = velo_core::clock::now_utc()
             .with_timezone(&chrono::Local)
             .date_naive();
         for entry in read.flatten() {

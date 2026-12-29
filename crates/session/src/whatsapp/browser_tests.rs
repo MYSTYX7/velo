@@ -78,7 +78,9 @@ async fn membership_notice_reloads_with_phone_alias_in_browser() {
     let event = GroupUpdate::builder()
         .group_jid(group.parse().unwrap())
         .notification_id("BROWSER-MEMBERS".to_owned())
-        .timestamp(whatsapp_rust::wacore::time::from_secs(1_700_000_000).unwrap())
+        .timestamp(velo_core::clock::library(
+            velo_core::clock::from_secs(1_700_000_000).unwrap(),
+        ))
         .is_lid_addressing_mode(true)
         .action(Box::new(
             GroupNotificationAction::add()

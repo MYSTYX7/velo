@@ -894,7 +894,7 @@ impl ChatStore {
         let device_id = self.device_id();
         let is_group = jid.is_group();
         let jid = jid.to_string();
-        let now_ms = wacore::time::now_utc().timestamp_millis();
+        let now_ms = velo_core::clock::now_utc().timestamp_millis();
         let rows: Vec<(Option<i64>, bool, Option<String>)> = self
             .db()
             .read(move |conn| {
@@ -3026,7 +3026,7 @@ impl ChatStore {
     ) -> Result<()> {
         use schema::media_refs::dsl;
         let device_id = self.device_id();
-        let now_ms = wacore::time::now_utc().timestamp_millis();
+        let now_ms = velo_core::clock::now_utc().timestamp_millis();
         self.db()
             .run(move |conn| {
                 diesel::insert_into(dsl::media_refs)
@@ -3513,7 +3513,7 @@ mod tests {
     }
 
     /// `EXPLAIN QUERY PLAN` for the query as diesel actually renders it. Binds
-    /// stay unbound: the planner does not need their values, and asking it
+    /// have no values: the planner does not need their values, and asking it
     /// about hand-written SQL would pin a string this crate never runs.
     fn plan(sql: &str) -> String {
         let mut conn = SqliteConnection::establish(":memory:").expect("in-memory sqlite");
@@ -3528,9 +3528,14 @@ mod tests {
             .execute(&mut conn)
             .expect("mapping parent for the repair-generation triggers");
         conn.run_pending_migrations(MIGRATIONS).expect("migrate");
-        let rows: Vec<PlanRow> = diesel::sql_query(format!("EXPLAIN QUERY PLAN {sql}"))
-            .load(&mut conn)
-            .expect("explain");
+        // Diesel wants every placeholder bound. NULL is what SQLite takes one
+        // for that is not.
+        let mut query = diesel::sql_query(format!("EXPLAIN QUERY PLAN {sql}")).into_boxed();
+        for _ in sql.matches('?') {
+            query = query
+                .bind::<diesel::sql_types::Nullable<diesel::sql_types::Integer>, _>(None::<i32>);
+        }
+        let rows: Vec<PlanRow> = query.load(&mut conn).expect("explain");
         rows.into_iter()
             .map(|row| row.detail)
             .collect::<Vec<_>>()

@@ -16,10 +16,13 @@ use whatsapp_rust::waproto::{buffa::MessageField, whatsapp as wa};
 
 use super::WhatsAppClient;
 use super::reactions::{Given, ReactionSticker};
-use crate::exec::Task;
+use crate::exec::{MaybeSend, Task};
 
 /// What a send-like mutation produced: the server-assigned message id.
 pub type SendId = String;
+
+/// A message as WhatsApp sent it, for a holder that only passes it on.
+pub type MessageProto = Box<wa::Message>;
 
 /// Once the remote delete succeeds, a local writer failure must not invite a
 /// retry of a mutation that already happened. Keep the local update ordered
@@ -56,7 +59,7 @@ pub(super) async fn own_archive_time(
         Ok(None) => {}
         Err(e) => log::warn!("could not read what the archiving follows: {e}"),
     }
-    whatsapp_rust::wacore::time::now_utc()
+    velo_core::clock::now_utc()
 }
 
 /// Tell the store what this device just did to the archive, and when.
@@ -75,8 +78,8 @@ pub(super) fn record_own_archive(
     store.handler().handle_event(Arc::new(Event::ArchiveUpdate(
         ArchiveUpdate::builder()
             .jid(chat)
-            .timestamp(at)
-            .maybe_action_timestamp(Some(at))
+            .timestamp(velo_core::clock::library(at))
+            .maybe_action_timestamp(Some(velo_core::clock::library(at)))
             .action(Box::new(action))
             .from_full_sync(false)
             .build(),
@@ -393,7 +396,7 @@ impl WhatsAppClient {
                 sent_edit_content(&result.message).ok_or_else(|| {
                     "edit was sent but its protocol content or timestamp is missing".to_string()
                 })?;
-            let timestamp = wacore::time::from_millis(timestamp_ms)
+            let timestamp = velo_core::clock::from_millis(timestamp_ms)
                 .ok_or_else(|| "edit was sent with an invalid timestamp".to_string())?;
             live.chat_store
                 .record_edit(&chat, &message_id, sent_content, timestamp)
@@ -482,7 +485,7 @@ impl WhatsAppClient {
                     },
                     || {
                         live.chat_store
-                            .record_revoke(&chat, &message_id, wacore::time::now_utc())
+                            .record_revoke(&chat, &message_id, velo_core::clock::now_utc())
                     },
                     live.chat_store.flush(),
                 )
@@ -519,13 +522,37 @@ impl WhatsAppClient {
                             from_me,
                             participant.clone(),
                             timestamp,
-                            wacore::time::now_utc(),
+                            velo_core::clock::now_utc(),
                         )
                     },
                     live.chat_store.flush(),
                 )
                 .await
             }
+        })
+    }
+
+    /// A stored message as WhatsApp sent it, for another account to forward.
+    pub fn stored_message(
+        &self,
+        chat_jid: String,
+        message_id: String,
+    ) -> Task<Result<MessageProto, String>> {
+        let session = self.session.clone();
+        self.exec.spawn(async move {
+            let chat: Jid = chat_jid
+                .parse()
+                .map_err(|_| "not a chat address".to_string())?;
+            let Some(live) = session.lock().await.clone() else {
+                return Err("no session yet".to_string());
+            };
+            live.chat_store
+                .message(&chat, &message_id)
+                .await
+                .map_err(|e| format!("database query failed: {e}"))?
+                .ok_or_else(|| "message not found".to_string())?
+                .message
+                .ok_or_else(|| "that message has no forwardable content".to_string())
         })
     }
 
@@ -540,27 +567,30 @@ impl WhatsAppClient {
         message_id: String,
         target_chat_jid: String,
     ) -> Task<Result<SendId, String>> {
+        let stored = self.stored_message(source_chat_jid, message_id);
+        self.forward_from(
+            async move { stored.await.map_err(|error| error.to_string())? },
+            target_chat_jid,
+        )
+    }
+
+    /// Forward the message `source` answers with, which another account may
+    /// be the one to hold.
+    pub fn forward_from(
+        &self,
+        source: impl Future<Output = Result<MessageProto, String>> + MaybeSend + 'static,
+        target_chat_jid: String,
+    ) -> Task<Result<SendId, String>> {
         let session = self.session.clone();
         let reload = self.reload.clone();
         self.exec.spawn(async move {
-            let source: Jid = source_chat_jid
-                .parse()
-                .map_err(|_| "not a chat address".to_string())?;
             let target: Jid = target_chat_jid
                 .parse()
                 .map_err(|_| "not a chat address".to_string())?;
             let Some(live) = session.lock().await.clone() else {
                 return Err("no session yet".to_string());
             };
-            let stored = live
-                .chat_store
-                .message(&source, &message_id)
-                .await
-                .map_err(|e| format!("database query failed: {e}"))?
-                .ok_or_else(|| "message not found".to_string())?;
-            let Some(proto) = stored.message.map(|boxed| *boxed) else {
-                return Err("that message has no forwardable content".to_string());
-            };
+            let proto = source.await?;
             let result = live
                 .client
                 .forward_message(target.clone(), &proto)
@@ -791,7 +821,7 @@ impl WhatsAppClient {
                     .await
                     .map_err(|e| e.to_string())?;
             }
-            let now = whatsapp_rust::wacore::time::now_utc();
+            let now = velo_core::clock::now_utc();
             let mut action = wa::sync_action_value::UserStatusMuteAction::default();
             action.muted = Some(false);
             live.chat_store
@@ -800,8 +830,8 @@ impl WhatsAppClient {
                     UserStatusMuteUpdate::builder()
                         .jid(author)
                         .muted(false)
-                        .timestamp(now)
-                        .maybe_action_timestamp(Some(now))
+                        .timestamp(velo_core::clock::library(now))
+                        .maybe_action_timestamp(Some(velo_core::clock::library(now)))
                         .action(Box::new(action))
                         .from_full_sync(false)
                         .build(),
@@ -871,7 +901,7 @@ impl WhatsAppClient {
             if chat.is_group() {
                 // Bound the phone patch and our local copy to the same
                 // snapshot. Locally generated notices have no wire key.
-                let now = wacore::time::now_utc();
+                let now = velo_core::clock::now_utc();
                 let recent = live
                     .chat_store
                     .messages(&chat, None, 32)
@@ -897,7 +927,7 @@ impl WhatsAppClient {
                 let update = wacore::types::events::DeleteChatUpdate::builder()
                     .jid(chat)
                     .delete_media(true)
-                    .timestamp(now)
+                    .timestamp(velo_core::clock::library(now))
                     .action(Box::new(action))
                     .from_full_sync(false)
                     .build();

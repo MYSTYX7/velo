@@ -110,6 +110,12 @@ pub enum Action {
         channel_jid: String,
         answer_to: Outbox,
     },
+    /// The whole profile picture of `jid`, answered on `answer_to`.
+    LargePicture {
+        id: RequestId,
+        jid: String,
+        answer_to: Outbox,
+    },
     /// The phone number behind `jid`, answered on `answer_to`.
     ResolvePhone {
         id: RequestId,
@@ -170,7 +176,15 @@ pub enum Action {
         source_jid: String,
         message_id: String,
         target_jid: String,
+        /// The account to read the message from, when it is another one.
+        source: Option<Commands>,
         answer_to: Outbox,
+    },
+    /// Hand a stored message to another account, which forwards it.
+    StoredMessage {
+        jid: String,
+        message_id: String,
+        answer: tokio::sync::oneshot::Sender<Result<velo_session::MessageProto, String>>,
     },
     CallDevices {
         id: RequestId,
@@ -411,6 +425,7 @@ impl Action {
                     | Self::ListContacts { .. }
                     | Self::MessageInfo { .. }
                     | Self::ThreadReplies { .. }
+                    | Self::StoredMessage { .. }
                     // Most polls need nobody asked, and offline is one of
                     // the ways the phone does not answer.
                     | Self::CompletePollVotes { .. }

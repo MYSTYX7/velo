@@ -8,7 +8,7 @@ use velo_core::{IncomingCall, VideoStream};
 use super::*;
 use crate::video::CallFrame;
 
-mod alerts;
+pub(super) mod alerts;
 use crate::platform::notifications::call_alert::IncomingCallAlert;
 use alerts::{AlertKey, CallAlerts};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -207,6 +207,15 @@ impl Calls {
             microphone_level: if silent { 0 } else { 70 },
             speaker_level: 60,
             unheard_ms: if silent { UNHEARD_AFTER_MS } else { 0 },
+            trouble: if mode.contains("pieces") {
+                Some(velo_core::CallTrouble::TheyBreakUp)
+            } else if mode.contains("nothing") {
+                Some(velo_core::CallTrouble::NothingArrives)
+            } else if mode.contains("lost") {
+                Some(velo_core::CallTrouble::WeBreakUp)
+            } else {
+                None
+            },
         });
         if mode.contains("incoming") || mode.contains("outgoing") {
             self.state = CallState::new();
@@ -219,7 +228,7 @@ impl Calls {
                 caller_jid: "peer@example.invalid".into(),
                 is_video: false,
                 is_offline: false,
-                received_at: wacore::time::now_utc(),
+                received_at: velo_core::clock::now_utc(),
             });
         }
         if mode.contains("outgoing") {
@@ -622,6 +631,8 @@ impl Calls {
             work.retired.store(retire, Ordering::Release);
             if work.displayed {
                 cx.dismiss_system_notification(&work.key.tag()).detach();
+                #[cfg(windows)]
+                crate::own_notification::over(&work.key.call_id, cx);
             }
             drop(work);
         }
@@ -632,7 +643,14 @@ impl Calls {
         self.stop_alert(false, cx);
     }
 
-    fn post_alert_notification(&mut self, key: &AlertKey, call: &IncomingCall, cx: &App) -> bool {
+    /// Say that somebody is calling, unless `own` says Velo's own card does.
+    fn post_alert_notification(
+        &mut self,
+        key: &AlertKey,
+        call: &IncomingCall,
+        own: bool,
+        cx: &App,
+    ) -> bool {
         let Some(work) = self
             .alert_work
             .as_mut()
@@ -640,17 +658,9 @@ impl Calls {
         else {
             return false;
         };
-        cx.show_system_notification(SystemNotification {
-            tag: key.tag().into(),
-            title: crate::utils::capped_name(&call.caller_name).into(),
-            body: if call.is_video {
-                crate::tr!(IncomingVideoCallNotice)
-            } else {
-                crate::tr!(IncomingVoiceCallNotice)
-            }
-            .into(),
-            actions: Vec::new(),
-        });
+        if !own {
+            alerts::post(key, call, None, cx);
+        }
         work.displayed = true;
         true
     }
@@ -710,10 +720,18 @@ impl Calls {
                         break;
                     }
                 };
+                // The app reads this entity, so it is asked before, not within.
+                #[cfg(windows)]
+                let own = !cancel_task.load(Ordering::Acquire)
+                    && app
+                        .update(cx, |app, cx| app.show_call(&call, cx))
+                        .unwrap_or(false);
+                #[cfg(not(windows))]
+                let own = false;
                 let current = me
                     .update(cx, |calls, cx| {
                         !cancel_task.load(Ordering::Acquire)
-                            && calls.post_alert_notification(&task_key, &call, cx)
+                            && calls.post_alert_notification(&task_key, &call, own, cx)
                     })
                     .unwrap_or(false);
                 if !current {
@@ -752,7 +770,9 @@ impl Calls {
                         owner
                     })
                     .await;
-                let _ = me.update(cx, |calls, _| {
+                let _ = me.update(cx, |calls, _cx| {
+                    #[cfg(windows)]
+                    crate::own_notification::in_time(&task_key.call_id, _cx);
                     if !cancel_task.load(Ordering::Acquire)
                         && let Some(work) = calls
                             .alert_work
@@ -1392,6 +1412,8 @@ impl WhatsAppApp {
             self.record_call(call, cx);
         }
         self.sync_call_alerts(cx);
+        #[cfg(windows)]
+        self.answer_after_switch(cx);
         // Fair readiness can precede this state. Its picture is still in the slot.
         self.draw_waiting_call_frames(cx);
     }
@@ -1401,6 +1423,42 @@ impl WhatsAppApp {
         let app = cx.entity().downgrade();
         self.calls
             .update(cx, |calls, cx| calls.sync_alert(account, app, cx));
+    }
+
+    /// Stop the ringing of one call here. It goes on for the caller, and on
+    /// the card in the window.
+    #[cfg(windows)]
+    pub(super) fn silence_call(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(account) = self.client.as_ref().map(Session::account) else {
+            return;
+        };
+        self.calls
+            .update(cx, |calls, _| calls.dismiss_alert(account, id));
+        self.sync_call_alerts(cx);
+    }
+
+    /// Show a call to the shown account on Velo's own card, if it may.
+    #[cfg(windows)]
+    fn show_call(&mut self, call: &IncomingCall, cx: &mut Context<Self>) -> bool {
+        let ringing = self.call_state(cx).incoming();
+        let shown = crate::own_notification::ring(
+            crate::own_notification::Call {
+                id: call.call_id.to_string(),
+                chat: call.caller_jid.clone(),
+                name: crate::utils::capped_name(&call.caller_name),
+                account: self.notification_account(),
+                video: call.is_video,
+                shown: true,
+                // Not a second one while a call is on.
+                answerable: ringing.is_some_and(|ringing| ringing.call_id == call.call_id),
+                replies: self.find_chat(&call.caller_jid).is_some(),
+            },
+            cx,
+        );
+        if shown {
+            self.picture_caller(&call.call_id, &call.caller_jid, cx);
+        }
+        shown
     }
 
     pub(super) fn open_call_notification(&mut self, tag: &str, cx: &mut Context<Self>) -> bool {
@@ -1416,6 +1474,10 @@ impl WhatsAppApp {
             .is_some_and(|(key, _)| key.tag() == tag);
         if current {
             self.return_to_call(cx);
+        }
+        #[cfg(windows)]
+        if !current {
+            self.open_call_elsewhere(tag, cx);
         }
         true
     }
@@ -1868,9 +1930,9 @@ mod call_alert_review_regressions {
                 caller_jid: "999000@s.whatsapp.net".into(),
                 is_video: false,
                 is_offline: false,
-                received_at: wacore::time::now_utc(),
+                received_at: velo_core::clock::now_utc(),
             };
-            assert!(calls.post_alert_notification(&key, &offer, cx));
+            assert!(calls.post_alert_notification(&key, &offer, false, cx));
             calls.stop_alert(false, cx);
         });
         assert!(cancelled.load(Ordering::Acquire));
@@ -1891,7 +1953,7 @@ mod call_alert_review_regressions {
                 caller_jid: "999000@s.whatsapp.net".into(),
                 is_video: false,
                 is_offline: false,
-                received_at: wacore::time::now_utc(),
+                received_at: velo_core::clock::now_utc(),
             });
             assert!(calls.alerts.follow(Some(account), &calls.state));
             calls.silence_alerts(cx);
@@ -2046,7 +2108,7 @@ mod call_control_tests {
                 caller_jid: "999001@s.whatsapp.net".into(),
                 is_video: true,
                 is_offline: false,
-                received_at: wacore::time::now_utc(),
+                received_at: velo_core::clock::now_utc(),
             });
             let image = Arc::new(RenderImage::new(smallvec::SmallVec::from_elem(
                 image::Frame::new(image::RgbaImage::new(1, 1)),
@@ -2087,7 +2149,7 @@ mod call_control_tests {
                     caller_jid: "999000@s.whatsapp.net".into(),
                     is_video: false,
                     is_offline: false,
-                    received_at: wacore::time::now_utc(),
+                    received_at: velo_core::clock::now_utc(),
                 });
             });
             app.hang_up(cx);

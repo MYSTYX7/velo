@@ -457,7 +457,12 @@ fn build_items(
             meets_below,
             ..
         }) = items.last_mut()
-            && goes_on(&messages[*ix], is_group, &summary, wacore::time::now_utc())
+            && goes_on(
+                &messages[*ix],
+                is_group,
+                &summary,
+                velo_core::clock::now_utc(),
+            )
         {
             *ends_run = false;
             *meets_below = !is_drawn_without_bubble(&messages[*ix]);
@@ -619,6 +624,7 @@ mod tests {
                         is_group,
                         is_own_number: false,
                         quoted_sender_is_self: false,
+                        quoted_group: None,
                         starts_run: true,
                         picture_place: None,
                         in_sight: Default::default(),
@@ -729,6 +735,7 @@ mod tests {
                     preview: "which?".into(),
                     kind: None,
                     from_status: false,
+                    from_chat: None,
                 })
             },
             |m| m.revoked = true,
@@ -1197,6 +1204,7 @@ mod tests {
             preview: "Lunch?".into(),
             kind: None,
             from_status: false,
+            from_chat: None,
         });
         let mut sticker = said("STICKER", "");
         sticker.2.media = Some(velo_core::MediaContent::sticker(
@@ -1322,7 +1330,7 @@ mod tests {
         assert!(!goes_on(&last, false, &typing(&["Ana"]), at(16, 9)));
 
         // The bubble above is drawn as one with more below it.
-        for (sent, joined) in [(wacore::time::now_utc(), true), (at(14, 9), false)] {
+        for (sent, joined) in [(velo_core::clock::now_utc(), true), (at(14, 9), false)] {
             let last = message("a", false, sent);
             let items = build_items(&[last], false, Some(typing(&["Ana"])), None);
             let TimelineItem::Message {
@@ -1559,6 +1567,7 @@ mod tests {
             preview: long.into(),
             kind: None,
             from_status: false,
+            from_chat: None,
         });
         let mut card = received("CARD", "It is at the front desk.", photo(1600, 1000));
         card.business = Some(BusinessContent {

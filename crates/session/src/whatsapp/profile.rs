@@ -37,6 +37,29 @@ impl WhatsAppClient {
         self.read_profile(Some(jid), true)
     }
 
+    /// The id of somebody's whole picture and where to fetch it. `None` for a
+    /// person without one, or who keeps it to themselves.
+    pub fn large_picture(&self, jid: String) -> Task<Result<Option<(String, String)>, String>> {
+        let session = self.session.clone();
+        self.exec.spawn(async move {
+            let live = session.lock().await.clone().ok_or("no session yet")?;
+            let target = profile_target(Some(jid), None, None)?;
+            let picture = live
+                .client
+                .pictures()
+                .lookup(ProfilePictureRequest::new(
+                    ProfilePictureTarget::Contact(&target),
+                    ProfilePictureType::Full,
+                ))
+                .await
+                .map_err(|e| format!("the picture could not be looked up: {e}"))?;
+            Ok(match picture {
+                ProfilePictureLookup::Found(picture) => Some((picture.id, picture.url)),
+                _ => None,
+            })
+        })
+    }
+
     fn read_profile(
         &self,
         jid: Option<String>,

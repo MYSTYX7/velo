@@ -52,7 +52,7 @@ pub(super) fn apply_event(
             if let AckApplied::Deferrable(chat) =
                 apply_server_ack_with_operations(conn, device_id, ack, cs, deferred)?
             {
-                deferred.defer(ack, chat, wacore::time::now_utc().timestamp_millis());
+                deferred.defer(ack, chat, velo_core::clock::now_utc().timestamp_millis());
             }
             Ok(())
         }
@@ -68,7 +68,7 @@ pub(super) fn apply_event(
                     msg_id: &undec.info.id,
                     sender_jid: &sender,
                     from_me: undec.info.source.is_from_me,
-                    timestamp_ms: undec.info.timestamp.timestamp_millis(),
+                    timestamp_ms: undec.info.timestamp.as_millis(),
                     kind,
                     text: None,
                     proto: None,
@@ -90,7 +90,7 @@ pub(super) fn apply_event(
                     &chat,
                     ChatBump {
                         msg_id: &undec.info.id,
-                        ts_ms: undec.info.timestamp.timestamp_millis(),
+                        ts_ms: undec.info.timestamp.as_millis(),
                         preview: None,
                         kind: Some(kind),
                         unread_delta: i32::from(!undec.info.source.is_from_me),
@@ -102,7 +102,7 @@ pub(super) fn apply_event(
                         conn,
                         device_id,
                         &chat,
-                        undec.info.timestamp.timestamp_millis(),
+                        undec.info.timestamp.as_millis(),
                         cs,
                     )?;
                 }
@@ -189,7 +189,7 @@ pub(super) fn apply_event(
                 .action
                 .pinned
                 .unwrap_or(false)
-                .then(|| update.timestamp.timestamp_millis());
+                .then(|| update.timestamp.as_millis());
             let chat = crate::lid::route_chat_key(conn, device_id, &update.jid.to_string(), cs)?;
             crate::store::chat_rows::ensure_preference_chat(conn, device_id, &chat)?;
             // Only when it is news, the same rule the subject change already
@@ -268,7 +268,7 @@ pub(super) fn apply_event(
             let decided_at_ms = update
                 .action_timestamp
                 .unwrap_or(update.timestamp)
-                .timestamp_millis();
+                .as_millis();
             let stored: Vec<(i32, i64)> = schema::status_mutes::table
                 .filter(schema::status_mutes::device_id.eq(device_id))
                 .filter(schema::status_mutes::jid.eq_any(&candidates))
@@ -324,20 +324,13 @@ pub(super) fn apply_event(
             // The action's own time when it carries one, as for a status mute:
             // a replay repeats old decisions, and the newest one holds.
             let decided_at = update.action_timestamp.unwrap_or(update.timestamp);
-            super::archive::decide(
-                conn,
-                device_id,
-                &chat,
-                archived,
-                decided_at.timestamp_millis(),
-                cs,
-            )
+            super::archive::decide(conn, device_id, &chat, archived, decided_at.as_millis(), cs)
         }
         Event::UnarchiveChatsSettingUpdate(update) => super::archive::set_unarchive_on_message(
             conn,
             device_id,
             update.unarchive_chats,
-            update.timestamp.timestamp_millis(),
+            update.timestamp.as_millis(),
             cs,
         ),
         Event::MarkChatAsReadUpdate(update) => {
@@ -373,7 +366,7 @@ pub(super) fn apply_event(
                             .select(diesel::dsl::max(dsl::timestamp_ms))
                             .first(conn)
                             .optional()?;
-                        let read_at_ms = update.timestamp.timestamp_millis();
+                        let read_at_ms = update.timestamp.as_millis();
                         // Empty chat: the action's own timestamp is the read
                         // moment — the state must still advance, or a later
                         // stale replay resurrects a badge this read cleared.
@@ -438,7 +431,7 @@ pub(super) fn apply_event(
                         .filter(m::device_id.eq(device_id))
                         .filter(m::chat_jid.eq(&chat))
                         .filter(m::group_membership.is_not_null())
-                        .filter(m::timestamp_ms.le(update.timestamp.timestamp_millis())),
+                        .filter(m::timestamp_ms.le(update.timestamp.as_millis())),
                 )
                 .execute(conn)?;
             }

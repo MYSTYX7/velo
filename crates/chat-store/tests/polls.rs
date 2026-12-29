@@ -595,7 +595,7 @@ async fn the_message_after_a_poll_is_one_the_phone_knows() {
 async fn a_new_database_keeps_votes_from_the_start() {
     let (_store, chat_store) = test_store().await;
     let since = chat_store.poll_votes_kept_since().await.unwrap().unwrap();
-    let age = wacore::time::now_utc() - since;
+    let age = velo_core::clock::now_utc() - since;
     assert!(
         age.num_seconds().abs() < 600,
         "stamped when it was made: {age}"

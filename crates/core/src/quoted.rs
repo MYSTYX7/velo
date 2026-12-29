@@ -27,6 +27,9 @@ pub struct QuotedMessage {
     /// chat this answers in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_status: bool,
+    /// The group the original is in, when this answers it in private.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_chat: Option<String>,
 }
 
 /// The non-text shape of a quoted message, so the quote can say `Photo`
@@ -104,6 +107,7 @@ mod tests {
             preview: preview.to_string(),
             kind,
             from_status: false,
+            from_chat: None,
         }
     }
 

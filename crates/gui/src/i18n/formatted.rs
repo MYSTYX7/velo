@@ -33,7 +33,6 @@ formatted_catalog! {
     also(capabilities) => ("Also: {capabilities}", "Também: {capabilities}");
     files(count) => ("{count} files", "{count} arquivos");
     forward_chat_limit(limit) => ("Choose up to {limit} chats. Deselect one to change recipients.", "Escolha até {limit} conversas. Desmarque uma para mudar os destinatários.");
-    forward_summary(messages, chats, limit) => ("Messages: {messages} · Chats: {chats}/{limit}", "Mensagens: {messages} · Conversas: {chats}/{limit}");
     messages_selected(count) => ("{count} selected", "{count} selecionadas");
     unread_chats(count) => ("{count} unread chats", "{count} conversas não lidas");
     unread_messages(count) => ("{count} unread messages", "{count} mensagens não lidas");

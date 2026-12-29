@@ -12,15 +12,15 @@ mod desktop;
 mod stack;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Global, WeakEntity,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Global, WeakEntity, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowId, WindowKind, WindowOptions,
     px, size,
 };
 
 use crate::app::WhatsAppApp;
 pub(crate) use cards::Cards;
-pub use cards::PHOTO_SHAPE;
 use cards::Shadows;
+pub use cards::{Call, FACE_PIXELS, PHOTO_SHAPE, POSTER_PIXELS};
 pub use stack::{Message, Person, Photo, Words};
 
 /// Velo's own window, and what is in it.
@@ -33,12 +33,20 @@ struct Home {
 impl Home {
     /// Bring Velo forward with this chat, as a click on Windows' own does.
     fn open(&self, chat: &str, cx: &mut App) {
+        self.forward(cx, |app, window, cx| {
+            app.open_notified_chat(chat, window, cx);
+        });
+    }
+
+    fn forward(
+        &self,
+        cx: &mut App,
+        act: impl FnOnce(&mut WhatsAppApp, &mut Window, &mut Context<WhatsAppApp>),
+    ) {
         let _ = self.window.update(cx, |_, window, cx| {
             cx.activate(true);
             window.activate_window();
-            let _ = self
-                .app
-                .update(cx, |app, cx| app.open_notified_chat(chat, window, cx));
+            let _ = self.app.update(cx, |app, cx| act(app, window, cx));
         });
     }
 }
@@ -101,6 +109,69 @@ pub fn show(message: Message, cx: &mut App) -> bool {
     true
 }
 
+/// Show that somebody is calling, soon. `false` when that is for Windows to
+/// say.
+pub fn ring(call: Call, cx: &App) -> bool {
+    if !crate::labs::tries(crate::labs::Trial::OwnNotifications)
+        || !cx.has_global::<Notifications>()
+        || !velo_platform::windows_desktop::may_show_own()
+    {
+        return false;
+    }
+    let notifications = cx.global::<Notifications>();
+    let departures = notifications.departures;
+    let delivery = notifications.delivery.clone();
+    cx.spawn(async move |cx| {
+        let _guard = delivery.lock().await;
+        let shown = match here(departures, cx).await {
+            Ok(Some(cards)) => cards.update(cx, |cards, window, cx| cards.ring(call, window, cx)),
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = shown {
+            log::error!("could not show a call: {error}");
+        }
+    })
+    .detach();
+    true
+}
+
+/// Change the card of a call, once everything asked before has been done.
+fn about_call(cx: &App, act: impl FnOnce(&mut Cards, &mut Window, &mut Context<Cards>) + 'static) {
+    let Some(notifications) = cx.try_global::<Notifications>() else {
+        return;
+    };
+    let delivery = notifications.delivery.clone();
+    cx.spawn(async move |cx| {
+        let _guard = delivery.lock().await;
+        let open = cx.update(|cx| cx.try_global::<Notifications>()?.open);
+        if let Some((cards, _)) = open {
+            let _ = cards.update(cx, act);
+        }
+    })
+    .detach();
+}
+
+/// The call is over, or somebody has answered it.
+pub fn over(id: &str, cx: &App) {
+    let id = id.to_owned();
+    about_call(cx, move |cards, window, cx| cards.over(&id, window, cx));
+}
+
+/// The ringtone of the call has just started.
+pub fn in_time(id: &str, cx: &App) {
+    let id = id.to_owned();
+    about_call(cx, move |cards, _, _| cards.in_time(&id));
+}
+
+/// The caller's picture, in the shapes the two cards have.
+pub fn pictured(id: &str, face: Photo, poster: Photo, cx: &App) {
+    let id = id.to_owned();
+    about_call(cx, move |cards, _, cx| {
+        cards.pictured(&id, face, poster, cx)
+    });
+}
+
 /// The sample from Settings, which belongs to no chat.
 pub fn show_test(cx: &mut App) -> bool {
     let text = crate::tr!(TestNotificationWorks);
@@ -146,7 +217,8 @@ pub fn owns(id: WindowId, cx: &App) -> bool {
 pub(crate) fn review(
     app: &gpui::Entity<WhatsAppApp>,
     messages: Vec<Message>,
-    window: &mut gpui::Window,
+    calls: Vec<Call>,
+    window: &mut Window,
     cx: &mut App,
 ) -> gpui::Entity<Cards> {
     let home = Home {
@@ -159,6 +231,9 @@ pub(crate) fn review(
         for message in messages {
             cards.receive(message, window, cx);
         }
+        for call in calls {
+            cards.ring(call, window, cx);
+        }
         cards.stay();
     });
     cards
@@ -166,6 +241,19 @@ pub(crate) fn review(
 
 async fn receive(message: Message, departures: u64, cx: &mut AsyncApp) -> anyhow::Result<()> {
     let group = message.group;
+    let Some(window) = here(departures, cx).await? else {
+        return Ok(());
+    };
+    let sound = window.update(cx, |cards, window, cx| cards.receive(message, window, cx))?;
+    if sound {
+        crate::platform::notifications::play_message_chime(group);
+    }
+    Ok(())
+}
+
+/// The window for the cards, made if this is the first one. `None` once the
+/// account that something was to be shown for has gone away.
+async fn here(departures: u64, cx: &mut AsyncApp) -> anyhow::Result<Option<WindowHandle<Cards>>> {
     let Some((open, home)) = cx.update(|cx| {
         let notifications = cx.try_global::<Notifications>()?;
         if notifications.departures != departures {
@@ -174,24 +262,18 @@ async fn receive(message: Message, departures: u64, cx: &mut AsyncApp) -> anyhow
         desktop::set_width(cards::width(cx));
         Some((notifications.open, notifications.home.clone()))
     }) else {
-        return Ok(());
+        return Ok(None);
     };
     let window = match open {
         Some((window, _)) => window,
         None => make(home, cx).await?,
     };
     // A different account may have taken over during either open.
-    if !cx.update(|cx| {
+    let current = cx.update(|cx| {
         cx.try_global::<Notifications>()
             .is_some_and(|n| n.departures == departures)
-    }) {
-        return Ok(());
-    }
-    let sound = window.update(cx, |cards, window, cx| cards.receive(message, window, cx))?;
-    if sound {
-        crate::platform::notifications::play_message_chime(group);
-    }
-    Ok(())
+    });
+    Ok(current.then_some(window))
 }
 
 async fn make(home: Home, cx: &mut AsyncApp) -> anyhow::Result<WindowHandle<Cards>> {

@@ -15,8 +15,97 @@ pub(super) async fn current_ringtone_preferences(
     }
 }
 
+/// Say on the desktop that somebody is calling, as the system says things.
+pub(in crate::app) fn post(
+    key: &AlertKey,
+    call: &IncomingCall,
+    account: Option<&str>,
+    cx: &gpui::App,
+) {
+    let name = crate::utils::capped_name(&call.caller_name);
+    cx.show_system_notification(gpui::SystemNotification {
+        tag: key.tag().into(),
+        title: match account {
+            Some(account) => format!("{name} · {account}").into(),
+            None => name.into(),
+        },
+        body: if call.is_video {
+            crate::tr!(IncomingVideoCallNotice)
+        } else {
+            crate::tr!(IncomingVoiceCallNotice)
+        }
+        .into(),
+        actions: Vec::new(),
+    });
+}
+
+/// The ringtone for a call to an account this window is not showing. It stops
+/// when this is dropped.
+#[cfg(windows)]
+pub(in crate::app) struct Ring {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    _playing: gpui::Task<()>,
+}
+
+#[cfg(windows)]
+impl Ring {
+    pub fn start(key: AlertKey, session: &crate::session::Session, cx: &gpui::App) -> Self {
+        use crate::platform::notifications::call_alert::IncomingCallAlert;
+        use gpui::AppContext as _;
+
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let settings = session.call_devices(velo_ipc::CallDeviceAction::Preferences);
+        let stopped = stop.clone();
+        let playing = cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+            let preferences = match current_ringtone_preferences(|| settings).await {
+                Ok(preferences) => preferences,
+                Err(reason) => {
+                    log::warn!("incoming call ringtone settings unavailable: {reason}");
+                    return;
+                }
+            };
+            let (account, tag) = (key.account, key.tag());
+            let playing = cx.background_spawn(async move {
+                let claimed = IncomingCallAlert::claim(
+                    account,
+                    tag,
+                    stopped.clone(),
+                    stopped,
+                    Default::default(),
+                );
+                let mut alert = claimed?;
+                if let Some(alert) = &mut alert {
+                    alert.play(preferences)?;
+                }
+                anyhow::Ok(alert)
+            });
+            let _alert = match playing.await {
+                Ok(alert) => alert,
+                Err(error) => {
+                    log::warn!("incoming call ringtone failed: {error:#}");
+                    return;
+                }
+            };
+            cx.update(|cx| crate::own_notification::in_time(&key.call_id, cx));
+            // It plays for as long as it is held.
+            std::future::pending::<()>().await;
+        });
+        Self {
+            stop,
+            _playing: playing,
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Ring {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct AlertKey {
+pub(in crate::app) struct AlertKey {
     pub account: AccountId,
     pub call_id: String,
 }
@@ -135,7 +224,7 @@ mod call_alert_tests {
             caller_jid: "999000@s.whatsapp.net".into(),
             is_video: true,
             is_offline: false,
-            received_at: wacore::time::now_utc(),
+            received_at: velo_core::clock::now_utc(),
         }
     }
 

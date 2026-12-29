@@ -355,7 +355,16 @@ use std::path::PathBuf;
 ///
 /// 68 adds `NotifyElsewhere`. An older window would drop it, and the message
 /// would be announced nowhere.
-pub const PROTOCOL_VERSION: u32 = 68;
+///
+/// 69 adds `LargePicture`. A window on Windows also announces the calls to the
+/// accounts it is not showing, which a v68 window would leave unannounced.
+///
+/// 70 adds `ForwardMessage.source_account`. An older daemon would drop it, and
+/// look for the message in the account it is being sent from.
+///
+/// 71 adds `QuotedMessage.from_chat`. An older daemon would drop it, and the
+/// answer would point at a message that is not in its chat.
+pub const PROTOCOL_VERSION: u32 = 71;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

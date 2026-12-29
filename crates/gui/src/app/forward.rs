@@ -8,6 +8,9 @@ use gpui_component::ActiveTheme as _;
 use gpui_component::FocusTrapElement as _;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Input, InputEvent, InputState};
+use velo_core::AccountId;
+
+mod window;
 
 // Keep the recipients small enough to review before sending.
 const MAX_FORWARD_CHATS: usize = 5;
@@ -25,12 +28,20 @@ pub struct ForwardMessage {
 #[action(namespace = chat, no_json)]
 pub struct NewChat;
 
+/// A chat a message is forwarded to, and the account that sends it there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Recipient {
+    /// Another account than the one shown.
+    pub account: Option<AccountId>,
+    pub jid: String,
+}
+
 /// What choosing a chat in the picker does.
 pub(super) enum Purpose {
     Forward {
         source_jid: String,
         message_ids: Vec<String>,
-        recipients: Vec<String>,
+        recipients: Vec<Recipient>,
         note: Entity<InputState>,
     },
     NewChat,
@@ -51,7 +62,6 @@ impl Purpose {
 /// The picker while it is open.
 pub(super) struct ForwardPicker {
     pub purpose: Purpose,
-    pub preview: String,
     pub input: Entity<InputState>,
     /// Saved contacts, for New chat; loaded once when it opens.
     pub contacts: Vec<velo_ipc::ContactSummary>,
@@ -64,6 +74,8 @@ pub(super) struct ForwardPicker {
     /// what Enter acts on. Written by the renderer, which is the one place
     /// that knows the order.
     pub choices: std::cell::RefCell<Vec<PickerChoice>>,
+    /// Where the pictures of a forward are scrolled to.
+    pub scroll: gpui::ScrollHandle,
     /// The "New contact" form, while it is open in place of the list.
     pub new_contact: Option<NewContactForm>,
 }
@@ -72,6 +84,7 @@ pub(super) struct ForwardPicker {
 #[derive(Clone, Debug)]
 pub(super) enum PickerChoice {
     Chat(String),
+    Recipient(Recipient),
     Contact { jid: String, name: String },
     NewContact,
 }
@@ -124,7 +137,6 @@ impl WhatsAppApp {
         }
         self.open_picker(
             Purpose::NewChat,
-            String::new(),
             "Search a name, or type a number with its country code",
             window,
             cx,
@@ -143,13 +155,7 @@ impl WhatsAppApp {
         let Some(to) = self.selected_chat.clone() else {
             return;
         };
-        self.open_picker(
-            Purpose::ShareContact { to },
-            String::new(),
-            "Search a contact",
-            window,
-            cx,
-        );
+        self.open_picker(Purpose::ShareContact { to }, "Search a contact", window, cx);
         self.load_picker_contacts(cx);
     }
 
@@ -351,7 +357,6 @@ impl WhatsAppApp {
     pub(super) fn open_picker(
         &mut self,
         purpose: Purpose,
-        preview: String,
         placeholder: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -364,7 +369,9 @@ impl WhatsAppApp {
                 InputEvent::Change => {
                     if let Some(picker) = app.forward_picker.as_mut() {
                         picker.highlight = 0;
+                        picker.scroll.set_offset(Default::default());
                     }
+                    app.demand_forward_pictures(cx);
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => app.choose_highlighted(window, cx),
@@ -374,13 +381,13 @@ impl WhatsAppApp {
         .detach();
         self.forward_picker = Some(ForwardPicker {
             purpose,
-            preview,
             input,
             contacts: Vec::new(),
             contacts_loading: false,
             contacts_error: None,
             highlight: 0,
             choices: std::cell::RefCell::new(Vec::new()),
+            scroll: gpui::ScrollHandle::new(),
             new_contact: None,
         });
         cx.notify();
@@ -410,20 +417,12 @@ impl WhatsAppApp {
             .as_mut()
             .map(|picker| &mut picker.purpose)
         {
-            Some(Purpose::Forward { recipients, .. }) => {
-                if let Some(index) = recipients.iter().position(|jid| jid == &target) {
-                    recipients.remove(index);
-                } else if recipients.len() >= MAX_FORWARD_CHATS {
-                    self.notify_user(
-                        crate::tr!(forward_chat_limit, MAX_FORWARD_CHATS),
-                        notices::Tone::Problem,
-                        cx,
-                    );
-                    return;
-                } else {
-                    recipients.push(target);
-                }
-                cx.notify();
+            Some(Purpose::Forward { .. }) => {
+                let to = Recipient {
+                    account: None,
+                    jid: target,
+                };
+                self.toggle_recipient(to, cx);
             }
             Some(Purpose::NewChat) => {
                 self.forward_picker = None;
@@ -441,6 +440,26 @@ impl WhatsAppApp {
         }
     }
 
+    pub(super) fn toggle_recipient(&mut self, to: Recipient, cx: &mut Context<Self>) {
+        let purpose = self.forward_picker.as_mut().map(|open| &mut open.purpose);
+        let Some(Purpose::Forward { recipients, .. }) = purpose else {
+            return;
+        };
+        if let Some(index) = recipients.iter().position(|chosen| *chosen == to) {
+            recipients.remove(index);
+        } else if recipients.len() >= MAX_FORWARD_CHATS {
+            self.notify_user(
+                crate::tr!(forward_chat_limit, MAX_FORWARD_CHATS),
+                notices::Tone::Problem,
+                cx,
+            );
+            return;
+        } else {
+            recipients.push(to);
+        }
+        cx.notify();
+    }
+
     /// Open the one-to-one chat with `jid`, ready to type: the existing one
     /// when there is one, otherwise a new one. How "message this person" works
     /// from everywhere it is offered: New chat, a sender's name in a group, a
@@ -449,6 +468,18 @@ impl WhatsAppApp {
         &mut self,
         jid: String,
         name: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.message_person_about(jid, name, None, window, cx);
+    }
+
+    /// The same, with a message of theirs from elsewhere to answer.
+    pub(super) fn message_person_about(
+        &mut self,
+        jid: String,
+        name: Option<String>,
+        about: Option<ReplyDraft>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -470,13 +501,13 @@ impl WhatsAppApp {
                     let target = found
                         .filter(|stored| app.find_chat(stored).is_some())
                         .unwrap_or(jid);
-                    app.open_person_chat(target, name, window, cx);
+                    app.open_person_chat(target, name, about, window, cx);
                 });
             })
             .detach();
             return;
         }
-        self.open_person_chat(jid, name, window, cx);
+        self.open_person_chat(jid, name, about, window, cx);
     }
 
     /// [`message_person`](Self::message_person) once the address is settled.
@@ -484,6 +515,7 @@ impl WhatsAppApp {
         &mut self,
         jid: String,
         name: Option<String>,
+        about: Option<ReplyDraft>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -505,6 +537,9 @@ impl WhatsAppApp {
         self.group_panel = None;
         self.contact_info_open = false;
         self.select_chat(jid, ChatOpen::ToCompose, window, cx);
+        if let Some(draft) = about {
+            self.set_reply(draft, window, cx);
+        }
     }
 
     /// Move the picker's highlight by `step` rows, clamped to the list.
@@ -519,6 +554,7 @@ impl WhatsAppApp {
         let next = picker.highlight.saturating_add_signed(step).min(count - 1);
         if next != picker.highlight {
             picker.highlight = next;
+            picker.scroll.scroll_to_item(next);
             cx.notify();
         }
     }
@@ -534,6 +570,7 @@ impl WhatsAppApp {
         let choice = picker.choices.borrow().get(picker.highlight).cloned();
         match choice {
             Some(PickerChoice::Chat(jid)) => self.pick_chat(jid, window, cx),
+            Some(PickerChoice::Recipient(to)) => self.toggle_recipient(to, cx),
             Some(PickerChoice::Contact { jid, name }) => {
                 self.pick_contact(jid, Some(name), window, cx);
             }
@@ -544,6 +581,7 @@ impl WhatsAppApp {
 
     pub(super) fn cancel_forward_picker(&mut self, cx: &mut Context<Self>) -> bool {
         if self.forward_picker.take().is_some() {
+            self.follow_other_accounts(cx);
             cx.notify();
             true
         } else {
@@ -551,7 +589,16 @@ impl WhatsAppApp {
         }
     }
 
-    fn send_forwards(&mut self, cx: &mut Context<Self>) {
+    /// Whether messages are being forwarded, or about to be.
+    pub(super) fn forwards_messages(&self) -> bool {
+        Arc::strong_count(&self.forwarding) > 1
+            || self
+                .forward_picker
+                .as_ref()
+                .is_some_and(|picker| matches!(picker.purpose, Purpose::Forward { .. }))
+    }
+
+    pub(super) fn send_forwards(&mut self, cx: &mut Context<Self>) {
         let Some(ForwardPicker {
             purpose:
                 Purpose::Forward {
@@ -568,7 +615,11 @@ impl WhatsAppApp {
         if recipients.is_empty() {
             return;
         }
-        let Some(client) = self.client.as_ref().filter(|_| self.is_connected()) else {
+        let sessions: Option<Vec<_>> = recipients
+            .iter()
+            .map(|to| Some((to.clone(), self.sending_session(to.account)?)))
+            .collect();
+        let Some(targets) = sessions else {
             self.notify_user(
                 "Velo is not connected yet. Try again in a moment.",
                 notices::Tone::Problem,
@@ -576,11 +627,14 @@ impl WhatsAppApp {
             );
             return;
         };
-        let client = client.handle();
         let forwarding = self.forwarding.clone();
         let source = source_jid.clone();
         let ids = message_ids.clone();
-        let targets = recipients.clone();
+        let destination = match recipients.as_slice() {
+            [to] => self.forward_name(to),
+            several => format!("{} chats", several.len()),
+        };
+        let shown = self.account_selection.active;
         let note = note.read(cx).value().trim().to_owned();
         // Consume the confirmation before the first request so a second click is harmless.
         self.forward_picker = None;
@@ -588,11 +642,13 @@ impl WhatsAppApp {
         cx.spawn(async move |entity: WeakEntity<Self>, cx| {
             let mut failed = 0;
             let mut first_error = None;
-            for target in &targets {
+            for (target, client) in &targets {
+                let from_account = target.account.map(|_| shown);
                 let mut complete = true;
                 for id in &ids {
                     let from = source.clone();
-                    let answer = client.forward_message(from, id.clone(), target.clone());
+                    let answer =
+                        client.forward_message(from_account, from, id.clone(), target.jid.clone());
                     let error = match answer.await {
                         Ok(Ok(())) => continue,
                         Ok(Err(error)) => error,
@@ -604,7 +660,7 @@ impl WhatsAppApp {
                 }
                 if complete && !note.is_empty() {
                     client.send_message(
-                        target,
+                        &target.jid,
                         &note,
                         Self::next_local_id("local"),
                         None,
@@ -613,10 +669,12 @@ impl WhatsAppApp {
                     );
                 }
             }
-            let _ = entity.update(cx, |app, cx| {
+            let _ = entity.update(cx, move |app, cx| {
                 if !Arc::ptr_eq(&forwarding, &app.forwarding) {
                     return;
                 }
+                drop(forwarding);
+                app.follow_other_accounts(cx);
                 if let Some(error) = first_error {
                     let total = ids.len() * targets.len();
                     app.notify_user(
@@ -625,11 +683,6 @@ impl WhatsAppApp {
                         cx,
                     );
                 } else {
-                    let destination = if targets.len() == 1 {
-                        app.forward_name(&targets[0])
-                    } else {
-                        format!("{} chats", targets.len())
-                    };
                     app.notify_user(
                         format!("Forwarded to {destination}"),
                         notices::Tone::Info,
@@ -641,11 +694,11 @@ impl WhatsAppApp {
         .detach();
     }
 
-    fn forward_name(&self, jid: &str) -> String {
-        self.find_chat(jid)
-            .map(|chat| chat_row::display_name(&chat.name, self.is_own_number(jid)))
+    fn forward_name(&self, to: &Recipient) -> String {
+        self.forward_row(to)
+            .map(|row| row.name)
             .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| jid.to_owned())
+            .unwrap_or_else(|| to.jid.clone())
     }
 
     /// The chats the picker offers for `query`, most recent first, as the
@@ -681,56 +734,6 @@ impl WhatsAppApp {
         let close = entity.clone();
         let hover = theme.list_hover;
         let avatar_size = metrics.avatar_inline();
-        let forwarding = matches!(picker.purpose, Purpose::Forward { .. });
-        let footer = match &picker.purpose {
-            Purpose::Forward {
-                recipients,
-                note,
-                message_ids,
-                ..
-            } if !recipients.is_empty() => {
-                let names = recipients
-                    .iter()
-                    .map(|jid| self.forward_name(jid))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let send = entity.clone();
-                Some(
-                    div()
-                        .flex_shrink_0()
-                        .flex()
-                        .flex_col()
-                        .gap(metrics.space_md())
-                        .p(metrics.space_lg())
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .child(crate::tr!(
-                            forward_summary,
-                            message_ids.len(),
-                            recipients.len(),
-                            MAX_FORWARD_CHATS
-                        ))
-                        .child(Input::new(note).w_full())
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(metrics.space_md())
-                                .child(div().flex_1().min_w_0().truncate().child(names))
-                                .child(
-                                    gpui_component::button::Button::new("forward-send")
-                                        .label(crate::tr!(Send))
-                                        .primary()
-                                        .on_click(move |_, _, cx| {
-                                            send.update(cx, |app, cx| app.send_forwards(cx));
-                                        }),
-                                ),
-                        ),
-                )
-            }
-            _ => None,
-        };
-
         // What each drawn row does, kept beside the rows in the same order so
         // Enter acts on exactly the row the highlight is on. `None` is a
         // section heading, which the arrow keys skip.
@@ -742,16 +745,11 @@ impl WhatsAppApp {
             .iter()
             .map(|chat| {
                 let target = chat.jid.clone();
-                let selected = matches!(
-                    &picker.purpose,
-                    Purpose::Forward { recipients, .. } if recipients.contains(&target)
-                );
                 let entity = entity.clone();
                 let name =
                     crate::app::chat_row::display_name(&chat.name, self.is_own_number(&chat.jid));
                 div()
                     .id(SharedString::from(format!("forward-{}", chat.jid)))
-                    .when(selected, |el| el.bg(hover))
                     .w_full()
                     .flex()
                     .items_center()
@@ -764,23 +762,6 @@ impl WhatsAppApp {
                     .on_click(move |_, window, cx| {
                         let target = target.clone();
                         entity.update(cx, |app, cx| app.pick_chat(target, window, cx));
-                    })
-                    .when(forwarding, |el| {
-                        el.child(
-                            div()
-                                .flex_shrink_0()
-                                .size(metrics.icon_small())
-                                .rounded(metrics.radius_sm())
-                                .border_1()
-                                .border_color(theme.muted_foreground)
-                                .when(selected, |el| {
-                                    el.bg(theme.primary).border_color(theme.primary).child(
-                                        gpui_component::Icon::new(gpui_component::IconName::Check)
-                                            .size(metrics.icon_small())
-                                            .text_color(theme.primary_foreground),
-                                    )
-                                }),
-                        )
                     })
                     .child(
                         crate::components::Avatar::new(chat.jid.clone(), &name, avatar_size)
@@ -1066,8 +1047,7 @@ impl WhatsAppApp {
         *picker.choices.borrow_mut() = row_choices.into_iter().flatten().collect();
         let empty = rows.is_empty();
         let title = match &picker.purpose {
-            Purpose::Forward { message_ids, .. } if message_ids.len() > 1 => "Forward messages to",
-            Purpose::Forward { .. } => "Forward message to",
+            Purpose::Forward { .. } => crate::tr!(ForwardTo),
             Purpose::NewChat if picker.new_contact.is_some() => "New contact",
             Purpose::NewChat => "New chat",
             Purpose::ShareContact { .. } => "Share contact",
@@ -1192,15 +1172,6 @@ impl WhatsAppApp {
                                         ),
                                     ),
                             )
-                            .when(!picker.preview.is_empty(), |el| {
-                                el.child(
-                                    div()
-                                        .text_size(metrics.text_secondary())
-                                        .text_color(theme.muted_foreground)
-                                        .truncate()
-                                        .child(picker.preview.clone()),
-                                )
-                            })
                             .when(!showing_form, |el| {
                                 el.child(Input::new(&picker.input).w_full())
                             }),
@@ -1221,15 +1192,12 @@ impl WhatsAppApp {
                                         .p(metrics.space_xl())
                                         .text_size(metrics.text_secondary())
                                         .text_color(theme.muted_foreground)
-                                        .child(if forwarding {
-                                            "No chats match."
-                                        } else {
-                                            "No chats match. To start one, type the number with its country code."
-                                        }),
+                                        .child(
+                                            "No chats match. To start one, type the number with its country code.",
+                                        ),
                                 )
                             }),
-                    ))
-                    .children(footer),
+                    )),
                 "forward-card",
             ))
             .focus_trap("forward-trap", focus)

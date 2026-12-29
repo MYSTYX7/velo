@@ -27,6 +27,7 @@
 //! shows reactions with stickers.
 //! VELO_REVIEW_CHAT=announcements shows a community's posts, and
 //! announcement-replies the replies under one of them.
+//! VELO_REVIEW_CHAT=private-reply answers a group's message in private.
 //! VELO_REVIEW_CHAT=status shows a status being watched.
 //! VELO_REVIEW_TYPING ends the first chat with people typing, or recording
 //! with "recording": VELO_REVIEW_TYPISTS of them, in a group unless it is 0.
@@ -34,7 +35,8 @@
 //! VELO_REVIEW_MENU_AT (parts of the window, like `0.5x0.9`), and presses
 //! VELO_REVIEW_MENU_KEYS. VELO_REVIEW_PHOTO=own makes that a photo of ours.
 //! VELO_REVIEW_NOTIFICATION shows the notification Velo draws itself on Windows:
-//! `one`, `long`, `photo`, `photo-alone`, `group`, `busy`, `two` or `pile`, and
+//! `one`, `long`, `photo`, `photo-alone`, `group`, `busy`, `two`, `pile`,
+//! `voice`, `video`, `video-letter` or `voice-one`, and
 //! with VELO_REVIEW_NOTIFICATION_REAL also in the corner of the screen.
 //! VELO_REVIEW_PILE shows messages of other chats as cards in the window: `one`,
 //! `flood`, `two`, `eight` or `kinds`, laid out with VELO_REVIEW_PILE_OPEN.
@@ -204,7 +206,7 @@ fn seed_chats(app: &mut WhatsAppApp) {
         .filter(|v| matches!(v, 1000 | 5000 | 10000));
     let stress = std::env::var_os("VELO_REVIEW_10K").is_some() || mixed_size.is_some();
     let images = stress.then(review_images);
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let conversation = if std::env::var_os("VELO_REVIEW_ARABIC").is_some() {
         ARABIC
     } else if std::env::var("VELO_REVIEW_MIXED").as_deref() == Ok("1") {
@@ -437,7 +439,7 @@ fn card_messages(mode: &str, jid: &str) -> Vec<ChatMessage> {
             .unwrap();
         jpeg.into_inner()
     };
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let incoming = |id: &str, text: &str| {
         let mut msg = ChatMessage::new_incoming(id.into(), jid.into(), text.into());
         msg.timestamp = now;
@@ -652,7 +654,7 @@ fn review_group(app: &mut WhatsAppApp, window: &mut Window, cx: &mut Context<Wha
 /// "Message info" over a group or a direct chat, with made-up receipts.
 fn review_message_info(app: &mut WhatsAppApp, mode: &str, cx: &mut Context<WhatsAppApp>) {
     use velo_core::{GroupMember, GroupRoster, MessageInfo, RecipientReceipt};
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let ago = |minutes: i64| Some(now - chrono::TimeDelta::minutes(minutes));
     let people = [
         ("Mira", ago(7), ago(2), None),
@@ -766,7 +768,7 @@ fn review_sender_devices(
             .expect("fixture WebP");
         Arc::new(bytes)
     };
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let long = "Around four would be perfect. The sun comes through the west windows just before five, so we can try the lamps in the dark as well.";
     let rows = [
         ("AC000000000000000000000000000001", "Mira", "ok"),
@@ -945,6 +947,20 @@ fn review_chat_polish(
             seed_runs_review_chat(app, mode);
             app.select_chat("review-runs@g.us".into(), ChatOpen::ToCompose, window, cx);
         }
+        "private-reply" => {
+            seed_runs_review_chat(app, "runs");
+            let group = "review-runs@g.us";
+            app.select_chat(group.into(), ChatOpen::ToCompose, window, cx);
+            app.begin_private_reply("review-runs-11", window, cx);
+            let person = app.selected_chat.clone().expect("a private chat");
+            let mut answer = velo_core::ChatMessage::new_outgoing(
+                "review-private".into(),
+                "No problem at all".into(),
+            );
+            answer.status = velo_core::MessageStatus::Read;
+            answer.quoted = app.reply_to.clone().map(Into::into);
+            app.add_message_to_chat(&person, answer, cx);
+        }
         _ => {}
     }
 }
@@ -1026,7 +1042,7 @@ fn seed_files_review_chat(app: &mut WhatsAppApp, mode: &str, cx: &mut App) -> St
     let mut chat = Chat::new(jid.into());
     chat.is_group = mode == "files-group";
     chat.name = "Studio Eight".into();
-    let start = wacore::time::now_utc() - chrono::TimeDelta::minutes(90);
+    let start = velo_core::clock::now_utc() - chrono::TimeDelta::minutes(90);
     let mut minute = 0;
     let mut add = |from: &str, text: &str, file: Option<(&str, f64, Option<usize>)>| {
         // Files follow each other at once, and anything else after a while.
@@ -1110,6 +1126,7 @@ fn seed_files_review_chat(app: &mut WhatsAppApp, mode: &str, cx: &mut App) -> St
                 preview: "This is the poster".into(),
                 kind: None,
                 from_status: false,
+                from_chat: None,
             });
         }
         _ => {
@@ -1155,7 +1172,7 @@ fn seed_mentions_review_chat(app: &mut WhatsAppApp) {
     let mut group = Chat::new(jid.into());
     group.is_group = true;
     group.name = "Weekend walks".into();
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let people = [("9990001", "Leela Raman"), ("9990002", "Ana Maria Lima")];
     let rows = [
         (
@@ -1214,7 +1231,7 @@ fn seed_poll_review_chat(app: &mut WhatsAppApp) {
     let mut group = Chat::new(jid.into());
     group.is_group = true;
     group.name = "Weekend walks".into();
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let ago = |minutes| now - chrono::TimeDelta::minutes(minutes);
     let people = [
         "Mira",
@@ -1339,6 +1356,7 @@ fn seed_poll_review_chat(app: &mut WhatsAppApp) {
             preview: preview.into(),
             kind,
             from_status: false,
+            from_chat: None,
         });
         group.messages.push(message);
     }
@@ -1434,7 +1452,7 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, mode: &str) {
             (MIRA_LAPTOP, "business", None),
         ],
     };
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     for (i, (sender, body, media)) in rows.into_iter().enumerate() {
         let id = format!("review-runs-{i}");
         let mut msg = ChatMessage::new_incoming(id, sender.into(), body.into());
@@ -1462,6 +1480,7 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, mode: &str) {
                     preview: "Lunch?".into(),
                     kind: None,
                     from_status: false,
+                    from_chat: None,
                 });
             }
             "business" => {
@@ -1492,6 +1511,7 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, mode: &str) {
                     preview: "Lunch?".into(),
                     kind: None,
                     from_status: false,
+                    from_chat: None,
                 });
             }
             "🔥" => {
@@ -1515,7 +1535,7 @@ fn seed_unread_review_chat(app: &mut WhatsAppApp) {
     };
     let chat = Arc::make_mut(&mut app.chats[at]);
     chat.messages.clear();
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let rows = [
         (false, "The map looks good.", true),
         (true, "I'll bring the printed version.", true),
@@ -1541,7 +1561,7 @@ const ANNOUNCEMENTS_CHAT: &str = "review-announcements@g.us";
 
 /// Three posts, one of them ours, and the replies to the first.
 fn seed_announcements_review_chat(app: &mut WhatsAppApp) -> Vec<ChatMessage> {
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let said = |id: &str, name: &str, text: &str, minutes: i64| {
         let sender = format!("{}@example.invalid", name.to_lowercase());
         let mut message = ChatMessage::new_incoming(id.into(), sender, text.into());
@@ -1713,7 +1733,7 @@ fn seed_reactions_review_chat(app: &mut WhatsAppApp) {
     let mut group = Chat::new(REACTIONS_CHAT.into());
     group.is_group = true;
     group.name = "Studio collective".into();
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     for (i, (sender, body, reactions)) in rows.into_iter().enumerate() {
         let id = format!("review-reactions-{i}");
         let mut msg = if sender == ME {
@@ -1816,7 +1836,7 @@ fn seed_group_review_chat(app: &mut WhatsAppApp) {
     let mut group = Chat::new(jid.into());
     group.is_group = true;
     group.name = "Studio collective".into();
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let rows = [
         (
             "sample1@example.invalid",
@@ -1917,6 +1937,24 @@ impl gpui::Render for NotificationSheet {
 }
 
 #[cfg(windows)]
+fn review_calls(kind: &str) -> Vec<crate::own_notification::Call> {
+    let video = kind.starts_with("video");
+    if !video && !kind.starts_with("voice") {
+        return Vec::new();
+    }
+    vec![crate::own_notification::Call {
+        id: "call".into(),
+        chat: "mira@example.invalid".into(),
+        name: "Mira".into(),
+        account: std::env::var("VELO_REVIEW_ACCOUNT").ok(),
+        video,
+        shown: false,
+        answerable: true,
+        replies: true,
+    }]
+}
+
+#[cfg(windows)]
 fn review_notification(
     app: Entity<WhatsAppApp>,
     kind: &str,
@@ -1944,6 +1982,8 @@ fn review_notification(
             ("", 0, "Shall I bring the rope too?"),
             (GROUP, 3, "The one at nine"),
         ],
+        "voice" | "video" | "video-letter" => Vec::new(),
+        "voice-one" => vec![("", 0, "Are you there?")],
         "pile" => vec![
             ("", 0, "One"),
             ("", 1, "Two"),
@@ -2009,6 +2049,7 @@ fn review_notification(
         }
         messages
     });
+    let calls = review_calls(kind);
     let real = std::env::var_os("VELO_REVIEW_NOTIFICATION_REAL").is_some();
     if real {
         crate::labs::review(|labs| {
@@ -2022,8 +2063,27 @@ fn review_notification(
                 "Windows says no"
             );
         }
+        for call in calls.clone() {
+            assert!(crate::own_notification::ring(call, cx), "Windows says no");
+        }
     }
-    let cards = crate::own_notification::review(&app, messages, window, cx);
+    let cards = crate::own_notification::review(&app, messages, calls.clone(), window, cx);
+    if kind != "video-letter" {
+        // A photo of somebody, where there is one to hand.
+        let bytes = std::env::var_os("VELO_REVIEW_FACE").map_or_else(
+            || include_bytes!("../../assets/wallpapers/sunset-coast.jpg").to_vec(),
+            |path| std::fs::read(path).unwrap(),
+        );
+        let (face, poster) = super::notified::portraits(&bytes).unwrap();
+        let (face, poster) = (
+            super::notified::framed(face),
+            super::notified::framed(poster),
+        );
+        for call in &calls {
+            let (face, poster) = (face.clone(), poster.clone());
+            cards.update(cx, |cards, cx| cards.pictured(&call.id, face, poster, cx));
+        }
+    }
     let sheet = cx.new(|_| NotificationSheet { cards, _app: app });
     cx.new(|cx| gpui_component::Root::new(sheet, window, cx))
 }
@@ -2128,7 +2188,7 @@ fn synthetic_desktop() {
                                 qr_code: Some(velo_core::Issued::new(
                                     velo_core::CachedQrCode { data, png_bytes },
                                     60,
-                                    wacore::time::now_utc(),
+                                    velo_core::clock::now_utc(),
                                 )),
                                 pair_code: None,
                             }
@@ -2158,7 +2218,7 @@ fn synthetic_desktop() {
                 let account = std::env::var("VELO_REVIEW_ACCOUNTS").unwrap_or_default();
                 if account == "all" {
                     app.show_all_accounts(window, cx);
-                    let now = wacore::time::now_utc();
+                    let now = velo_core::clock::now_utc();
                     let chats = [
                         ("Client: Harbour", 3, 2),
                         ("Mira", 0, 40),
@@ -2716,7 +2776,7 @@ fn review_video(
         ("video-after", photo()),
     ] {
         let mut message = velo_core::fixtures::message(id, CHAT, "");
-        message.timestamp = wacore::time::now_utc();
+        message.timestamp = velo_core::clock::now_utc();
         message.media = media;
         rows.push(message);
     }
@@ -2978,6 +3038,7 @@ impl PhotoSheet {
                 preview: "Which one shall we print for the entrance?".into(),
                 kind: None,
                 from_status: false,
+                from_chat: None,
             });
         };
 
@@ -3102,6 +3163,7 @@ impl Render for PhotoSheet {
                             is_group: row.is_group,
                             is_own_number: false,
                             quoted_sender_is_self: false,
+                            quoted_group: None,
                             starts_run: ix == 0 || from(ix - 1) != from(ix),
                             picture_place: None,
                             in_sight: Default::default(),

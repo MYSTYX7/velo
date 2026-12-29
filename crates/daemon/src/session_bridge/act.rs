@@ -208,6 +208,34 @@ impl Bridge {
                 });
                 None
             }
+            Action::LargePicture { id, jid, answer_to } => {
+                let Some(permit) = self.permit() else {
+                    let _ = reply.send(too_busy());
+                    return None;
+                };
+                let task = client.large_picture(jid.clone());
+                let hub = Arc::clone(&self.hub);
+                velo_session::spawn(async move {
+                    let result = match task.await {
+                        Ok(Ok(Some((picture, url)))) => {
+                            crate::avatar::fetch_large(&hub, &jid, &picture, &url)
+                                .await
+                                .map(Some)
+                                .map_err(|error| error.to_string())
+                        }
+                        Ok(Ok(None)) => Ok(None),
+                        Ok(Err(error)) => Err(error),
+                        Err(error) => Err(error.to_string()),
+                    };
+                    answer_now(
+                        &answer_to,
+                        answered(id, Ok(DaemonMessage::ChatFound { id, result })),
+                    );
+                    let _ = reply.send(CommandOutcome::Accepted);
+                    drop(permit);
+                });
+                None
+            }
             Action::FindBlocked { id, jid, answer_to } => {
                 let Some(permit) = self.permit() else {
                     let _ = reply.send(too_busy());
@@ -605,13 +633,19 @@ impl Bridge {
                 source_jid,
                 message_id,
                 target_jid,
+                source,
                 answer_to,
             } => {
                 let Some(permit) = self.permit() else {
                     let _ = reply.send(too_busy());
                     return None;
                 };
-                let task = client.forward_message(source_jid, message_id, target_jid);
+                let task = match source {
+                    Some(source) => {
+                        client.forward_from(message_of(source, source_jid, message_id), target_jid)
+                    }
+                    None => client.forward_message(source_jid, message_id, target_jid),
+                };
                 velo_session::spawn(async move {
                     let result = task
                         .await
@@ -620,6 +654,27 @@ impl Bridge {
                     answer_now(
                         &answer_to,
                         answered(id, Ok(DaemonMessage::ChatActed { id, result })),
+                    );
+                    let _ = reply.send(CommandOutcome::Accepted);
+                    drop(permit);
+                });
+                None
+            }
+            Action::StoredMessage {
+                jid,
+                message_id,
+                answer,
+            } => {
+                let Some(permit) = self.permit() else {
+                    let _ = reply.send(too_busy());
+                    return None;
+                };
+                let task = client.stored_message(jid, message_id);
+                velo_session::spawn(async move {
+                    let _ = answer.send(
+                        task.await
+                            .map_err(|error| error.to_string())
+                            .and_then(|result| result),
                     );
                     let _ = reply.send(CommandOutcome::Accepted);
                     drop(permit);
@@ -2517,6 +2572,7 @@ impl Bridge {
             | Action::ChatAction { .. }
             | Action::SetMessagePin { .. }
             | Action::ForwardMessage { .. }
+            | Action::StoredMessage { .. }
             | Action::ListContacts { .. }
             | Action::MessageInfo { .. }
             | Action::ThreadReplies { .. }
@@ -2527,6 +2583,7 @@ impl Bridge {
             | Action::JoinGroupInvite { .. }
             | Action::JoinChannelInvite { .. }
             | Action::ResolvePhone { .. }
+            | Action::LargePicture { .. }
             | Action::FindBlocked { .. }
             | Action::SaveContact { .. }
             | Action::LoadPinnedMessage { .. }
@@ -3107,6 +3164,36 @@ fn hold<const N: usize>(permit: OwnedSemaphorePermit, work: [velo_session::Task<
         }
         drop(permit);
     });
+}
+
+/// Read a stored message from the account behind `source`.
+async fn message_of(
+    source: super::Commands,
+    jid: String,
+    message_id: String,
+) -> Result<velo_session::MessageProto, String> {
+    let (answer, message) = tokio::sync::oneshot::channel();
+    let (reply, outcome) = tokio::sync::oneshot::channel();
+    let action = Action::StoredMessage {
+        jid,
+        message_id,
+        answer,
+    };
+    let sent = source.send(super::SessionCommand { action, reply }).await;
+    if sent.is_ok()
+        && let Ok(message) = message.await
+    {
+        return message;
+    }
+    // Dropped unanswered: the outcome says why, if there is one.
+    Err(match outcome.await {
+        Ok(
+            CommandOutcome::NoSession(detail)
+            | CommandOutcome::Refused(detail)
+            | CommandOutcome::Busy(detail),
+        ) => detail,
+        _ => "the account the message is in is not running".to_string(),
+    })
 }
 
 /// The answer a command gets when there is no permit for it.
@@ -3936,6 +4023,34 @@ mod tests {
             assert_eq!(completed.await.unwrap(), CommandOutcome::Accepted);
         }
         client.close(Duration::from_secs(1)).await;
+    }
+
+    #[tokio::test]
+    async fn a_message_of_another_account_arrives_or_says_why_not() {
+        let ask = |answers: fn(super::super::SessionCommand)| {
+            let (commands, mut taken) = tokio::sync::mpsc::channel(1);
+            tokio::spawn(async move { answers(taken.recv().await.unwrap()) });
+            message_of(commands, fixtures::PEER.into(), "3EB0".into())
+        };
+        let held = ask(|command| {
+            let Action::StoredMessage {
+                message_id, answer, ..
+            } = command.action
+            else {
+                panic!("asked for something else");
+            };
+            assert_eq!(message_id, "3EB0");
+            let _ = answer.send(Ok(Default::default()));
+        });
+        assert!(held.await.is_ok());
+
+        let refused = ask(|command| {
+            let _ = command.reply.send(too_busy());
+        });
+        assert!(refused.await.unwrap_err().contains("retry shortly"));
+
+        let gone = ask(drop);
+        assert!(gone.await.unwrap_err().contains("not running"));
     }
 
     /// A store read is answered from a task of its own, so reaching this arm
