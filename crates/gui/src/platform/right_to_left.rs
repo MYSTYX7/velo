@@ -15,7 +15,7 @@ const SIZE: Pixels = px(16.);
 
 fn platform_text_system() -> Arc<dyn PlatformTextSystem> {
     #[cfg(target_os = "windows")]
-    return prism_windows::direct_write_text_system().expect("DirectWrite starts");
+    return prism_windows::text_system().expect("DirectWrite starts");
     #[cfg(target_os = "macos")]
     return Arc::new(gpui_apple::AppleTextSystem::new());
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]

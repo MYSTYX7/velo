@@ -12,7 +12,7 @@ mod desktop;
 mod stack;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Global, WeakEntity, Window,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Global, WeakEntity,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowId, WindowKind, WindowOptions,
     px, size,
 };
@@ -50,6 +50,8 @@ struct Notifications {
     /// the one it was made for: shown after a switch, its answer would go out
     /// from the next account.
     departures: u64,
+    /// Keep arrivals in order while the first pair of windows opens.
+    delivery: std::rc::Rc<tokio::sync::Mutex<()>>,
 }
 
 impl Global for Notifications {}
@@ -61,10 +63,11 @@ pub fn start(app: WeakEntity<WhatsAppApp>, window: AnyWindowHandle, cx: &mut App
         home: Home { app, window },
         open: None,
         departures: 0,
+        delivery: Default::default(),
     });
     cx.on_window_closed(move |cx, id| {
         if id == window.window_id()
-            && let Some((cards, shadows)) = cx.global_mut::<Notifications>().open.take()
+            && let Some((cards, shadows)) = cx.remove_global::<Notifications>().open
         {
             desktop::let_go();
             let _ = cards.update(cx, |_, window, _| window.remove_window());
@@ -85,12 +88,12 @@ pub fn show(message: Message, cx: &mut App) -> bool {
     }
     // Outside of whatever update this is called from: making a window makes
     // Windows call straight back into it.
-    let departures = cx.global::<Notifications>().departures;
+    let notifications = cx.global::<Notifications>();
+    let departures = notifications.departures;
+    let delivery = notifications.delivery.clone();
     cx.spawn(async move |cx| {
-        if cx.update(|cx| cx.global::<Notifications>().departures) != departures {
-            return;
-        }
-        if let Err(error) = receive(message, cx) {
+        let _guard = delivery.lock().await;
+        if let Err(error) = receive(message, departures, cx).await {
             log::error!("could not show a notification: {error}");
         }
     })
@@ -143,7 +146,7 @@ pub fn owns(id: WindowId, cx: &App) -> bool {
 pub(crate) fn review(
     app: &gpui::Entity<WhatsAppApp>,
     messages: Vec<Message>,
-    window: &mut Window,
+    window: &mut gpui::Window,
     cx: &mut App,
 ) -> gpui::Entity<Cards> {
     let home = Home {
@@ -161,16 +164,29 @@ pub(crate) fn review(
     cards
 }
 
-fn receive(message: Message, cx: &mut AsyncApp) -> anyhow::Result<()> {
+async fn receive(message: Message, departures: u64, cx: &mut AsyncApp) -> anyhow::Result<()> {
     let group = message.group;
-    let open = cx.update(|cx| {
+    let Some((open, home)) = cx.update(|cx| {
+        let notifications = cx.try_global::<Notifications>()?;
+        if notifications.departures != departures {
+            return None;
+        }
         desktop::set_width(cards::width(cx));
-        cx.global::<Notifications>().open
-    });
+        Some((notifications.open, notifications.home.clone()))
+    }) else {
+        return Ok(());
+    };
     let window = match open {
         Some((window, _)) => window,
-        None => make(cx)?,
+        None => make(home, cx).await?,
     };
+    // A different account may have taken over during either open.
+    if !cx.update(|cx| {
+        cx.try_global::<Notifications>()
+            .is_some_and(|n| n.departures == departures)
+    }) {
+        return Ok(());
+    }
     let sound = window.update(cx, |cards, window, cx| cards.receive(message, window, cx))?;
     if sound {
         crate::platform::notifications::play_message_chime(group);
@@ -178,22 +194,46 @@ fn receive(message: Message, cx: &mut AsyncApp) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn make(cx: &mut AsyncApp) -> anyhow::Result<WindowHandle<Cards>> {
-    let (mut under, mut over) = (None, None);
-    let cards = cx.update(|cx| -> anyhow::Result<_> {
-        let shadow_window = cx.open_window(overlay(cx), |window, cx| {
-            under = desktop::handle(window);
+async fn make(home: Home, cx: &mut AsyncApp) -> anyhow::Result<WindowHandle<Cards>> {
+    let owner = home.window.window_id();
+    let shadow_window = cx
+        .open_window(cx.update(|cx| overlay(cx)), |_, cx| {
             cx.new(|_| Shadows::default())
-        })?;
-        let shadows = shadow_window.entity(cx)?;
-        let home = cx.global::<Notifications>().home.clone();
-        let card_window = cx.open_window(overlay(cx), |window: &mut Window, cx| {
-            over = desktop::handle(window);
+        })
+        .await?;
+    let shadows = shadow_window.entity(cx)?;
+    let opened = cx
+        .open_window(cx.update(|cx| overlay(cx)), move |window, cx| {
             cx.new(|cx| Cards::new(home, shadows, window, cx))
-        })?;
-        cx.global_mut::<Notifications>().open = Some((card_window, shadow_window));
-        Ok(card_window)
-    })?;
+        })
+        .await;
+    let close_shadow = |cx: &mut AsyncApp| {
+        let _ = shadow_window.update(cx, |_, window, _| window.remove_window());
+    };
+    let cards = match opened {
+        Ok(cards) => cards,
+        Err(error) => {
+            close_shadow(cx);
+            return Err(error);
+        }
+    };
+    let active = cx.update(|cx| {
+        if !cx
+            .try_global::<Notifications>()
+            .is_some_and(|n| n.home.window.window_id() == owner)
+        {
+            return false;
+        }
+        cx.global_mut::<Notifications>().open = Some((cards, shadow_window));
+        true
+    });
+    if !active {
+        let _ = cards.update(cx, |_, window, _| window.remove_window());
+        close_shadow(cx);
+        anyhow::bail!("the main window closed while opening a notification");
+    }
+    let under = shadow_window.update(cx, |_, window, _| desktop::handle(window))?;
+    let over = cards.update(cx, |_, window, _| desktop::handle(window))?;
     for (hwnd, shadows) in [(under, true), (over, false)] {
         if let Some(hwnd) = hwnd {
             desktop::adopt(hwnd, shadows);

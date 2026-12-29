@@ -13,9 +13,9 @@ use std::sync::Arc;
 
 use gpui::{
     App, BorderStyle, Bounds, Corners, CursorStyle, Edges, Element, ElementId, Global,
-    GlobalElementId, Half, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    SharedString, Style, StyledText, Window, transparent_black,
+    GlobalElementId, Half, Hitbox, HitboxBehavior, InspectorElementId, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, SharedString, Style,
+    StyledText, Window, transparent_black,
 };
 use gpui_base::{
     TextSelection, TextSelectionHandle, TextSelectionProjection, TextSelectionRegistration,
@@ -248,14 +248,6 @@ pub(crate) fn forget_window_selection_registry(window_id: gpui::WindowId, cx: &m
 
 /// Keeps selected virtualized rows registered with GPUI's per-frame selection sweep.
 pub(crate) struct RetainedSelectionKeepalive;
-
-impl IntoElement for RetainedSelectionKeepalive {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
 
 impl Element for RetainedSelectionKeepalive {
     type RequestLayoutState = ();
@@ -728,14 +720,6 @@ fn merge_selection_fragments(mut fragments: Vec<Bounds<Pixels>>) -> Vec<Bounds<P
         }
     }
     merged
-}
-
-impl IntoElement for SelectableRichText {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for SelectableRichText {

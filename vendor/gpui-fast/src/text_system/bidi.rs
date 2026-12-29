@@ -76,7 +76,7 @@ pub(crate) fn sort_visually(layout: &mut LineLayout) {
             Some(run) if run.font_id == font_id => run.glyphs.push(glyph),
             _ => layout.runs.push(ShapedRun {
                 font_id,
-                glyphs: vec![glyph],
+                glyphs: crate::ShapedGlyphs::from_vec(vec![glyph]),
             }),
         }
     }
@@ -278,7 +278,9 @@ fn shape_row(
         })
         .collect();
     for run in &mut layout.runs {
-        run.glyphs.retain_mut(|glyph| {
+        // Removing the direction marks can change the order classification.
+        let mut glyphs: Vec<_> = std::mem::take(&mut run.glyphs).into_iter().collect();
+        glyphs.retain_mut(|glyph| {
             if !drawn.contains(&glyph.index) {
                 return false;
             }
@@ -291,6 +293,7 @@ fn shape_row(
             }
             true
         });
+        run.glyphs = crate::ShapedGlyphs::from_vec(glyphs);
     }
     layout.runs.retain(|run| !run.glyphs.is_empty());
     for (_, width) in &gaps {
@@ -460,7 +463,7 @@ mod tests {
             width,
             runs: vec![ShapedRun {
                 font_id: FontId(0),
-                glyphs,
+                glyphs: crate::ShapedGlyphs::from_vec(glyphs),
             }],
             len: text.len(),
             ..Default::default()

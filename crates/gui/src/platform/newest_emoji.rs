@@ -9,7 +9,7 @@ const SIZE: f32 = 16.0;
 const SCALE: f32 = 1.5;
 
 fn text_system() -> Arc<dyn PlatformTextSystem> {
-    let system = prism_windows::direct_write_text_system().expect("DirectWrite starts");
+    let system = prism_windows::text_system().expect("DirectWrite starts");
     system
         .add_fonts(vec![crate::components::EMOJI_FONT.into()])
         .expect("the emoji font loads");
@@ -82,7 +82,7 @@ fn no_emoji_is_an_empty_box() {
 #[test]
 fn a_common_emoji_stays_the_systems() {
     let system = text_system();
-    let plain = prism_windows::direct_write_text_system().unwrap();
+    let plain = prism_windows::text_system().unwrap();
     for text in [
         "😀",
         "👍🏽",

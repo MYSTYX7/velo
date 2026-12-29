@@ -2239,6 +2239,56 @@ mod tests {
     }
 
     #[test]
+    fn undo_and_redo_restore_the_multiline_draft_and_selection() {
+        let ComposerFixture {
+            mut cx,
+            window,
+            input,
+            ..
+        } = setup();
+        let prefix = "📌 Meet ";
+        let before = "on Monday\nat noon";
+        let after = "on Friday\nat five thirty";
+        let draft = format!("{prefix}{before} outside.");
+        let edited = format!("{prefix}{after} outside.");
+        let selection = prefix.len()..prefix.len() + before.len();
+        let caret = prefix.len() + after.len();
+        cx.update_window(*window, |_, window, cx| {
+            input.update(cx, |view, cx| {
+                view.input.update(cx, |field, cx| {
+                    field.set_value(draft.clone(), window, cx);
+                    field.set_selected_range(selection.clone(), cx);
+                    field.replace(after, window, cx);
+                });
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        #[cfg(target_os = "macos")]
+        let (undo, redos) = ("cmd-z", ["cmd-shift-z"]);
+        #[cfg(not(target_os = "macos"))]
+        let (undo, redos) = ("ctrl-z", ["ctrl-shift-z", "ctrl-y"]);
+        for redo in redos {
+            for (key, expected, range) in [
+                (undo, &draft, selection.clone()),
+                (redo, &edited, caret..caret),
+            ] {
+                cx.update_window(*window, |_, window, cx| {
+                    window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+                })
+                .unwrap();
+                cx.run_until_parked();
+                cx.update(|cx| {
+                    let field = input.read(cx).input.read(cx);
+                    assert_eq!(field.text().to_string(), *expected, "{key}");
+                    assert_eq!(field.selected_range(), range, "{key}");
+                });
+            }
+        }
+    }
+
+    #[test]
     fn modified_enter_inserts_newlines_without_sending_and_plain_enter_sends_once() {
         let ComposerFixture {
             mut cx,

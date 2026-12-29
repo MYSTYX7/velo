@@ -42,10 +42,10 @@ anyhow = { workspace = true }
 chrono = { workspace = true, features = ["std", "clock"] }
 
 # GPUI Kit and the client select the same gpui-fast backend.
-gpui = { package = "gpui-fast", version = "0.1.13" }
-gpui-base = { git = "https://github.com/longbridge/gpui-kit.git", features = ["gpui-fast"] }
-gpui-component = { git = "https://github.com/longbridge/gpui-kit.git", features = ["gpui-fast"] }
-gpui-kit-assets = { git = "https://github.com/longbridge/gpui-kit.git", features = ["gpui-fast"] }
+gpui.workspace = true
+gpui-base.workspace = true
+gpui-component.workspace = true
+gpui-kit-assets.workspace = true
 
 resvg = "0.46.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
@@ -106,7 +106,7 @@ wacore-binary = { workspace = true }
 hayro = "0.10.0"
 # Timers, on a platform that has a reactor to run them on.
 smol = "2.0.2"
-gpui_platform = { package = "gpui-fast-platform", version = "0.1.13", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+gpui_platform = { workspace = true, features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 openh264 = "0.9.9" # H.264 software decoder
 # In-app updates and sticker packs from a link.
 ureq = "3.5.0"
@@ -117,7 +117,7 @@ velo-platform = { workspace = true }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-prism_windows = { package = "gpui-fast-windows", version = "=0.1.13", optional = true, default-features = false, features = ["prism"] }
+prism_windows = { package = "gpui-fast-windows", version = "=0.1.25", optional = true, default-features = false, features = ["prism"] }
 raw-window-handle = "0.6.2"
 # The taskbar badge: `ITaskbarList3` is COM, which `windows-sys` leaves out.
 windows = { version = "0.62.2", features = [
@@ -171,7 +171,7 @@ velo-platform = { workspace = true }
 # The oneshot behind "wait for the file dialog to end"; see `platform/plugins.rs`.
 futures-channel = "0.3.34"
 js-sys = "0.3.106"
-gpui_platform = { package = "gpui-fast-platform", version = "0.1.13" }
+gpui_platform.workspace = true
 wasm-bindgen = "0.2.129"
 wasm-bindgen-futures = "0.4.79"
 web-sys = { version = "0.3.106", features = [
@@ -243,18 +243,18 @@ web-sys = { version = "0.3.106", features = [
 # hold a browser-only failure under `cargo test` by building the same thing —
 # the crate is already in the graph on every platform, and this only names it.
 [dev-dependencies]
-gpui = { package = "gpui-fast", version = "0.1.13", features = ["test-support"] }
-gpui_wgpu = { package = "gpui-fast-wgpu", version = "0.1.13" }
+gpui = { workspace = true, features = ["test-support"] }
+gpui_wgpu = { package = "gpui-fast-wgpu", version = "=0.1.25" }
 # The same synthetic chats and messages every crate above core tests against.
 velo-core = { workspace = true, features = ["fixtures"] }
 
 # What the right-to-left tests shape with. A headless platform on Windows has
 # no real text system, and on macOS it can only be made on the main thread.
 [target.'cfg(windows)'.dev-dependencies]
-prism_windows = { package = "gpui-fast-windows", version = "=0.1.13", default-features = false }
+prism_windows = { package = "gpui-fast-windows", version = "=0.1.25", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui_apple = { package = "gpui-fast-apple", version = "0.1.13", features = ["font-kit"] }
+gpui_apple = { package = "gpui-fast-apple", version = "=0.1.25", features = ["font-kit"] }
 
 [lints]
 workspace = true

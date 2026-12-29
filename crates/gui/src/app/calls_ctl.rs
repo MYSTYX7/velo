@@ -621,7 +621,7 @@ impl Calls {
         if let Some(work) = self.alert_work.take() {
             work.retired.store(retire, Ordering::Release);
             if work.displayed {
-                cx.dismiss_system_notification(&work.key.tag());
+                cx.dismiss_system_notification(&work.key.tag()).detach();
             }
             drop(work);
         }
