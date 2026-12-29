@@ -514,24 +514,29 @@ pub fn render_full_reaction_picker(
                 app.close_reaction_picker(window, cx);
             });
         })
-        .child(
-            div()
-                .flex()
-                .gap(metrics.space_sm())
-                .child(page_tab(
-                    false,
-                    stickers.is_some(),
-                    entity.clone(),
-                    metrics,
-                    cx,
-                ))
-                .child(page_tab(
-                    true,
-                    stickers.is_some(),
-                    entity.clone(),
-                    metrics,
-                    cx,
-                )),
+        .when(
+            crate::labs::tries(crate::labs::Trial::StickerReactions),
+            |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .gap(metrics.space_sm())
+                        .child(page_tab(
+                            false,
+                            stickers.is_some(),
+                            entity.clone(),
+                            metrics,
+                            cx,
+                        ))
+                        .child(page_tab(
+                            true,
+                            stickers.is_some(),
+                            entity.clone(),
+                            metrics,
+                            cx,
+                        )),
+                )
+            },
         )
         .children(search.map(|search| {
             if let Some(page) = stickers {

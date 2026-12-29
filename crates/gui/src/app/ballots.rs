@@ -302,6 +302,7 @@ impl WhatsAppApp {
     /// asked about in this connection.
     pub(crate) fn poll_unasked(&self, chat_jid: &str, message: &ChatMessage) -> bool {
         message.poll.is_some()
+            && crate::labs::tries(crate::labs::Trial::EarlierVotes)
             && self.client.is_some()
             && !self
                 .earlier_votes
@@ -333,7 +334,7 @@ impl WhatsAppApp {
         message_id: &str,
         cx: &mut Context<Self>,
     ) {
-        if self.client.is_none() {
+        if self.client.is_none() || !crate::labs::tries(crate::labs::Trial::EarlierVotes) {
             return;
         }
         self.earlier_votes

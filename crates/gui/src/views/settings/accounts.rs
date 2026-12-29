@@ -54,8 +54,7 @@ pub fn render(
                 .flex_wrap()
                 .items_center()
                 .gap(metrics.space_lg())
-                // A page's own daemon keeps the one account it started with.
-                .when(!cfg!(target_family = "wasm"), |el| {
+                .when(app.may_add_account(), |el| {
                     el.child(
                         Button::new("account-add")
                             .icon(IconName::Plus)
