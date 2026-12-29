@@ -142,6 +142,13 @@ details p { margin-bottom: 1.25rem; }
 .support-contact { flex: 1 1 18rem; padding: clamp(1rem, 3vw, 2rem); border-radius: 1.5rem; background: var(--mint); }
 .support-contact a { font-weight: 700; color: var(--link); text-underline-offset: .25em; overflow-wrap: anywhere; }
 .support-contact p { font-size: 1rem; }
+.support-contact { text-align: center; min-width: 0; }
+.support-contact h3 { font-size: 1.35rem; }
+.support .upi-qr { display: block; width: min(100%, 205px); height: auto; margin: 1rem auto; border-radius: .75rem; }
+.support .upi-open { display: inline-block; background: #125339; color: white; padding: .85rem 1.5rem; border-radius: 2rem; text-decoration: none; }
+.support .upi-open:hover { text-decoration: underline; }
+.upi-id { user-select: all; overflow-wrap: anywhere; }
+.support > div:first-child a { color: var(--link); text-decoration: underline; }
 footer { border-top: 1px solid var(--line); flex-wrap: wrap; justify-content: space-between; gap: 1.3rem; padding: 2rem 0 3rem; }
 footer div { flex-wrap: wrap; row-gap: .15rem; }
 footer p { width: 100%; font-size: .95rem; }
