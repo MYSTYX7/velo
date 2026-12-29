@@ -17,13 +17,13 @@ use crate::components::{Avatar, ProductIcon};
 use crate::motion::{rise_in, transition};
 use crate::theme::{ActiveProductTheme as _, Metrics};
 
-const WIDTH: f32 = 384.;
-const HEIGHT: f32 = 84.;
-const GAP: f32 = 10.;
-const ROUND: f32 = 24.;
+const WIDTH: f32 = 312.;
+const HEIGHT: f32 = 62.;
+const GAP: f32 = 8.;
+const ROUND: f32 = 20.;
 /// How far each card behind looks out, and how much narrower it is.
-const STEP: f32 = 9.;
-const INSET: f32 = 16.;
+const STEP: f32 = 7.;
+const INSET: f32 = 13.;
 /// How many lie on the pile. The others are a number.
 const PILED: usize = 3;
 const FACES: usize = 2;
@@ -153,7 +153,7 @@ pub fn render(
             let rest = &cards[drawn..];
             el.child(
                 div()
-                    .h(ink.u(GAP + 32.))
+                    .h(ink.u(GAP + 28.))
                     .pt(ink.u(GAP))
                     .flex()
                     .justify_end()
@@ -164,8 +164,8 @@ pub fn render(
                         div()
                             .id("message-pile-clear")
                             .debug_selector(|| "message-pile-clear".into())
-                            .h(ink.u(32.))
-                            .px(ink.u(14.))
+                            .h(ink.u(28.))
+                            .px(ink.u(12.))
                             .rounded_full()
                             .bg(ink.ground)
                             .border_1()
@@ -209,8 +209,8 @@ fn side(ink: &Ink, card: &Card, pile: &MessagePile, cx: &App) -> Div {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(ink.u(30.))
-                .line_height(ink.u(36.))
+                .text_size(ink.u(23.))
+                .line_height(ink.u(28.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(hue)
                 .when(picture.is_none(), |el| {
@@ -240,11 +240,11 @@ fn body(
     // Whoever wrote stands on the edge of the group's picture, unless so many
     // did that they have their own place.
     let writer = (card.group && !(crowd && others.is_empty() && look.is_none())).then(|| {
-        let size = ink.u(28.);
+        let size = ink.u(22.);
         div()
             .absolute()
             .right(-size * 0.5)
-            .top(ink.u(HEIGHT * 0.5) - size * 0.5 - px(3.))
+            .top(ink.u(HEIGHT * 0.5) - size * 0.5 - px(2.))
             .child(ringed(ink, face(&newest.sender, size, pile, cx)))
     });
     let on_the_edge = writer.is_some();
@@ -268,16 +268,16 @@ fn body(
             div()
                 .flex_1()
                 .min_w_0()
-                .pl(ink.u(if on_the_edge { 24. } else { 16. }))
+                .pl(ink.u(if on_the_edge { 19. } else { 12. }))
                 .flex()
                 .flex_col()
-                .text_size(ink.metrics.text_body())
-                .line_height(ink.u(21.))
+                .text_size(ink.metrics.text_secondary())
+                .line_height(ink.u(18.))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(ink.u(8.))
+                        .gap(ink.u(6.))
                         .child(
                             div()
                                 .min_w_0()
@@ -289,19 +289,19 @@ fn body(
                 )
                 .children(words(ink, card, cx)),
         )
-        .children(look.map(|look| div().flex_none().pl(ink.u(10.)).child(look)))
-        .children(faces.map(|faces| div().flex_none().pl(ink.u(10.)).child(faces)))
+        .children(look.map(|look| div().flex_none().pl(ink.u(8.)).child(look)))
+        .children(faces.map(|faces| div().flex_none().pl(ink.u(8.)).child(faces)))
         .child(
             Button::new(("pile-close", card.serial as usize))
                 .icon(IconName::Close)
                 .ghost()
                 .xsmall()
-                .size(ink.u(26.))
+                .size(ink.u(22.))
                 .flex_none()
                 .self_start()
-                .mt(ink.u(9.))
-                .ml(ink.u(5.))
-                .mr(ink.u(9.))
+                .mt(ink.u(6.))
+                .ml(ink.u(4.))
+                .mr(ink.u(7.))
                 .tab_stop(false)
                 .accessibility_label(crate::tr!(Close))
                 .on_click(cx.listener(move |pile, _, _, cx| {
@@ -333,7 +333,7 @@ fn words(ink: &Ink, card: &Card, cx: &App) -> Vec<AnyElement> {
         let bars = resample(shape.as_ref().map(|shape| shape.as_slice()), BARS);
         return vec![
             div()
-                .h(ink.u(24.))
+                .h(ink.u(20.))
                 .flex()
                 .items_center()
                 .gap(ink.u(8.))
@@ -351,7 +351,7 @@ fn words(ink: &Ink, card: &Card, cx: &App) -> Vec<AnyElement> {
                         .children(bars.into_iter().map(|level| {
                             div()
                                 .w(ink.u(2.))
-                                .h(ink.u((20. * f32::from(level) / 100.).max(3.)))
+                                .h(ink.u((16. * f32::from(level) / 100.).max(3.)))
                                 .rounded_full()
                                 .bg(ink.quiet)
                         })),
@@ -402,7 +402,7 @@ fn words(ink: &Ink, card: &Card, cx: &App) -> Vec<AnyElement> {
         Icon::new(ProductIcon::AttachPoll)
             .size(ink.metrics.icon_small())
             .flex_none()
-            .mt(ink.u(3.))
+            .mt(ink.u(2.))
             .text_color(ink.quiet)
     });
     vec![
@@ -432,10 +432,10 @@ fn one_line(text: &str) -> String {
 
 /// What came with the message, at the right.
 fn look(ink: &Ink, said: &Said, cx: &App) -> Option<AnyElement> {
-    let size = ink.u(54.);
-    let round = ink.u(14.);
+    let size = ink.u(42.);
+    let round = ink.u(11.);
     let badge =
-        |kind, label: Option<&str>| file_badge(kind, label, ink.u(48.), cx).into_any_element();
+        |kind, label: Option<&str>| file_badge(kind, label, ink.u(38.), cx).into_any_element();
     Some(match &said.look {
         Look::Nothing | Look::Voice(..) | Look::Poll => return None,
         Look::File(label) => badge(FileKind::Document, label.as_deref()),
@@ -443,7 +443,7 @@ fn look(ink: &Ink, said: &Said, cx: &App) -> Option<AnyElement> {
         Look::Video(None) => badge(FileKind::Video, None),
         Look::Sticker(None) => badge(FileKind::Sticker, None),
         Look::Sticker(Some(picture)) => img(picture.source(false))
-            .size(ink.u(60.))
+            .size(ink.u(46.))
             .object_fit(ObjectFit::Contain)
             .into_any_element(),
         Look::Photo(Some(picture)) | Look::Video(Some(picture)) => div()
@@ -465,7 +465,7 @@ fn look(ink: &Ink, said: &Said, cx: &App) -> Option<AnyElement> {
                         .justify_center()
                         .child(
                             div()
-                                .size(ink.u(24.))
+                                .size(ink.u(20.))
                                 .rounded_full()
                                 .bg(gpui::black().opacity(0.6))
                                 .flex()
@@ -473,7 +473,7 @@ fn look(ink: &Ink, said: &Said, cx: &App) -> Option<AnyElement> {
                                 .justify_center()
                                 .child(
                                     Icon::new(ProductIcon::Play)
-                                        .size(ink.u(12.))
+                                        .size(ink.u(10.))
                                         .text_color(gpui::white()),
                                 ),
                         ),
@@ -486,9 +486,9 @@ fn look(ink: &Ink, said: &Said, cx: &App) -> Option<AnyElement> {
 fn count(ink: &Ink, count: usize, cx: &App) -> Div {
     div()
         .flex_none()
-        .h(ink.u(20.))
-        .min_w(ink.u(20.))
-        .px(ink.u(6.))
+        .h(ink.u(17.))
+        .min_w(ink.u(17.))
+        .px(ink.u(5.))
         .rounded_full()
         .flex()
         .items_center()
@@ -506,14 +506,14 @@ fn face(who: &Person, size: Pixels, pile: &MessagePile, cx: &App) -> Avatar {
 
 /// A picture with a rim of the card's own colour around it.
 fn ringed(ink: &Ink, face: impl IntoElement) -> Div {
-    div().p(px(3.)).rounded_full().bg(ink.ground).child(face)
+    div().p(px(2.)).rounded_full().bg(ink.ground).child(face)
 }
 
 fn number(ink: &Ink, more: usize, cx: &App) -> AnyElement {
     div()
-        .h(ink.u(30.))
-        .min_w(ink.u(30.))
-        .px(ink.u(7.))
+        .h(ink.u(24.))
+        .min_w(ink.u(24.))
+        .px(ink.u(5.))
         .rounded_full()
         .bg(cx.theme().secondary)
         .flex()
@@ -531,7 +531,7 @@ fn row(ink: &Ink, faces: Vec<AnyElement>) -> Div {
         faces
             .into_iter()
             .enumerate()
-            .map(|(index, face)| ringed(ink, face).when(index > 0, |el| el.ml(-ink.u(9.)))),
+            .map(|(index, face)| ringed(ink, face).when(index > 0, |el| el.ml(-ink.u(8.)))),
     )
 }
 
@@ -545,7 +545,7 @@ fn people_faces(
     let mut faces: Vec<AnyElement> = who
         .iter()
         .take(FACES)
-        .map(|who| face(who, ink.u(30.), pile, cx).into_any_element())
+        .map(|who| face(who, ink.u(24.), pile, cx).into_any_element())
         .collect();
     let more = people.saturating_sub(faces.len());
     if more > 0 {
@@ -560,7 +560,7 @@ fn chat_faces(ink: &Ink, chats: &[Card], pile: &MessagePile, cx: &App) -> Option
         .iter()
         .take(FACES)
         .map(|card| {
-            Avatar::new(card.chat.clone(), &card.title, ink.u(30.))
+            Avatar::new(card.chat.clone(), &card.title, ink.u(24.))
                 .unmarked_group(card.group)
                 .picture(picture_key(pile, &card.chat, cx), None)
                 .into_any_element()
