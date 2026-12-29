@@ -9,10 +9,13 @@ retain `nightly-2026-10-29` for `build-std` and `wasm_thread`'s unstable feature
 `cargo xtask web build` selects that compiler independently of the stable
 compiler running xtask; set `WEB_TOOLCHAIN` to explicitly test another one.
 
-The GUI uses the published `gpui-fast` family and GPUI Kit's `gpui-fast`
-feature. Enable it on `gpui-base`, `gpui-component` and `gpui-kit-assets` so
-components, assets and the application share the same entity types.
-`Cargo.lock` records the GPUI Kit revision and backend versions. The root's
+The GUI and Windows installer share the GPUI Kit `v1.2.0` tag and GPUI Fast
+`0.1.25` in the workspace manifest. Kit's defaults are off so only the Fast
+engine supplies the GPUI types. The assets keep the `bundled` feature.
+Update the Kit crates together and check the root lockfile for a single
+GPUI runtime. Velo carries local patches in `vendor/gpui-fast`,
+`vendor/gpui-fast-windows`, `vendor/gpui-fast-d3d11` and `vendor/gpui-fast-web`.
+Each directory has a `LOCAL_CHANGES.md` describing the patch. The root's
 GPUI optimization overrides name `gpui-fast`. Keep `gpu-allocator` on the
 same `windows` version as `wgpu-hal` in the lockfile. Its broad version range
 also accepts GPUI Kit's older Win32 bindings, but those types cannot cross
@@ -20,7 +23,7 @@ into wgpu's Direct3D allocator.
 
 The web backend still needs a patch. `vendor/gpui-fast-web` replaces
 `vendor/gpui-pre-web` and carries the same integer-coordinate fix for Canvas
-readback under `web_sys_unstable_apis`. The published gpui-fast-web 0.1.13
+readback under `web_sys_unstable_apis`. The published gpui-fast-web 0.1.25
 still passes floats to that binding. See
 [its patch notes](../vendor/gpui-fast-web/LOCAL_CHANGES.md).
 `vendor/phonenumber` remains. The latest registry release is still

@@ -51,6 +51,12 @@ print_stdout = "deny"
 print_stderr = "deny"
 
 [workspace.dependencies]
+# Use one Kit revision and one GPUI Fast runtime in the client and installer.
+gpui-base = { git = "https://github.com/longbridge/gpui-kit.git", tag = "v1.2.0", default-features = false, features = ["gpui-fast"] }
+gpui-component = { git = "https://github.com/longbridge/gpui-kit.git", tag = "v1.2.0", default-features = false, features = ["gpui-fast"] }
+gpui-kit-assets = { git = "https://github.com/longbridge/gpui-kit.git", tag = "v1.2.0", default-features = false, features = ["gpui-fast", "bundled"] }
+gpui = { package = "gpui-fast", version = "=0.1.25" }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.25" }
 
 # Mirrored from the library workspace: the chat store was authored against
 # these exact feature sets, and default-features would pull in backends it
@@ -119,6 +125,7 @@ whatsapp-rust-sqlite-storage = { git = "https://github.com/oxidezap/whatsapp-rus
 [patch.crates-io]
 # Local Apache-2.0 D3D11 extension. See vendor/gpui-fast-windows/LOCAL_CHANGES.md.
 gpui-fast-windows = { path = "vendor/gpui-fast-windows" }
+gpui-fast-d3d11 = { path = "vendor/gpui-fast-d3d11" }
 # Right-to-left paragraphs. See vendor/gpui-fast/LOCAL_CHANGES.md.
 gpui-fast = { path = "vendor/gpui-fast" }
 # Validate immutable phone metadata during the build, not the first label.
@@ -272,7 +279,7 @@ opt-level = "z"
 [profile.release.package.markup5ever_rcdom]
 opt-level = "z"
 # The charset tables, which two cold things reach: `html5ever`, on a path that
-# begins with pasting HTML into a message, and `xim-ctext`, which converts the
+# begins with pasting HTML into a message, and `zed-xim-ctext`, which converts the
 # X11 input method's compound text when a composition is committed. 130 KiB of
 # Big5, GBK, JIS and KSX ideograph maps in `.rodata` alone, and neither caller
 # is in a frame.
@@ -315,16 +322,10 @@ opt-level = "z"
 [profile.release.package.zune-inflate]
 opt-level = "z"
 
-# Path tessellation for the SVG icons, beside the `usvg`/`resvg`/`tiny-skia`
-# entries above that were already here: it runs when an icon is first
-# rasterized and never again.
-[profile.release.package.lyon_tessellation]
-opt-level = "z"
+# Path geometry for SVG icons.
 [profile.release.package.lyon_path]
 opt-level = "z"
 [profile.release.package.lyon_geom]
-opt-level = "z"
-[profile.release.package.lyon_algorithms]
 opt-level = "z"
 
 # Finding the fonts. `fontconfig-parser` reads the system configuration at
@@ -341,9 +342,9 @@ opt-level = "z"
 # work, on the platform where a Wayland session does none of it.
 [profile.release.package.zed-xim]
 opt-level = "z"
-[profile.release.package.xim-ctext]
+[profile.release.package.zed-xim-ctext]
 opt-level = "z"
-[profile.release.package.xim-parser]
+[profile.release.package.zed-xim-parser]
 opt-level = "z"
 
 # The tray, which is one icon and a menu of three items, redrawn when the

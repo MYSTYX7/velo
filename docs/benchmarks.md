@@ -1,6 +1,32 @@
 # Velo 1.8 measurements
 
-Windows 11 Home build 26300, Core i5-11300H (8 logical processors), 16 GB RAM, x64 MSVC Rust 1.100.0. Measurements use synthetic inputs. A MiB is 1,048,576 bytes.
+Windows 11 Home build 26300, Core i5-11300H (8 logical processors), 16 GB RAM, x64 MSVC Rust 1.100.0. Measurements use synthetic inputs, except the comparison with WhatsApp Desktop. A MiB is 1,048,576 bytes.
+
+## Velo 1.8.0 and WhatsApp Desktop
+
+Both apps running with a linked account and real history on the same laptop, on 29 December 2026. These replace the figures published for Velo 1.2 (about 136 MB against 1,053 MB). In both readings Velo used less than a third of WhatsApp Desktop's private memory.
+
+| Reading | Velo 1.8.0 | WhatsApp 2.2649.103.0 | Velo's share |
+| --- | ---: | ---: | ---: |
+| 1. Both in the background, after longer use | 236.2 MB, 2 processes | 754.2 MB, 7 processes | 31% |
+| 2. Both windows open, Velo's window restarted | 168.4 MB, 2 processes | 797.1 MB, 8 to 9 processes | 21% |
+
+Each figure is the median of 10 samples, 30 seconds apart, of private bytes summed over the app and all its child processes. MB is 1,000,000 bytes. Samples ranged from 235.7 to 236.5 MB and 753.9 to 755.1 MB in the first reading, and from 167.3 to 171.6 MB and 795.7 to 864.1 MB in the second.
+
+| Velo process | Reading 1 | Reading 2 |
+| --- | ---: | ---: |
+| Window (velo.exe) | 193.6 MB | 124.6 MB |
+| Background service (velod.exe) | 42.7 MB | 44.0 MB |
+
+**Read these with care.**
+
+- Neither reading is a controlled test. The second flatters Velo: its window had been open for 6 minutes, while WhatsApp had been running for over 8 hours. WhatsApp was not measured freshly opened. Use the first for comparisons. There, Velo's window had been open for 65 minutes and its service for over a day.
+- In the first reading Velo was minimised and WhatsApp's window was hidden. In the second, other windows covered both for most of the time.
+- Private bytes include memory that Windows has compressed or paged out. Free RAM was low, 1.1 to 2.2 GiB. The part resident in RAM that belongs to each app alone (median private working set) was higher for Velo in the first reading, 34.6 against 19.6 MB, and lower in the second, 38.6 against 89.0 MB.
+- CPU time over the 270 seconds was 2.50 s for Velo and 0.58 s for WhatsApp in the first reading, and 2.58 s and 2.70 s in the second. This does not support a claim of lower CPU use.
+- Velo's window uses more memory than in 1.2, and more after an hour than after a fresh start. The cause has not been established.
+- Voice typing was not in use. It runs in a process of its own, which ends with the dictation. No such process appeared in any sample. [What it uses while you speak](voice-typing.md).
+- It was not confirmed that both apps were linked to the same account, or that no call was in progress. Your numbers will vary with your history and media.
 
 ## Window memory and CPU
 
@@ -106,4 +132,4 @@ The table compares bytes on GitHub for the same package type and architecture. E
 
 ## Limits
 
-Cold and warm time to first interactive frame, sustained real chat activity, download throughput, battery use, active calls and multi-hour stability remain unverified. No comparable live workloads were run against Velo 1.7.x, WhatsApp Desktop, WhatsApp Web or other clients. For that comparison use the same test account, message and attachment set, scaling and power mode. Record all service, renderer and GPU processes separately, and report shared memory without counting it twice.
+Cold and warm time to first interactive frame, sustained real chat activity, download throughput, battery use, active calls and multi-hour stability remain unverified. No controlled comparison was run against WhatsApp Desktop, and none at all against Velo 1.7.x, WhatsApp Web or other clients. For that comparison use the same test account, message and attachment set, scaling and power mode. Record all service, renderer and GPU processes separately, and report shared memory without counting it twice.

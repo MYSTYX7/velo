@@ -1907,6 +1907,10 @@ fn review_notification(
     });
     let real = std::env::var_os("VELO_REVIEW_NOTIFICATION_REAL").is_some();
     if real {
+        crate::labs::review(|labs| {
+            labs.enabled = true;
+            labs.set_trial(crate::labs::Trial::OwnNotifications, true);
+        });
         crate::own_notification::start(app.downgrade(), window.window_handle(), cx);
         for message in messages.clone() {
             assert!(
@@ -1963,7 +1967,7 @@ fn synthetic_desktop() {
             }),
             ..Default::default()
         };
-        cx.open_window(options, |window, cx| {
+        let opening = cx.open_window(options, move |window, cx| {
             // Fitting the viewport reinstalls the theme, including its family.
             // Resolve it first so the first render keeps the requested face.
             theme::fit_to_viewport(window.viewport_size(), cx);
@@ -2038,6 +2042,12 @@ fn synthetic_desktop() {
                     crate::labs::review(|labs| {
                         labs.enabled = true;
                         labs.show_sender_device = true;
+                    });
+                }
+                if std::env::var_os("VELO_REVIEW_TRIALS").is_some() {
+                    crate::labs::review(|labs| {
+                        labs.enabled = true;
+                        labs.trials = crate::labs::Trial::ALL.to_vec();
                     });
                 }
                 let appearance = std::env::var_os("VELO_REVIEW_APPEARANCE").is_some();
@@ -2381,11 +2391,14 @@ fn synthetic_desktop() {
                 return cx.new(|cx| gpui_component::Root::new(hover, window, cx));
             }
             cx.new(|cx| gpui_component::Root::new(app, window, cx))
+        });
+        cx.spawn(async move |cx| {
+            opening.await.expect("review window");
+            if !passive {
+                cx.update(|cx| cx.activate(true));
+            }
         })
-        .expect("review window");
-        if !passive {
-            cx.activate(true);
-        }
+        .detach();
     });
 }
 

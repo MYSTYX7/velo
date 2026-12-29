@@ -604,7 +604,9 @@ pub fn render_connected_view(
                     app.is_own_number(&chat.jid),
                     app.is_connected(),
                     app.known_phone(&chat.jid),
-                    app.blocked.get(&chat.jid).copied(),
+                    app.blocked.get(&chat.jid).copied().filter(|blocked| {
+                        *blocked || crate::labs::tries(crate::labs::Trial::Block)
+                    }),
                     app.channel_info(&chat.jid),
                     chat.messages
                         .iter()
@@ -708,8 +710,7 @@ pub fn render_rail(
         app.switchable_accounts(),
         app.can_show_all_accounts()
             .then(|| app.showing_all_accounts()),
-        (!cfg!(target_family = "wasm") && !app.account_rows().is_empty())
-            .then(|| app.adding_account()),
+        app.may_add_account().then(|| app.adding_account()),
         &app.update,
         entity,
         layout,

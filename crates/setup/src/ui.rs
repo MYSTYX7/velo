@@ -66,7 +66,7 @@ pub fn run() {
                 }),
                 ..Default::default()
             };
-            let opened = cx.open_window(options, |window, cx| {
+            let opening = cx.open_window(options, move |window, cx| {
                 let view = cx.new(|cx| Setup::new(uninstall, cx));
                 // Started from a browser's download bar or Explorer, the
                 // window opened behind them with nothing focused, so Enter
@@ -78,10 +78,11 @@ pub fn run() {
                 window.activate_window();
                 cx.new(|cx| Root::new(view, window, cx))
             });
-            if opened.is_err() {
-                cx.quit();
-            }
-            cx.activate(true);
+            cx.spawn(async move |cx| match opening.await {
+                Ok(_) => cx.update(|cx| cx.activate(true)),
+                Err(_) => cx.update(|cx| cx.quit()),
+            })
+            .detach();
         });
 }
 

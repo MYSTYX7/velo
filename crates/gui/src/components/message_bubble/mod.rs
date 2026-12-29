@@ -241,8 +241,12 @@ pub fn render_message_bubble(
         .media
         .as_ref()
         .filter(|_| !crate::labs::hidden_by_delete(&message));
-    let replies = crate::app::thread_replies::button_count(props.announcements, &message)
-        .filter(|_| !props.selecting);
+    let replies = crate::app::thread_replies::button_count(
+        props.announcements,
+        crate::app::thread_replies::may_reply(),
+        &message,
+    )
+    .filter(|_| !props.selecting);
     let only_emoji = content.is_only_emoji();
     let bare = only_emoji || is_lone_sticker(&message);
     // A photo or video sits in its bubble with one small inset on every side,

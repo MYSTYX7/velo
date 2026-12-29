@@ -396,12 +396,13 @@ fn a_contact_sync_burst_is_not_dropped_at_identity_ingress() {
             .build(),
     ));
 
-    for _ in 0..256 {
+    // More contacts than the library's default mailbox holds.
+    for _ in 0..1000 {
         handler.handle_event(update.clone());
     }
 
     assert_eq!(stats.stats().dropped_full, 0);
-    assert_eq!(receiver.len(), 256);
+    assert_eq!(receiver.len(), 1000);
 }
 
 #[test]
@@ -4263,8 +4264,14 @@ async fn a_saturated_control_lane_triggers_recovery_without_waiting_for_its_hand
     ));
     lanes.dispatch(&client, &names, event.clone()).await;
     entered.notified().await;
-    for _ in 0..64 {
+    for _ in 0..super::lanes::LANE_CAPACITY {
         lanes.dispatch(&client, &names, event.clone()).await;
+        while let Ok(event) = rx.try_recv() {
+            assert!(
+                !matches!(event, velo_core::UiEvent::SessionResyncRequired(_)),
+                "a burst that fits must not restart the session"
+            );
+        }
     }
     assert!(
         crate::exec::with_timeout(
@@ -4280,6 +4287,73 @@ async fn a_saturated_control_lane_triggers_recovery_without_waiting_for_its_hand
     ));
 }
 
+/// Pairing brings every group change at once. A handler too slow for them must
+/// not end the session, because the next one starts with the same burst.
+#[tokio::test]
+async fn a_first_sync_burst_does_not_restart_the_session() {
+    use whatsapp_rust::wacore::stanza::groups::{GroupNotificationAction, GroupParticipantInfo};
+    use whatsapp_rust::wacore::types::events::{EventHandler, GroupUpdate};
+    let (store, client) = test_session("first-sync-burst").await;
+    let (tx, mut rx) = super::ui_queue::channel(
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(super::ui_queue::HistoryBudget::new()),
+    );
+    let (_stop, stopping) = tokio::sync::watch::channel(());
+    let mut lanes = super::lanes::EventLanes::new(
+        |_, _| std::future::pending::<()>(),
+        stopping,
+        CallRegistry::default(),
+        tx,
+    );
+    let names = book_with(&store);
+    let (control, incoming, stats) =
+        super::interested_channel(super::CONTROL_EVENT_KINDS, super::lanes::LANE_CAPACITY);
+    let update = Arc::new(Event::GroupUpdate(
+        GroupUpdate::builder()
+            .group_jid(TEST_GROUP.parse().expect("test group"))
+            .timestamp(
+                whatsapp_rust::wacore::time::from_secs(1_700_000_100).expect("test timestamp"),
+            )
+            .is_lid_addressing_mode(false)
+            .action(Box::new(
+                GroupNotificationAction::add()
+                    .participants(vec![
+                        GroupParticipantInfo::builder()
+                            .jid(TEST_PEER.parse().expect("test PN"))
+                            .build(),
+                    ])
+                    .build(),
+            ))
+            .build(),
+    ));
+    for _ in 0..1000 {
+        control.handle_event(update.clone());
+    }
+    assert_eq!(stats.stats().dropped_full, 0);
+    while let Ok(event) = incoming.try_recv() {
+        lanes.dispatch(&client, &names, event).await;
+    }
+    assert!(matches!(
+        rx.try_recv(),
+        Err(super::ui_queue::TryRecvError::Empty)
+    ));
+
+    // What the store can bring back is still shed early.
+    let ack = Arc::new(Event::ServerAck(
+        ServerAck::builder()
+            .id("SHED".to_string())
+            .class("message".to_string())
+            .from(TEST_GROUP.parse().expect("test group"))
+            .build(),
+    ));
+    assert!(
+        lanes
+            .dispatch(&client, &names, ack)
+            .await
+            .dropped_recoverable
+    );
+}
+
 /// A full control queue must not make its recovery notification spin the
 /// reloader, and freeing capacity must allow the pending reload to complete.
 #[tokio::test]
@@ -4288,7 +4362,7 @@ async fn history_reloader_backs_off_when_control_queue_is_full() {
     let reload = Arc::new(tokio::sync::Notify::new());
     let budget = Arc::new(super::ui_queue::HistoryBudget::new());
     let (tx, mut rx) = super::ui_queue::channel(reload.clone(), budget.clone());
-    for _ in 0..256 {
+    for _ in 0..super::ui_queue::MAX_ITEMS {
         tx.send(velo_core::UiEvent::Error("synthetic control".into()))
             .unwrap();
     }
@@ -4322,7 +4396,7 @@ async fn history_reloader_backs_off_when_control_queue_is_full() {
         1,
         "rejection must wait before reloading again"
     );
-    for _ in 0..256 {
+    for _ in 0..super::ui_queue::MAX_ITEMS {
         assert!(matches!(rx.try_recv(), Ok(velo_core::UiEvent::Error(_))));
     }
     assert!(matches!(

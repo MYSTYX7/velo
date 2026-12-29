@@ -3,20 +3,28 @@
 Every release, newest first. The full notes, with downloads, are on the
 [releases page](https://github.com/Ruchin-Audichya/velo/releases).
 
-## 1.8.1 · Unreleased
+## [1.8.1](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.8.1) · 29 December 2026 UTC
 
-- Use several WhatsApp accounts in one window: add, switch, rename and remove them, or see all their chats together. Thanks to @wachi35676. (#62, #42)
-- Replies to a community's announcement stay under it. Each post has a button with their number, which opens a panel to read them and write one. A tagged group shows its name. (#37)
-- Reply to a status, like it or save its photo, video or sound while you watch it. A reply that answers a status says so. (#44)
-- Block and unblock somebody from Contact info.
+- New features that few real accounts have tried are in Settings → Velo Labs, under "New in 1.8.1". They are off until you turn on Labs and the feature:
+  - Several WhatsApp accounts in one window: add, switch, rename and remove them, or see all their chats together. Thanks to @wachi35676. (#62, #42)
+  - Votes cast in a poll before Velo knew it, asked for from your phone. Thanks to @wachi35676. (#93)
+  - Reactions with a sticker. Thanks to @wachi35676. (#95)
+  - Writing a reply under a community's announcement. (#37)
+  - Replying to a status, and liking it. (#44)
+  - Blocking somebody from Contact info. Unblocking is always there.
+  - On Windows, notifications you can answer and react from. Thanks to @wachi35676. (#120)
+- Replies to a community's announcement stay under it. A post with replies has a button with their number, which opens a panel to read them. A tagged group shows its name. (#37)
+- Save the photo, video or sound of a status while you watch it. A reply that answers a status says so. (#44)
+- Velo no longer gets stuck on "Can't reach WhatsApp" after you scan the QR code. A large first sync could restart the connection again and again. Contacts beyond the first few hundred in that sync are no longer missed either. Thanks to @MYSTYX7 for finding the cause. (#132)
+- On Windows, the desktop shortcut appears when OneDrive or a policy keeps your desktop in another folder. Thanks to @MYSTYX7 for the report.
 - A message in the phone's history that cannot be stored is left out. Before, one of them could stop everything after it from being saved. Reported cases of messages not syncing may have had this cause. (#38)
-- Files show their first page, and files sent together share a block. Pictures and files you add wait at the message box, where each picture can be turned and cropped. Videos open large, with controls, and a video you send carries its first picture. Thanks to @wachi35676. (#104, #115, #116, #121)
-- React with any emoji or a sticker, and choose the quick reactions. Type `:` and a name to find an emoji. The newest emoji are no longer empty boxes on Windows. Thanks to @wachi35676. (#95, #114, #119)
-- See earlier votes in a poll, and be told when a vote does not go out. Thanks to @wachi35676. (#93)
+- Files show their first page, and files sent together share a block. Pictures and files you add wait at the message box, where each picture can be turned and cropped, and a tall one stays inside its tile. Videos open large, with controls, and a video you send carries its first picture. Thanks to @wachi35676. (#104, #115, #116, #121, #131)
+- React with any emoji, and choose the quick reactions. Type `:` and a name to find an emoji. The newest emoji are no longer empty boxes on Windows. Thanks to @wachi35676. (#95, #114, #119)
+- Votes in a poll show at once, and Velo says when one does not go out. Thanks to @wachi35676. (#93)
 - A smaller message menu, two small icons beside a message, a bubble for whoever is typing, and Tab to take a name while tagging. Thanks to @wachi35676. (#105, #111, #113, #117)
-- Chats scroll smoothly and are no longer drawn again on every frame. The button back down counts new messages only. Thanks to @wachi35676. (#103, #107)
+- Chats scroll smoothly and are no longer drawn again on every frame. The button back down counts new messages only, and the floating date no longer covers the unread label. Thanks to @wachi35676. (#103, #107, #129)
 - The window opens where it was left, on any screen, and the chat list keeps its width. On Windows it can open at sign-in. Thanks to @wachi35676. (#100, #101, #102)
-- On Windows, Velo draws its own notifications, which you can answer and react from. The number on the taskbar is easier to read and leaves out muted chats. Thanks to @wachi35676. (#108, #109, #120)
+- The number on the Windows taskbar is easier to read and leaves out muted chats. Thanks to @wachi35676. (#108, #109)
 - Velo Wrapped looks back on your year, from the chats on this computer, between 24 December and 7 January. Thanks to @yugdabgar21. (#110)
 - Open chats, calls and status from the tray, and get notifications on Linux with the window closed. (#12)
 - Tests now guard the end of a group call. Thanks to @bimapopo345. (#122, #41)

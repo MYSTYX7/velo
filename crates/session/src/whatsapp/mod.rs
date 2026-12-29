@@ -282,7 +282,7 @@ fn interested_unbounded_channel(
     async_channel::Receiver<Arc<Event>>,
     Arc<ChannelEventHandler>,
 ) {
-    let (inner, receiver) = ChannelEventHandler::new();
+    let (inner, receiver) = ChannelEventHandler::unbounded();
     let interest = EventInterest::of(kinds);
     (
         Arc::new(InterestedEventHandler {
@@ -307,7 +307,7 @@ fn interested_syncd_channel(
     async_channel::Receiver<Arc<Event>>,
     Arc<ChannelEventHandler>,
 ) {
-    let (inner, receiver) = ChannelEventHandler::new();
+    let (inner, receiver) = ChannelEventHandler::unbounded();
     let interest = EventInterest::of(&[EventKind::RawNode]);
     (
         Arc::new(InterestedEventHandler {
@@ -1482,7 +1482,7 @@ impl WhatsAppClient {
         // mailboxes reserve space for session and call control; committed
         // ChatStore invalidations remain the recovery source for raw-event lag.
         let (control_events, control_incoming, control_stats) =
-            interested_channel(CONTROL_EVENT_KINDS, 64);
+            interested_channel(CONTROL_EVENT_KINDS, lanes::LANE_CAPACITY);
         let (identity_events, identity_incoming, _identity_stats) =
             interested_unbounded_channel(IDENTITY_EVENT_KINDS);
         let (data_events, data_incoming, data_stats) = interested_channel(DATA_EVENT_KINDS, 256);

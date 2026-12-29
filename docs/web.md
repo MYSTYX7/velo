@@ -405,7 +405,7 @@ cosmic-text/swash path when Canvas cannot replace a grapheme. Swash's native
 colour-font format restrictions do not describe the browser Canvas path.
 
 The emoji download currently completes before the window opens, with a deadline.
-That ordering is a startup policy. In gpui-fast 0.1.13, `add_fonts` invalidates
+That ordering is a startup policy. In gpui-fast 0.1.25, `add_fonts` invalidates
 font resolution and line-layout caches, so fonts can also be installed later;
 a loader must request a window refresh after installation. `web/index.html`
 preloads the emoji file to overlap its download with the WASM module.

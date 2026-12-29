@@ -63,8 +63,8 @@ pub fn fonts(cx: &mut gpui::App) {
 /// Fetch what could not be embedded, then start.
 ///
 /// Startup currently waits for the download to reduce first-frame fallback.
-/// This is a startup policy, not a cache limitation: gpui-fast 0.1.13
-/// invalidates cached font resolution and line layouts after `add_fonts`.
+/// GPUI Fast 0.1.25 invalidates cached font resolution and line layouts
+/// after `add_fonts`.
 /// A loader that installs fonts later must also request a window refresh.
 ///
 /// A deadline is what keeps that from being a page that never draws: the

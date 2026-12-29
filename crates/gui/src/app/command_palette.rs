@@ -273,7 +273,7 @@ impl WhatsAppApp {
                 ));
             }
         }
-        if !cfg!(target_family = "wasm") && !self.account_rows().is_empty() {
+        if self.may_add_account() {
             out.push((
                 crate::tr!(AddAccount).into(),
                 crate::tr!(Accounts),

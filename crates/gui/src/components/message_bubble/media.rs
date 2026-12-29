@@ -1228,7 +1228,7 @@ mod tests {
             _: &mut gpui::Window,
             _: &mut gpui::Context<Self>,
         ) -> impl gpui::IntoElement {
-            // GPUI 0.3.10 associates assets with the view currently drawing.
+            // GPUI associates assets with the view currently drawing.
             gpui::img(self.source.clone())
                 .id("sticker-test")
                 .size_full()
@@ -1238,19 +1238,7 @@ mod tests {
     #[cfg(not(target_family = "wasm"))]
     #[gpui::test]
     fn sticker_frames_loop_and_stay_cached_across_renders(cx: &mut gpui::TestAppContext) {
-        let mut media = animated_webp_sticker();
-        // GPUI reads wall-clock Instant for playback, not the test executor's
-        // clock. Shorten only this fixture's frame delays to keep the real
-        // playback regression fast without mocking GPUI's implementation.
-        let bytes = Arc::make_mut(&mut media.data);
-        let mut at = 12;
-        while at + 8 <= bytes.len() {
-            let size = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()) as usize;
-            if &bytes[at..at + 4] == b"ANMF" {
-                bytes[at + 20..at + 23].copy_from_slice(&[1, 0, 0]);
-            }
-            at += 8 + size + size % 2;
-        }
+        let media = animated_webp_sticker();
         let image = RetainedImage::new(gpui::Image::from_bytes(
             gpui::ImageFormat::Webp,
             media.data.to_vec(),
@@ -1263,9 +1251,11 @@ mod tests {
             }
         });
         let mut window = gpui::VisualTestContext::from_window(handle.into(), cx);
-        window.run_until_parked();
+        // GPUI Fast schedules the next frame on the executor's clock.
+        // Drain only ready work so we never skip ahead to the next timer.
+        let executor = window.executor();
         window.update(|window, _| window.activate_window());
-        window.run_until_parked();
+        while executor.tick() {}
         window.update(|window, cx| {
             assert!(window.is_window_active());
             assert!(!cx.reduce_motion());
@@ -1285,12 +1275,11 @@ mod tests {
         probe.id = first.id;
         for frame in 1..=6 {
             window.update(|window, _| window.drop_image(first.clone()).unwrap());
-            std::thread::sleep(std::time::Duration::from_millis(3));
-            window.update(|window, cx| {
-                window.simulate_next_frame(cx);
-                window.refresh();
-                window.draw(cx).clear(cx);
-            });
+            while executor.tick() {}
+            let delay = first.delay((frame - 1) % first.frame_count());
+            executor.advance_clock(delay.into());
+            while executor.tick() {}
+            window.update(|window, cx| window.draw(cx).clear(cx));
             assert_eq!(
                 window.update(|window, _| window.has_image_atlas_entry(&probe)),
                 frame % 2 == 0

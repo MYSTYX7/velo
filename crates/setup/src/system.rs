@@ -148,6 +148,7 @@ pub fn install(options: Option<Options>, progress: &dyn Fn(Step)) -> Result<(), 
     repoint_pins(&dir, &window);
     shortcut(&start_menu_link(), &window)?;
     if let Some(options) = &options {
+        remove_link_into(&profile_desktop_link(), &dir);
         if options.desktop_shortcut {
             shortcut(&desktop_link(), &window)?;
         } else {
@@ -238,6 +239,7 @@ pub fn uninstall(remove_data: bool, progress: &dyn Fn(Step)) -> Result<(), Strin
     schedule_cleanup(&dir).map_err(|e| format!("Could not start uninstaller cleanup: {e}"))?;
     remove_link_into(&start_menu_link(), &dir);
     remove_link_into(&desktop_link(), &dir);
+    remove_link_into(&profile_desktop_link(), &dir);
     let _ = velo_platform::windows_desktop::forget_start_at_sign_in(&dir);
     let _ = CURRENT_USER.remove_tree(UNINSTALL_KEY);
     unregister_whatsapp_handler();
@@ -435,8 +437,8 @@ fn register_whatsapp_handler(dir: &Path) {
     if let Ok(key) = CURRENT_USER.create(format!(r"{classes}\shell\open\command")) {
         let _ = key.set_string("", open);
     }
-    let capabilities = format!(r"Software\Velo\Capabilities");
-    if let Ok(key) = CURRENT_USER.create(&capabilities) {
+    let capabilities = r"Software\Velo\Capabilities";
+    if let Ok(key) = CURRENT_USER.create(capabilities) {
         let _ = key.set_string("ApplicationName", "Velo");
         let _ = key.set_string("ApplicationDescription", "WhatsApp client");
     }
@@ -467,10 +469,32 @@ fn start_menu_link() -> PathBuf {
         .join(r"Microsoft\Windows\Start Menu\Programs\Velo.lnk")
 }
 
+/// On the desktop Windows shows. OneDrive's backup and company policies move it
+/// out of the profile folder, where a shortcut would never be seen.
 fn desktop_link() -> PathBuf {
+    match shown_desktop() {
+        Some(desktop) => desktop.join("Velo.lnk"),
+        None => profile_desktop_link(),
+    }
+}
+
+/// Where versions up to 1.8.0 put the shortcut, whatever Windows showed.
+fn profile_desktop_link() -> PathBuf {
     PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default())
         .join("Desktop")
         .join("Velo.lnk")
+}
+
+fn shown_desktop() -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_Desktop, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    // SAFETY: the returned string is read before it is freed, and freed once.
+    unsafe {
+        let path = SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None).ok()?;
+        let desktop = path.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(path.0 as *const _));
+        desktop
+    }
 }
 
 /// A taskbar pin made from 1.0's running window is named after that program

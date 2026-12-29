@@ -1,0 +1,45 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.1.json",
+  "version": "v1.1.1",
+  "entity": {
+    "type": "individual",
+    "role": "maintainer",
+    "name": "Ruchin Audichya",
+    "email": "ruchinaudichya09@gmail.com",
+    "description": "I am a student in India and I maintain Velo, a free desktop client for WhatsApp. I pay for its running costs myself.",
+    "webpageUrl": { "url": "https://github.com/Ruchin-Audichya" }
+  },
+  "projects": [
+    {
+      "guid": "velo",
+      "name": "Velo",
+      "description": "Velo is a native desktop client for WhatsApp on Windows, Linux and Apple Silicon Macs. It is written in Rust, uses no embedded browser, and keeps its search index on the user's computer. The interface is available in English, Hindi and Portuguese.\n\nVelo grew from oxidezap/client by João Lucas de Oliveira Lopes and contributors, and uses the whatsapp-rust library. Velo adds its own redesign, features and installers. Both projects are MIT licensed.\n\nVelo is unofficial. WhatsApp and Meta do not endorse it, and the README tells users that a third-party client can put their account at risk.",
+      "webpageUrl": { "url": "https://github.com/Ruchin-Audichya/velo" },
+      "repositoryUrl": { "url": "https://github.com/Ruchin-Audichya/velo" },
+      "licenses": ["spdx:MIT"],
+      "tags": ["rust", "desktop-app", "messaging", "windows", "linux", "macos"]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "bank",
+        "type": "bank",
+        "address": "",
+        "description": "Indian bank account. Please email me for details."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "maintenance-6-months",
+        "status": "active",
+        "name": "Six months of maintenance",
+        "description": "Part-time maintenance alongside my studies, at INR 20,000 a month. Months 1-2: fix the open sync and media bugs, and test each release on a real account on Windows and Linux. Months 3-4: sign the Windows installer so that Windows no longer shows an unknown publisher. Months 5-6: keyboard and screen reader improvements, and more Indian languages with volunteer translators. I will post a public update every quarter.",
+        "amount": 120000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": ["bank"]
+      }
+    ]
+  }
+}

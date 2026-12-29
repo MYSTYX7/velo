@@ -1,7 +1,7 @@
 # Canvas readback compatibility patch
 
-Source: `gpui-fast-web` 0.1.13 from crates.io, SHA-256
-`f5194d398f801160d6be5660055a14b175aed9b2dbca348d56065d742b11dbd9`.
+Based on `gpui-fast-web` 0.1.25 from crates.io, SHA-256
+`211590ebcf4bf3d81fe6dcab6fb7dc94ab17d6689d7a30fa83bf08e6c611d7bf`.
 The Apache-2.0 license and published manifest are retained. The crate-local
 lockfile is omitted because the root lockfile resolves this dependency.
 
