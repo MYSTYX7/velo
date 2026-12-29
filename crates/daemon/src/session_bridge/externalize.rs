@@ -51,7 +51,7 @@ pub(crate) fn externalize_media(hub: &StateHub, event: &mut UiEvent) {
 /// nor a key to find them by, and older photos draw as download-only next to
 /// the identical rows the attach load externalized. Every frame that carries
 /// a `ChatMessage` goes through here.
-pub(super) fn externalize_messages(
+pub(crate) fn externalize_messages(
     media: &AccountMedia,
     epoch: usize,
     messages: &mut [ChatMessage],

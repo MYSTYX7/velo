@@ -189,6 +189,13 @@ pub enum FromDaemon {
     /// A notification for another account was clicked: show that one.
     FocusAccount(AccountId),
     Navigate(velo_ipc::TrayDestination),
+    /// A message to an account this window is not showing, to announce.
+    NotifyElsewhere {
+        account: AccountId,
+        jid: String,
+        title: String,
+        message: Box<velo_core::ChatMessage>,
+    },
     /// Somebody asked for the front end to go away — the tray's Hide, or
     /// its icon clicked while this window is up.
     HideWindow,

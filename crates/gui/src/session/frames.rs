@@ -474,6 +474,27 @@ impl<'a> Frames<'a> {
             DaemonMessage::FocusAccount { account } => {
                 self.publish(FromDaemon::FocusAccount(account))?;
             }
+            DaemonMessage::NotifyElsewhere {
+                account,
+                jid,
+                title,
+                message,
+            } => {
+                self.publish(FromDaemon::NotifyElsewhere {
+                    account,
+                    jid,
+                    title,
+                    message,
+                })?;
+            }
+            // A window showing the account hears this from its session events.
+            DaemonMessage::SendFailed { jid, reason } if self.summaries => {
+                self.publish(FromDaemon::Session(Box::new(UiEvent::SendFailed {
+                    chat_jid: jid,
+                    message_id: String::new(),
+                    reason,
+                })))?;
+            }
             // Its version was settled by the account half, which is refused first.
             DaemonMessage::ControlHello { accounts, .. } => {
                 self.publish(FromDaemon::Accounts(accounts))?;

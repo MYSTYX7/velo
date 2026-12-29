@@ -352,7 +352,10 @@ use std::path::PathBuf;
 /// 67 adds `ThreadReplies` and `SendThreadReply`, for the replies under a
 /// community announcement, and `UiEvent::RepliesChanged`, which a v66 window
 /// cannot read. It also adds `ChatAction::Block` and `FindBlocked`.
-pub const PROTOCOL_VERSION: u32 = 67;
+///
+/// 68 adds `NotifyElsewhere`. An older window would drop it, and the message
+/// would be announced nowhere.
+pub const PROTOCOL_VERSION: u32 = 68;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

@@ -96,7 +96,17 @@ impl Bridge {
                 .cloned()
                 .unwrap_or_else(|| "New WhatsApp message".into());
             let body = crate::tray::wording::body(message, sender_name.as_deref());
-            crate::tray::deliver(std::sync::Arc::downgrade(&self.hub), chat_jid, title, body);
+            let mut shown = message.clone();
+            if shown.sender_name.is_none() {
+                shown.sender_name.clone_from(sender_name);
+            }
+            crate::tray::deliver(
+                std::sync::Arc::downgrade(&self.hub),
+                chat_jid,
+                title,
+                body,
+                Some(shown),
+            );
         }
 
         // A call to an account no window shows would otherwise ring in
@@ -116,6 +126,7 @@ impl Bridge {
                 &call.caller_jid,
                 call.caller_name.clone(),
                 body.into(),
+                None,
             );
         }
 

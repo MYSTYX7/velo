@@ -742,6 +742,15 @@ pub enum DaemonMessage {
     FocusAccount { account: velo_core::AccountId },
     /// The native tray asked for a particular view.
     Navigate { destination: TrayDestination },
+    /// A message to an account this window is not showing, for the window to
+    /// announce. Sent to one window, and only where it draws notifications of
+    /// its own; everywhere else the daemon announces the message itself.
+    NotifyElsewhere {
+        account: velo_core::AccountId,
+        jid: String,
+        title: String,
+        message: Box<ChatMessage>,
+    },
     /// A message the daemon accepted could not be delivered.
     ///
     /// Also versionless, and for the same reason: nothing about the daemon's

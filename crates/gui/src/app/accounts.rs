@@ -18,6 +18,9 @@ use velo_ipc::{AccountOverview, AccountStatus, AccountsSnapshot};
 
 use super::*;
 
+#[cfg(windows)]
+mod notified;
+
 /// Show the account at this place in the list, counting from zero.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = velo, no_json)]
@@ -78,6 +81,9 @@ pub(super) struct Accounts {
     pub(super) arriving: bool,
     /// Pictures being read from the media cache, or found not to be in it.
     pictures_asked: std::cell::RefCell<HashSet<String>>,
+    /// The other accounts' chats a notification was shown for.
+    #[cfg(windows)]
+    notified: HashMap<String, notified::Notified>,
 }
 
 /// An account whose chats are listed beside the shown one's.
@@ -301,10 +307,17 @@ impl WhatsAppApp {
         cx.notify();
     }
 
-    /// Keep one list open per other account while all are shown, and none
+    /// Whether the other accounts are followed: while all are shown, and on
+    /// Windows always, because their notifications are answered from here.
+    fn follows_other_accounts(&self) -> bool {
+        self.showing_all_accounts()
+            || (cfg!(all(windows, not(test))) && self.can_show_all_accounts())
+    }
+
+    /// Keep one list open per other account while they are followed, and none
     /// otherwise.
     fn follow_other_accounts(&mut self, cx: &mut Context<Self>) {
-        let wanted: Vec<AccountId> = if self.showing_all_accounts() {
+        let wanted: Vec<AccountId> = if self.follows_other_accounts() {
             self.accounts
                 .list
                 .iter()
@@ -365,6 +378,13 @@ impl WhatsAppApp {
         event: FromDaemon,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(windows)]
+        if let FromDaemon::Session(event) = &event {
+            if let UiEvent::SendFailed { chat_jid, .. } = event.as_ref() {
+                self.reply_elsewhere_failed(id, chat_jid);
+            }
+            return;
+        }
         let Some(other) = self.accounts.others.get_mut(&id) else {
             return;
         };
@@ -394,17 +414,22 @@ impl WhatsAppApp {
             FromDaemon::SummaryGone(jid) => other.chats.retain(|chat| chat.jid != jid),
             _ => return,
         }
-        self.invalidate_chat_cache();
-        cx.notify();
+        if self.showing_all_accounts() {
+            self.invalidate_chat_cache();
+            cx.notify();
+        }
     }
 
-    /// The other accounts' chats that belong in `destination`.
+    /// The other accounts' chats that belong in `destination`, while all are
+    /// shown.
     fn chats_elsewhere(
         &self,
         destination: Destination,
     ) -> impl Iterator<Item = (AccountId, &Chat)> {
         let labs = crate::labs::current();
-        self.accounts.others.iter().flat_map(move |(id, other)| {
+        let shown = self.showing_all_accounts();
+        let others = self.accounts.others.iter().filter(move |_| shown);
+        others.flat_map(move |(id, other)| {
             let labs = labs.clone();
             other
                 .chats
@@ -874,7 +899,12 @@ impl WhatsAppApp {
         if let Some((account, jid)) = self.accounts.opening.take()
             && account == id
         {
-            self.select_chat(jid, ChatOpen::ToCompose, window, cx);
+            if self.find_chat(&jid).is_some() {
+                self.select_chat(jid, ChatOpen::ToCompose, window, cx);
+            } else {
+                // Not in the list yet: it opens as soon as it is.
+                self.open_system_notification(&notification_tag(&jid), window, cx);
+            }
         }
     }
 

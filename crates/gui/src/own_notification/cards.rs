@@ -1118,7 +1118,9 @@ impl Cards {
     }
 
     fn chat_face(&self, card: &Card, size: Pixels, cx: &App) -> Avatar {
-        let key = self.app(cx).and_then(|app| app.person_picture(&card.chat));
+        let key = self
+            .app(cx)
+            .and_then(|app| app.notified_picture(&card.chat));
         Avatar::new(card.chat.clone(), &card.title, size)
             .unmarked_group(card.group)
             .picture(key, None)

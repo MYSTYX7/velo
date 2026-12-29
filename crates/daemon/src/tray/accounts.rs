@@ -82,6 +82,39 @@ impl TrayHub {
         }
     }
 
+    /// The account the open window is showing, if there is a window.
+    pub(super) fn open_window(&self) -> Option<Arc<StateHub>> {
+        self.hubs().into_iter().find(|hub| hub.windows_attached())
+    }
+
+    /// Have the open window announce a message to `account`, which it is not
+    /// showing.
+    #[cfg(any(windows, test))]
+    pub(super) fn notify_in_window(
+        &self,
+        account: &StateHub,
+        jid: &str,
+        title: String,
+        mut message: Box<velo_core::ChatMessage>,
+    ) {
+        let Some(open) = self.open_window() else {
+            return;
+        };
+        let media = crate::media::AccountMedia::new(account.account_id());
+        let epoch = media.epoch();
+        crate::session_bridge::externalize_messages(
+            &media,
+            epoch,
+            std::slice::from_mut(message.as_mut()),
+        );
+        open.signal(&velo_ipc::DaemonMessage::NotifyElsewhere {
+            account: account.account_id(),
+            jid: jid.to_owned(),
+            title,
+            message,
+        });
+    }
+
     /// Open a chat of `account`'s in the one window, whichever account that
     /// window is showing.
     ///
@@ -93,7 +126,7 @@ impl TrayHub {
         account.open_chat(jid);
         if !account.windows_attached() {
             let id = account.account_id();
-            if let Some(open) = self.hubs().iter().find(|hub| hub.windows_attached()) {
+            if let Some(open) = self.open_window() {
                 open.signal(&velo_ipc::DaemonMessage::FocusAccount { account: id });
                 open.signal(&velo_ipc::DaemonMessage::ShowWindow);
                 return;
@@ -334,6 +367,36 @@ mod tests {
             "the chat is there when the window arrives"
         );
         assert_eq!(registry.take_pending_focus(), None);
+    }
+
+    #[test]
+    fn a_message_to_another_account_is_announced_in_the_open_window() {
+        let registry = AccountRegistry::new();
+        let (shown, other) = (runtime(2), runtime(3));
+        registry.insert(Arc::clone(&shown));
+        registry.insert(Arc::clone(&other));
+        let tray = TrayHub::new(Arc::clone(&registry));
+        assert!(tray.open_window().is_none());
+        let _window = shown.hub().attach_window();
+        let mut signals = shown.hub().subscribe_signals();
+        let message = velo_core::ChatMessage::new_incoming(
+            "m".into(),
+            "999000@s.whatsapp.net".into(),
+            "tea".into(),
+        );
+
+        tray.notify_in_window(&other.hub(), "1@g.us", "Tea".into(), Box::new(message));
+
+        let sent: velo_ipc::DaemonMessage =
+            serde_json::from_str(&signals.try_recv().unwrap()).unwrap();
+        assert!(matches!(
+            sent,
+            velo_ipc::DaemonMessage::NotifyElsewhere { account, jid, title, message }
+                if account == other.id()
+                    && jid == "1@g.us"
+                    && title == "Tea"
+                    && message.content == "tea"
+        ));
     }
 
     #[test]
