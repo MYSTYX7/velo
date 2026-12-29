@@ -21,7 +21,7 @@
   <a href="https://ruchin-audichya.github.io/velo/"><b>Download Velo</b></a> ·
   <a href="#install">Install</a> · <a href="#whats-new-in-18">What’s new</a> ·
   <a href="#performance">Benchmarks</a> · <a href="#build-from-source">Build</a> ·
-  <a href="#community">Contribute</a> · <a href="https://discord.gg/BaYD2g4WCP">Discord</a>
+  <a href="#support-velo">Support Velo</a> · <a href="#community">Contribute</a> · <a href="https://discord.gg/BaYD2g4WCP">Discord</a>
 </p>
 
 ![Velo 1.8 in dark mode with a group conversation, mentions and reactions](assets/readme/velo-18-group.png)
@@ -195,6 +195,12 @@ Thanks to [@wachi35676](https://github.com/wachi35676) for the group chat detail
 </a>
 
 </details>
+
+## Support Velo
+
+If Velo helps you stay in touch, you can sponsor the work behind it. Sponsorships help fund time spent fixing sync issues, improving accessibility and testing updates on Windows, macOS and Linux. **Velo stays free and open source for everyone.**
+
+To discuss a one-time or ongoing sponsorship, [message Ruchin on X](https://x.com/itsRuchin) with “Support Velo”. Please keep payment details out of public issues and comments.
 
 ## Credits
 
