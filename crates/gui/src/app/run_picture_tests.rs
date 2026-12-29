@@ -389,7 +389,7 @@ fn the_typing_bubble_becomes_the_message_in_place(cx: &mut gpui::TestAppContext)
             };
             app.update(&mut chat.cx, |app, cx| {
                 for message in &mut app.find_chat_mut(jid).unwrap().messages {
-                    message.timestamp = wacore::time::now_utc();
+                    message.timestamp = velo_core::clock::now_utc();
                 }
                 app.presence
                     .set_composing(jid.into(), ANA.into(), "Ana".into(), kind);
@@ -406,7 +406,7 @@ fn the_typing_bubble_becomes_the_message_in_place(cx: &mut gpui::TestAppContext)
             app.update(&mut chat.cx, |app, cx| {
                 app.presence = Default::default();
                 let mut message = message(2, (ANA, 1));
-                message.timestamp = wacore::time::now_utc();
+                message.timestamp = velo_core::clock::now_utc();
                 assert!(app.add_message_to_chat(jid, message, cx));
                 cx.notify();
             });

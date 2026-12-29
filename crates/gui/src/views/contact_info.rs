@@ -97,7 +97,7 @@ fn counts(chat: &Chat) -> Counts {
 fn mute_line(chat: &Chat) -> String {
     match chat.muted_until {
         Some(until) if until == chrono::DateTime::<chrono::Utc>::MAX_UTC => "Muted".into(),
-        Some(until) if until > wacore::time::now_utc() => format!(
+        Some(until) if until > velo_core::clock::now_utc() => format!(
             "Muted until {}",
             until.with_timezone(&chrono::Local).format("%b %-d, %H:%M")
         ),
@@ -627,7 +627,7 @@ pub fn render(
     let block = entity.clone();
     let muted = chat
         .muted_until
-        .is_some_and(|until| until > wacore::time::now_utc());
+        .is_some_and(|until| until > velo_core::clock::now_utc());
     let mute_label = if muted {
         crate::tr!(ResumeNotifications)
     } else {

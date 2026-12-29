@@ -56,7 +56,7 @@ pub(super) async fn own_archive_time(
         Ok(None) => {}
         Err(e) => log::warn!("could not read what the archiving follows: {e}"),
     }
-    whatsapp_rust::wacore::time::now_utc()
+    velo_core::clock::now_utc()
 }
 
 /// Tell the store what this device just did to the archive, and when.
@@ -75,8 +75,8 @@ pub(super) fn record_own_archive(
     store.handler().handle_event(Arc::new(Event::ArchiveUpdate(
         ArchiveUpdate::builder()
             .jid(chat)
-            .timestamp(at)
-            .maybe_action_timestamp(Some(at))
+            .timestamp(velo_core::clock::library(at))
+            .maybe_action_timestamp(Some(velo_core::clock::library(at)))
             .action(Box::new(action))
             .from_full_sync(false)
             .build(),
@@ -393,7 +393,7 @@ impl WhatsAppClient {
                 sent_edit_content(&result.message).ok_or_else(|| {
                     "edit was sent but its protocol content or timestamp is missing".to_string()
                 })?;
-            let timestamp = wacore::time::from_millis(timestamp_ms)
+            let timestamp = velo_core::clock::from_millis(timestamp_ms)
                 .ok_or_else(|| "edit was sent with an invalid timestamp".to_string())?;
             live.chat_store
                 .record_edit(&chat, &message_id, sent_content, timestamp)
@@ -482,7 +482,7 @@ impl WhatsAppClient {
                     },
                     || {
                         live.chat_store
-                            .record_revoke(&chat, &message_id, wacore::time::now_utc())
+                            .record_revoke(&chat, &message_id, velo_core::clock::now_utc())
                     },
                     live.chat_store.flush(),
                 )
@@ -519,7 +519,7 @@ impl WhatsAppClient {
                             from_me,
                             participant.clone(),
                             timestamp,
-                            wacore::time::now_utc(),
+                            velo_core::clock::now_utc(),
                         )
                     },
                     live.chat_store.flush(),
@@ -791,7 +791,7 @@ impl WhatsAppClient {
                     .await
                     .map_err(|e| e.to_string())?;
             }
-            let now = whatsapp_rust::wacore::time::now_utc();
+            let now = velo_core::clock::now_utc();
             let mut action = wa::sync_action_value::UserStatusMuteAction::default();
             action.muted = Some(false);
             live.chat_store
@@ -800,8 +800,8 @@ impl WhatsAppClient {
                     UserStatusMuteUpdate::builder()
                         .jid(author)
                         .muted(false)
-                        .timestamp(now)
-                        .maybe_action_timestamp(Some(now))
+                        .timestamp(velo_core::clock::library(now))
+                        .maybe_action_timestamp(Some(velo_core::clock::library(now)))
                         .action(Box::new(action))
                         .from_full_sync(false)
                         .build(),
@@ -871,7 +871,7 @@ impl WhatsAppClient {
             if chat.is_group() {
                 // Bound the phone patch and our local copy to the same
                 // snapshot. Locally generated notices have no wire key.
-                let now = wacore::time::now_utc();
+                let now = velo_core::clock::now_utc();
                 let recent = live
                     .chat_store
                     .messages(&chat, None, 32)
@@ -897,7 +897,7 @@ impl WhatsAppClient {
                 let update = wacore::types::events::DeleteChatUpdate::builder()
                     .jid(chat)
                     .delete_media(true)
-                    .timestamp(now)
+                    .timestamp(velo_core::clock::library(now))
                     .action(Box::new(action))
                     .from_full_sync(false)
                     .build();

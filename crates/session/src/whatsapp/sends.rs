@@ -642,7 +642,7 @@ mod announcement_tests {
                             &chat,
                             format!("FILL-{index}"),
                             &message,
-                            whatsapp_rust::wacore::time::now_utc(),
+                            velo_core::clock::now_utc(),
                         )
                         .unwrap();
                 }

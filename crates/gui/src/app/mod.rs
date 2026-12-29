@@ -2463,7 +2463,7 @@ impl WhatsAppApp {
     /// How many conversations the taskbar button counts: the unread ones that
     /// are not muted, by the rule of `ChatSummary::counts_toward_attention`.
     pub(crate) fn unread_on_taskbar(&self) -> usize {
-        let now = wacore::time::now_utc();
+        let now = velo_core::clock::now_utc();
         self.conversations()
             .filter(|chat| Destination::Chats.matches(chat) && ChatFilter::Unread.matches(chat))
             .filter(|chat| chat.muted_until.is_none_or(|until| until <= now))
@@ -6957,7 +6957,7 @@ mod tests {
             crate::theme::init(cx);
             let app = cx.new(WhatsAppApp::new);
             app.update(cx, |app, _| {
-                let now = wacore::time::now_utc();
+                let now = velo_core::clock::now_utc();
                 let mut chat = Chat::new("peer@example.invalid".into());
                 for n in 0..100 {
                     let mut msg = velo_core::fixtures::message(

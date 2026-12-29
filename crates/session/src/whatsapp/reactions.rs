@@ -318,7 +318,7 @@ async fn send_emoji(live: &Session, target: &Reacted, emoji: &str) -> Result<Str
     track(live, &target.chat, &id);
     // Sent is what the caller asked about. One that then cannot be kept is
     // missing after a restart, not a failed reaction.
-    let now = whatsapp_rust::wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let kept = live
         .chat_store
         .record_reaction(&target.chat, &target.key(), emoji, now);
@@ -346,7 +346,7 @@ async fn send_sticker(
         .map_err(|e| e.to_string())?;
     let id = id.into_string();
     track(live, &target.chat, &id);
-    let now = whatsapp_rust::wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let kept =
         live.chat_store
             .record_sticker_reaction(&target.chat, &target.key(), &id, sticker, now);
@@ -367,7 +367,7 @@ async fn take_back_sticker(live: &Session, chat: &Jid, sticker_id: &str) -> Resu
         .map_err(|e| e.to_string())?;
     let id = result.message_id.into_string();
     track(live, chat, &id);
-    let now = whatsapp_rust::wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let kept = live.chat_store.record_revoke(chat, sticker_id, now);
     settle(live, kept).await;
     Ok(id)

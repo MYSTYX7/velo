@@ -179,7 +179,7 @@ impl WhatsAppClient {
                 message_id.clone(),
                 sent.message_id.to_string(),
                 body,
-                wacore::time::now_utc(),
+                velo_core::clock::now_utc(),
             );
             let kept = match kept {
                 Ok(()) => store.flush().await,

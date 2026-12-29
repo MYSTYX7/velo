@@ -70,7 +70,7 @@ pub struct RemindMe {
 }
 
 fn now_local() -> chrono::DateTime<Local> {
-    wacore::time::now_utc().with_timezone(&Local)
+    velo_core::clock::now_utc().with_timezone(&Local)
 }
 
 impl WhatsAppApp {

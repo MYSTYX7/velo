@@ -1280,7 +1280,7 @@ mod tests {
                             caller_jid: "999000@s.whatsapp.net".into(),
                             is_video: false,
                             is_offline: false,
-                            received_at: wacore::time::now_utc(),
+                            received_at: velo_core::clock::now_utc(),
                         });
                         assert!(calls.connect(&"CALL".into()));
                         app.adopt_calls(calls, cx);

@@ -270,7 +270,7 @@ impl PresenceRegistry {
         self.typing
             .entry(chat)
             .or_default()
-            .set(sender, name, kind, wacore::time::now_utc())
+            .set(sender, name, kind, crate::clock::now_utc())
     }
 
     /// Record that `sender` stopped. A repeated pause needs no redraw.
@@ -294,7 +294,7 @@ impl PresenceRegistry {
     /// Replace a snapshot without retaining history. Privacy withdrawal
     /// and implausible timestamps both immediately remove the indicator.
     pub fn set_availability(&mut self, jid: String, availability: Availability) -> bool {
-        let now = wacore::time::now_utc();
+        let now = crate::clock::now_utc();
         if availability == Availability::Unknown
             || matches!(&availability, Availability::LastSeen(at) if at.timestamp() <= 0 || *at > now)
         {
@@ -317,7 +317,7 @@ impl PresenceRegistry {
     pub fn availability(&self, jid: &str) -> Option<&Availability> {
         let snapshot = self.availability.get(jid)?;
         snapshot
-            .fresh(wacore::time::now_utc())
+            .fresh(crate::clock::now_utc())
             .then_some(&snapshot.value)
     }
 
@@ -334,7 +334,7 @@ impl PresenceRegistry {
     pub fn typing(&self, chat: &str) -> Option<TypingSummary> {
         self.typing
             .get(chat)
-            .and_then(|entry| entry.summary(wacore::time::now_utc()))
+            .and_then(|entry| entry.summary(crate::clock::now_utc()))
     }
 
     /// Whether anyone at all is typing, so a render pass can skip the work.
@@ -343,7 +343,7 @@ impl PresenceRegistry {
     /// throwing them away: this exists to *avoid* work, and `summary` allocates
     /// a vector and clones a JID and a name for every chat it is asked about.
     pub fn has_typing(&self) -> bool {
-        let now = wacore::time::now_utc();
+        let now = crate::clock::now_utc();
         self.typing.values().any(|entry| entry.has_live(now))
     }
 
@@ -353,7 +353,7 @@ impl PresenceRegistry {
     /// it keeps the map from growing with people who typed once and left.
     /// Returns whether anything was removed, so the caller can skip a redraw.
     pub fn prune(&mut self) -> bool {
-        let now = wacore::time::now_utc();
+        let now = crate::clock::now_utc();
         // Typists, not chats. Counting chats missed the case that matters in
         // a group: one of two typists stops, the chat is still typing, and the
         // caller skipped the redraw that would have dropped their name.
@@ -519,7 +519,7 @@ mod tests {
         assert!(registry.availability(peer).is_none());
         assert!(registry.prune());
         assert!(!registry.needs_expiry());
-        let now = wacore::time::now_utc();
+        let now = crate::clock::now_utc();
         assert!(registry.set_availability(peer.into(), Availability::LastSeen(now)));
         assert!(registry.set_availability(peer.into(), Availability::Unknown));
         assert!(

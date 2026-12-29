@@ -403,7 +403,7 @@ mod tests {
                     &peer,
                     "RETAINED",
                     &Default::default(),
-                    wacore::time::now_utc(),
+                    velo_core::clock::now_utc(),
                 )
                 .unwrap();
             history.flush().await.unwrap();

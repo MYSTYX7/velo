@@ -44,7 +44,7 @@ fn exclusions() -> Vec<String> {
 
 impl WhatsAppApp {
     pub(crate) fn refresh_wrapped(&mut self, cx: &mut Context<Self>) {
-        let now = wacore::time::now_utc().with_timezone(&Local);
+        let now = velo_core::clock::now_utc().with_timezone(&Local);
         let year = Wrapped::season(now.date_naive());
         let changed = self
             .wrapped

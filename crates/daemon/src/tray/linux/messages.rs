@@ -128,7 +128,9 @@ pub(super) fn start(accounts: Arc<TrayHub>) {
             let Some(policy) = settings::<Policy>("labs.json").await else {
                 continue;
             };
-            let hour = wacore::time::now_utc().with_timezone(&chrono::Local).hour();
+            let hour = velo_core::clock::now_utc()
+                .with_timezone(&chrono::Local)
+                .hour();
             if !policy.allows(&notice.jid, hour as u8) {
                 continue;
             }

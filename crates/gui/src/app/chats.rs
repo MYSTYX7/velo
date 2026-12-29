@@ -515,7 +515,7 @@ mod tests {
             let mut muted = chat("muted@g.us", true, 5, false);
             muted.muted_until = Some(chrono::DateTime::<chrono::Utc>::MAX_UTC);
             let mut over = chat("over@g.us", true, 1, false);
-            over.muted_until = Some(wacore::time::now_utc() - ago);
+            over.muted_until = Some(velo_core::clock::now_utc() - ago);
             app.chats = [open, muted, over].map(Arc::new).into();
             assert_eq!(app.unread_chat_count(), 3);
             assert_eq!(app.unread_on_taskbar(), 2, "the muted group is quiet");

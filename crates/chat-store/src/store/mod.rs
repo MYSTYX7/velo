@@ -1033,7 +1033,7 @@ impl ChatStore {
             .maybe_participant_jid(participant)
             .message_id(target_id.to_owned())
             .from_me(from_me)
-            .timestamp(timestamp)
+            .timestamp(velo_core::clock::library(timestamp))
             .action(Box::new({
                 let mut constructed: wa::sync_action_value::DeleteMessageForMeAction =
                     Default::default();

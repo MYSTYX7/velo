@@ -457,7 +457,12 @@ fn build_items(
             meets_below,
             ..
         }) = items.last_mut()
-            && goes_on(&messages[*ix], is_group, &summary, wacore::time::now_utc())
+            && goes_on(
+                &messages[*ix],
+                is_group,
+                &summary,
+                velo_core::clock::now_utc(),
+            )
         {
             *ends_run = false;
             *meets_below = !is_drawn_without_bubble(&messages[*ix]);
@@ -1324,7 +1329,7 @@ mod tests {
         assert!(!goes_on(&last, false, &typing(&["Ana"]), at(16, 9)));
 
         // The bubble above is drawn as one with more below it.
-        for (sent, joined) in [(wacore::time::now_utc(), true), (at(14, 9), false)] {
+        for (sent, joined) in [(velo_core::clock::now_utc(), true), (at(14, 9), false)] {
             let last = message("a", false, sent);
             let items = build_items(&[last], false, Some(typing(&["Ana"])), None);
             let TimelineItem::Message {

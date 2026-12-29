@@ -93,7 +93,7 @@ pub fn incoming_info(chat: &str, sender: &str, id: &str, ts_secs: i64) -> Messag
             ..Default::default()
         },
         id: id.to_string().into(),
-        timestamp: ts(ts_secs),
+        timestamp: velo_core::clock::library(ts(ts_secs)),
         ..Default::default()
     }
 }
@@ -180,7 +180,7 @@ fn built_receipt(
                 ..Default::default()
             })
             .message_ids(ids.iter().map(|id| (*id).into()).collect())
-            .timestamp(at)
+            .timestamp(velo_core::clock::library(at))
             .r#type(ty)
             .offline(offline)
             .build(),
@@ -236,7 +236,7 @@ fn built_ack(id: &str, chat: Option<Jid>, at: Option<DateTime<Utc>>, code: Optio
             .id(id.to_string())
             .class("message".to_string())
             .maybe_from(chat)
-            .maybe_timestamp(at)
+            .maybe_timestamp(at.map(velo_core::clock::library))
             .maybe_error(code.map(str::to_string))
             .build(),
     )
@@ -276,7 +276,7 @@ pub fn delete_for_me(chat: Jid, id: &str, from_me: bool, at: DateTime<Utc>) -> E
             .chat_jid(chat)
             .message_id(id.to_string())
             .from_me(from_me)
-            .timestamp(at)
+            .timestamp(velo_core::clock::library(at))
             .action(Box::new(
                 wa::sync_action_value::DeleteMessageForMeAction::default(),
             ))
@@ -327,8 +327,8 @@ fn status_mute_event_with_times(
         wacore::types::events::UserStatusMuteUpdate::builder()
             .jid(who)
             .muted(muted)
-            .timestamp(timestamp)
-            .maybe_action_timestamp(action_timestamp)
+            .timestamp(velo_core::clock::library(timestamp))
+            .maybe_action_timestamp(action_timestamp.map(velo_core::clock::library))
             .action(Box::new({
                 let mut action: wa::sync_action_value::UserStatusMuteAction = Default::default();
                 action.muted = Some(muted);
@@ -365,7 +365,7 @@ pub fn mark_read_event(chat: &str, read: bool, ts_secs: i64) -> Event {
     Event::MarkChatAsReadUpdate(
         wacore::types::events::MarkChatAsReadUpdate::builder()
             .jid(jid(chat))
-            .timestamp(ts(ts_secs))
+            .timestamp(velo_core::clock::library(ts(ts_secs)))
             .action(Box::new({
                 let mut constructed: wa::sync_action_value::MarkChatAsReadAction =
                     Default::default();
@@ -391,8 +391,8 @@ pub fn archive_event(chat: &str, archived: bool, ts_secs: i64) -> Event {
     Event::ArchiveUpdate(
         wacore::types::events::ArchiveUpdate::builder()
             .jid(jid(chat))
-            .timestamp(ts(ts_secs))
-            .maybe_action_timestamp(Some(ts(ts_secs)))
+            .timestamp(velo_core::clock::library(ts(ts_secs)))
+            .maybe_action_timestamp(Some(velo_core::clock::library(ts(ts_secs))))
             .action(Box::new({
                 let mut constructed: wa::sync_action_value::ArchiveChatAction = Default::default();
                 constructed.archived = Some(archived);
@@ -408,7 +408,7 @@ pub fn unarchive_setting_event(unarchive: bool, ts_secs: i64) -> Event {
     Event::UnarchiveChatsSettingUpdate(
         wacore::types::events::UnarchiveChatsSettingUpdate::builder()
             .unarchive_chats(unarchive)
-            .timestamp(ts(ts_secs))
+            .timestamp(velo_core::clock::library(ts(ts_secs)))
             .action(Box::new({
                 let mut constructed: wa::sync_action_value::UnarchiveChatsSetting =
                     Default::default();

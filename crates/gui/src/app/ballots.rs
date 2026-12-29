@@ -238,7 +238,7 @@ impl WhatsAppApp {
         {
             // The poll's votes say the same in a moment. Until then the vote
             // must not blink out.
-            poll.set_own_vote(ballot, wacore::time::now_utc());
+            poll.set_own_vote(ballot, velo_core::clock::now_utc());
         }
         match answered.next {
             Some(next) => self.send_ballot(key.clone(), next, cx),
@@ -262,7 +262,7 @@ impl WhatsAppApp {
             .shown(&(chat_jid.to_string(), message.id.clone()))
             .map(|ballot| {
                 let mut poll = poll.clone();
-                poll.set_own_vote(ballot.to_vec(), wacore::time::now_utc());
+                poll.set_own_vote(ballot.to_vec(), velo_core::clock::now_utc());
                 poll
             });
         let poll = drawn.as_ref().unwrap_or(poll);

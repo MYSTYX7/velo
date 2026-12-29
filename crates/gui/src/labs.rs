@@ -249,7 +249,9 @@ impl Labs {
     /// Whether a notification now stays silent.
     pub fn silences_now(&self) -> bool {
         use chrono::Timelike as _;
-        let hour = wacore::time::now_utc().with_timezone(&chrono::Local).hour();
+        let hour = velo_core::clock::now_utc()
+            .with_timezone(&chrono::Local)
+            .hour();
         self.silences_at(hour as u8)
     }
 
