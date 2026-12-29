@@ -658,7 +658,7 @@ pub(crate) async fn serve_client_with_registry(
                         updates = hub.subscribe();
                         awaiting_resync = false;
                     }
-                    let answer = handle_request(request, &hub, &plugins, &commands, &outbox).await;
+                    let answer = handle_request(request, &hub, &plugins, &commands, &outbox, &registry).await;
                     if let Some(frame) = answer.frame {
                         write_line(&mut writer, &frame).await?;
                     }

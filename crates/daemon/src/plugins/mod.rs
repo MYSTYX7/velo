@@ -354,6 +354,7 @@ impl Commands for Bridge {
                 preview: String::new(),
                 kind: None,
                 from_status: false,
+                from_chat: None,
             }),
             mentions: Default::default(),
             preview: None,

@@ -16,6 +16,8 @@ use crate::theme::{ActiveProductTheme as _, Metrics};
 pub fn render_quote(
     quoted: &QuotedMessage,
     sender_is_self: bool,
+    // The name of the group the original is in, for an answer in private.
+    group: Option<SharedString>,
     entity: Entity<WhatsAppApp>,
     metrics: Metrics,
     cx: &App,
@@ -28,9 +30,12 @@ pub fn render_quote(
         .into();
     let name = if quoted.from_status {
         format!("{name} · {}", crate::tr!(Status)).into()
+    } else if let Some(group) = group {
+        format!("{name} · {group}").into()
     } else {
         name
     };
+    let from_chat = quoted.from_chat.clone();
 
     // Jumping to the original is a command, so it is a `Button` — that is
     // what carries focus and keyboard activation. Styled flat and full width,
@@ -56,8 +61,10 @@ pub fn render_quote(
             .w_full(),
         )
         .cursor_pointer()
-        .on_click(move |_, _window, cx| {
+        .on_click(move |_, window, cx| {
             cx.stop_propagation();
-            entity.update(cx, |app, cx| app.reveal_quoted_message(&target, cx));
+            entity.update(cx, |app, cx| {
+                app.reveal_quoted(&target, from_chat.as_deref(), window, cx);
+            });
         })
 }

@@ -448,6 +448,13 @@ pub struct OpenMessageLink {
     pub url: gpui::SharedString,
 }
 
+/// Answer a message of the open group in the chat with its sender.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = message, no_json)]
+pub struct ReplyPrivately {
+    pub id: gpui::SharedString,
+}
+
 /// Send a message that failed again.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = message, no_json)]
@@ -3947,7 +3954,7 @@ impl WhatsAppApp {
         let Some(client) = self.client.as_ref() else {
             return;
         };
-        let answer = client.forward_message(chat_jid, message_id, target);
+        let answer = client.forward_message(None, chat_jid, message_id, target);
         cx.spawn(async move |entity: WeakEntity<Self>, cx| {
             if let Ok(Err(failure)) = answer.await {
                 let _ = entity.update(cx, |app, cx| {
@@ -6502,6 +6509,9 @@ impl Render for WhatsAppApp {
             .on_action(cx.listener(|app, reply: &ReplyToMessage, window, cx| {
                 app.begin_reply(&reply.id, window, cx);
             }))
+            .on_action(cx.listener(|app, reply: &ReplyPrivately, window, cx| {
+                app.begin_private_reply(&reply.id, window, cx);
+            }))
             .on_action(cx.listener(|app, retry: &RetryMessage, window, cx| {
                 app.retry_send(&retry.id, window, cx);
             }))
@@ -6749,8 +6759,17 @@ impl Render for WhatsAppApp {
             })
             .or_else(|| {
                 self.forward_picker.as_ref().map(|picker| {
-                    self.render_forward_picker(picker, &self.message_delete_focus, cx)
-                        .into_any_element()
+                    let focus = &self.message_delete_focus;
+                    match &picker.purpose {
+                        forward::Purpose::Forward {
+                            recipients, note, ..
+                        } => self
+                            .render_forward_window(picker, recipients, note, focus, cx)
+                            .into_any_element(),
+                        _ => self
+                            .render_forward_picker(picker, focus, cx)
+                            .into_any_element(),
+                    }
                 })
             });
 

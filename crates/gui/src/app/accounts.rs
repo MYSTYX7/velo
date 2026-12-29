@@ -313,16 +313,18 @@ impl WhatsAppApp {
         cx.notify();
     }
 
-    /// Whether the other accounts are followed: while all are shown, and on
-    /// Windows always, because their notifications are answered from here.
+    /// Whether the other accounts are followed: while all are shown or
+    /// something is forwarded, which any of them can send, and on Windows
+    /// always, because their notifications are answered from here.
     fn follows_other_accounts(&self) -> bool {
         self.showing_all_accounts()
-            || (cfg!(all(windows, not(test))) && self.can_show_all_accounts())
+            || (self.can_show_all_accounts()
+                && (cfg!(all(windows, not(test))) || self.forwards_messages()))
     }
 
     /// Keep one list open per other account while they are followed, and none
     /// otherwise.
-    fn follow_other_accounts(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn follow_other_accounts(&mut self, cx: &mut Context<Self>) {
         let wanted: Vec<AccountId> = if self.follows_other_accounts() {
             self.accounts
                 .list
@@ -432,7 +434,55 @@ impl WhatsAppApp {
         if self.showing_all_accounts() {
             self.invalidate_chat_cache();
             cx.notify();
+        } else if self.forwards_messages() {
+            cx.notify();
         }
+    }
+
+    /// Every followed account's chats beside the shown one's, those with
+    /// whose they are.
+    pub(super) fn chats_everywhere(&self) -> impl Iterator<Item = (Option<AccountId>, &Arc<Chat>)> {
+        let others = self.accounts.others.iter();
+        let elsewhere = others.flat_map(|(id, other)| {
+            let chats = other.chats.iter();
+            chats.map(|chat| (Some(*id), chat))
+        });
+        self.chats.iter().map(|chat| (None, chat)).chain(elsewhere)
+    }
+
+    /// Whether a chat can be another account's here.
+    pub(super) fn has_other_chats(&self) -> bool {
+        !self.accounts.others.is_empty()
+    }
+
+    /// Whether `jid` is the number of the account it is a chat of.
+    pub(super) fn is_own_number_in(&self, account: Option<AccountId>, jid: &str) -> bool {
+        let Some(id) = account else {
+            return self.is_own_number(jid);
+        };
+        self.overview(id)
+            .and_then(|account| account.identity.as_ref())
+            .is_some_and(|identity| {
+                [&identity.jid, &identity.lid]
+                    .into_iter()
+                    .flatten()
+                    .any(|own| same_person(own, jid))
+            })
+    }
+
+    /// What `account` sends with, if it can send now.
+    pub(super) fn sending_session(
+        &self,
+        account: Option<AccountId>,
+    ) -> Option<crate::session::SessionHandle> {
+        let session = match account {
+            None => self.client.as_ref().filter(|_| self.is_connected()),
+            Some(id) => {
+                self.overview(id).filter(|account| account.connected)?;
+                self.accounts.others.get(&id)?.session.as_ref()
+            }
+        };
+        session.map(Session::handle)
     }
 
     /// The other accounts' chats that belong in `destination`, while all are
@@ -483,15 +533,7 @@ impl WhatsAppApp {
             row.account = whose(self.account_selection.active);
         }
         for (id, chat) in self.chats_elsewhere(Destination::Chats) {
-            let own = self
-                .overview(id)
-                .and_then(|account| account.identity.as_ref())
-                .is_some_and(|identity| {
-                    [&identity.jid, &identity.lid]
-                        .into_iter()
-                        .flatten()
-                        .any(|own| same_person(own, &chat.jid))
-                });
+            let own = self.is_own_number_in(Some(id), &chat.jid);
             if self.chat_filter.matches(chat)
                 && (query.is_empty() || chat_row::matches_query(chat, own, query))
             {
@@ -1373,6 +1415,47 @@ mod tests {
                         // What is left of it is no reason to stay here.
                         app.request_account(id(1), window, cx);
                         assert_eq!(app.account_selection.active, id(1));
+                    });
+                })
+                .unwrap();
+        });
+    }
+
+    /// The same person can be chosen once for each account, and nothing is
+    /// sent, nor the window closed, while one of the two cannot send.
+    #[test]
+    fn a_forward_goes_out_from_the_account_it_was_chosen_in() {
+        with_window(|cx, window, app| {
+            window
+                .update(cx, |_, window, cx| {
+                    app.update(cx, |app, cx| {
+                        let jid = "999000@s.whatsapp.net";
+                        let mira = || Chat::with_name(jid.into(), "Mira".into());
+                        app.show_all_accounts(window, cx);
+                        app.chats = vec![Arc::new(mira())];
+                        app.follow_event(id(2), FromDaemon::Summaries(vec![mira()]), cx);
+                        let note = cx.new(|cx| InputState::new(window, cx));
+                        let purpose = forward::Purpose::Forward {
+                            source_jid: jid.into(),
+                            message_ids: vec!["ONE".into()],
+                            recipients: Vec::new(),
+                            note,
+                        };
+                        app.open_picker(purpose, "", window, cx);
+                        let to = |account| forward::Recipient {
+                            account,
+                            jid: jid.into(),
+                        };
+                        app.toggle_recipient(to(None), cx);
+                        app.toggle_recipient(to(Some(id(2))), cx);
+                        app.send_forwards(cx);
+
+                        let picker = app.forward_picker.as_ref().expect("still open");
+                        let forward::Purpose::Forward { recipients, .. } = &picker.purpose else {
+                            panic!("expected forwarding");
+                        };
+                        assert_eq!(recipients, &[to(None), to(Some(id(2)))]);
+                        assert_eq!(app.accounts.others.len(), 1);
                     });
                 })
                 .unwrap();

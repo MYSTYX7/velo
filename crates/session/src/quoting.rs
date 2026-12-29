@@ -30,6 +30,7 @@ pub fn quoted_from(message: &wa::Message) -> Option<QuotedMessage> {
         .unwrap_or_default();
 
     let sender = context.participant.clone().unwrap_or_default();
+    let place = context.remote_jid.as_deref();
     Some(QuotedMessage {
         message_id,
         // Push names for the quoted author are not in the envelope.
@@ -40,7 +41,10 @@ pub fn quoted_from(message: &wa::Message) -> Option<QuotedMessage> {
         sender,
         preview,
         kind,
-        from_status: context.remote_jid.as_deref() == Some(velo_core::STATUS_BROADCAST_JID),
+        from_status: place == Some(velo_core::STATUS_BROADCAST_JID),
+        from_chat: place
+            .filter(|jid| jid.ends_with("@g.us"))
+            .map(str::to_owned),
     })
 }
 

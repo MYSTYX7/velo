@@ -494,6 +494,7 @@ impl Chat {
         let Some(quoted) = message.quoted.as_mut() else {
             return;
         };
+        self.place_quote(quoted);
         if quoted.sender_name.is_empty()
             && let Some(name) = self.quoted_author(quoted)
         {
@@ -503,6 +504,12 @@ impl Chat {
             quoted.preview = preview;
             quoted.kind = kind;
         }
+    }
+
+    /// Some apps name the group in every quote inside it. Only another chat
+    /// than this one is worth saying.
+    fn place_quote(&self, quoted: &mut QuotedMessage) {
+        quoted.from_chat.take_if(|chat| *chat == self.jid);
     }
 
     /// What the loaded original says, for a quote that says nothing itself.
@@ -526,6 +533,10 @@ impl Chat {
     /// per row has to be run over the page afterwards — without it every
     /// reloaded reply drew the generic "Message" where an author belonged.
     pub fn name_quoted_authors(&mut self) {
+        let jid = &self.jid;
+        for quoted in self.messages.iter_mut().filter_map(|m| m.quoted.as_mut()) {
+            quoted.from_chat.take_if(|chat| *chat == *jid);
+        }
         // Resolved against the whole page first: the answer for one row can
         // come from another row, and both borrows cannot be held at once.
         let resolved: Vec<_> = self
@@ -675,6 +686,7 @@ mod tests {
             preview: "ping".into(),
             kind: None,
             from_status: false,
+            from_chat: None,
         });
         // Assigned the way hydration assigns a page.
         chat.messages = vec![original, reply];
@@ -704,6 +716,7 @@ mod tests {
                 preview: String::new(),
                 kind,
                 from_status: false,
+                from_chat: None,
             });
 
             let mut reloaded = Chat::new("120363000000000001@g.us".to_string());
@@ -743,6 +756,7 @@ mod tests {
             preview: "ping".into(),
             kind: None,
             from_status: false,
+            from_chat: None,
         });
         chat.messages = vec![original, reply];
 
@@ -769,6 +783,7 @@ mod tests {
                     preview: "ping".into(),
                     kind: None,
                     from_status: false,
+                    from_chat: None,
                 });
                 reply
             },

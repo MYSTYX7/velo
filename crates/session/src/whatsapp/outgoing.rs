@@ -1635,6 +1635,7 @@ mod tests {
             preview: "a linha citada".to_string(),
             kind: None,
             from_status: false,
+            from_chat: None,
         };
         let sent = message(
             &file(OutgoingMedia::Image, Vec::new()),

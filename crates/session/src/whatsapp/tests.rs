@@ -1840,6 +1840,7 @@ async fn a_quote_of_your_own_message_is_left_for_the_chat_to_name() {
         preview: "ping".to_string(),
         kind: None,
         from_status: false,
+        from_chat: None,
     });
     WhatsAppClient::hydrate_quoted_authors(
         &client,

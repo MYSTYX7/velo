@@ -133,10 +133,12 @@ impl WhatsAppApp {
 
     /// The connection `chat`'s account is followed over, if that account can
     /// send now.
-    pub(in crate::app) fn session_elsewhere(&self, chat: &str) -> Option<&Session> {
+    pub(in crate::app) fn session_elsewhere(
+        &self,
+        chat: &str,
+    ) -> Option<crate::session::SessionHandle> {
         let (account, _) = self.elsewhere(chat)?;
-        self.overview(account).filter(|account| account.connected)?;
-        self.accounts.others.get(&account)?.session.as_ref()
+        self.sending_session(Some(account))
     }
 
     pub(in crate::app) fn reply_elsewhere(&mut self, chat: &str, text: &str) -> bool {
@@ -456,7 +458,7 @@ mod tests {
                 caller_jid: caller.into(),
                 is_video: true,
                 is_offline: false,
-                received_at: wacore::time::now_utc(),
+                received_at: velo_core::clock::now_utc(),
             });
             app.follow_event(work, FromDaemon::Calls(Box::new(calls.clone())), cx);
             let ringing = |app: &WhatsAppApp| {
