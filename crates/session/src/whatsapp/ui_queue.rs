@@ -7,7 +7,9 @@ use wacore::time::Instant;
 
 use velo_core::UiEvent;
 
-const MAX_ITEMS: usize = 256;
+/// Every notice of a first sync has to fit: control events are never dropped
+/// quietly, so one too many restarts the session into the same sync.
+pub(super) const MAX_ITEMS: usize = 4096;
 const MAX_DATA_ITEMS: usize = 192;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_DATA_AGE: std::time::Duration = std::time::Duration::from_secs(5);
