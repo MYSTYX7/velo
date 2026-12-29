@@ -223,11 +223,11 @@ catalog! {
     QuickDocument => ("Attach a document", "Anexar documento");
     QuickPalette => ("Command palette", "Paleta de comandos");
     NewsTitle => ("What’s new in Velo", "Novidades do Velo");
-    NewsDocument => ("Speak instead of typing. Your words turn into text on your own computer.", "Fale em vez de digitar. Suas palavras viram texto no seu próprio computador.");
-    NewsSave => ("Photos sent together show as one album. Links and locations show a preview.", "Fotos enviadas juntas aparecem em um álbum. Links e locais mostram uma prévia.");
-    NewsGroup => ("See who reacted, who voted in a poll and who has seen your message.", "Veja quem reagiu, quem votou em uma enquete e quem viu sua mensagem.");
-    NewsTheme => ("Pick a doodle wallpaper, a see-through window or your computer’s accent colour.", "Escolha um papel de parede de rabiscos, uma janela translúcida ou a cor de destaque do computador.");
-    NewsChat => ("Double-click beside a message to reply to it.", "Clique duas vezes ao lado de uma mensagem para responder.");
+    NewsDocument => ("Use several WhatsApp accounts in one window, and switch in a click.", "Use várias contas do WhatsApp em uma janela e troque com um clique.");
+    NewsSave => ("Files show their first page. Pictures and files wait at the message box, ready to crop and caption.", "Arquivos mostram a primeira página. Fotos e arquivos esperam na caixa de mensagem, prontos para cortar e legendar.");
+    NewsGroup => ("Read and write replies under a community’s announcements.", "Leia e escreva respostas nos avisos de uma comunidade.");
+    NewsTheme => ("Reply to a status, like it or save it while you watch.", "Responda, curta ou salve um status enquanto assiste.");
+    NewsChat => ("React with any emoji or a sticker. Type : and a name to find an emoji.", "Reaja com qualquer emoji ou figurinha. Digite : e um nome para achar um emoji.");
     NewsContinue => ("Continue", "Continuar");
     KeepInVelo => ("Download to Velo", "Baixar no Velo");
     SaveToDownloads => ("Download", "Baixar");

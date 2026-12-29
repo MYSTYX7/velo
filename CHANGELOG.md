@@ -5,12 +5,24 @@ Every release, newest first. The full notes, with downloads, are on the
 
 ## 1.8.1 · Unreleased
 
-- Switch between linked accounts and manage names and pictures (#62). A failed account removal keeps drafts and pictures.
-- Load earlier poll votes and show whether a vote succeeds (#93). React with custom emoji or stickers (#95).
-- Open chats, calls and status from the desktop tray (#12). Reconciled #14 with the synchronized pins already in 1.8.0.
-- Search GIPHY from the desktop composer when configured. Choose a result to review before sending. Local GIFs work without GIPHY.
-- When a media session disconnects during setup, wait briefly for the same session to reconnect and retry once. Repeated errors share one notice. Download notices no longer display internal diagnostics.
-- Restart the desktop client and daemon together after upgrading. IPC 65 rejects older or partially updated clients.
+- Use several WhatsApp accounts in one window: add, switch, rename and remove them, or see all their chats together. Thanks to @wachi35676. (#62, #42)
+- Replies to a community's announcement stay under it. Each post has a button with their number, which opens a panel to read them and write one. A tagged group shows its name. (#37)
+- Reply to a status, like it or save its photo, video or sound while you watch it. A reply that answers a status says so. (#44)
+- Block and unblock somebody from Contact info.
+- A message in the phone's history that cannot be stored is left out. Before, one of them could stop everything after it from being saved. Reported cases of messages not syncing may have had this cause. (#38)
+- Files show their first page, and files sent together share a block. Pictures and files you add wait at the message box, where each picture can be turned and cropped. Videos open large, with controls, and a video you send carries its first picture. Thanks to @wachi35676. (#104, #115, #116, #121)
+- React with any emoji or a sticker, and choose the quick reactions. Type `:` and a name to find an emoji. The newest emoji are no longer empty boxes on Windows. Thanks to @wachi35676. (#95, #114, #119)
+- See earlier votes in a poll, and be told when a vote does not go out. Thanks to @wachi35676. (#93)
+- A smaller message menu, two small icons beside a message, a bubble for whoever is typing, and Tab to take a name while tagging. Thanks to @wachi35676. (#105, #111, #113, #117)
+- Chats scroll smoothly and are no longer drawn again on every frame. The button back down counts new messages only. Thanks to @wachi35676. (#103, #107)
+- The window opens where it was left, on any screen, and the chat list keeps its width. On Windows it can open at sign-in. Thanks to @wachi35676. (#100, #101, #102)
+- On Windows, Velo draws its own notifications, which you can answer and react from. The number on the taskbar is easier to read and leaves out muted chats. Thanks to @wachi35676. (#108, #109, #120)
+- Velo Wrapped looks back on your year, from the chats on this computer, between 24 December and 7 January. Thanks to @yugdabgar21. (#110)
+- Open chats, calls and status from the tray, and get notifications on Linux with the window closed. (#12)
+- Tests now guard the end of a group call. Thanks to @bimapopo345. (#122, #41)
+- Search GIPHY from the message box in builds that carry a key for it. Your own GIFs work without one.
+- When a media connection drops during setup, Velo waits for it and tries once more. Repeated errors share one notice.
+- Update the window and the background service together. The IPC protocol is now version 67.
 
 ## [1.8.0](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.8.0) · 27 December 2026 UTC
 
