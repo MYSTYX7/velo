@@ -137,7 +137,7 @@ impl WhatsAppClient {
         text: String,
     ) -> Task<Result<(), String>> {
         let session = self.session.clone();
-        let ui = self.ui_tx.clone();
+        let ui = self.ui_sender.clone();
         self.exec.spawn(async move {
             let text = text.trim();
             if text.is_empty() {

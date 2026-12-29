@@ -70,6 +70,7 @@ mod search;
 pub(crate) mod settings;
 mod status;
 pub(crate) mod sticker_hub;
+pub(crate) mod thread_replies;
 mod timeline_ctl;
 mod viewer;
 mod viewer_video;
@@ -1348,6 +1349,7 @@ pub struct WhatsAppApp {
     reactors: Option<reactors::ShowReactors>,
     /// Who voted for what in one poll, while that panel is up.
     poll_votes: Option<poll_votes::PollVotesPanel>,
+    thread_replies: Option<thread_replies::RepliesPanel>,
     /// A poll being written, while its composer is open.
     poll_composer: Option<poll_composer::PollComposer>,
     /// The size photos were last sent at, offered again next time.
@@ -2177,6 +2179,7 @@ impl WhatsAppApp {
             message_info: None,
             reactors: None,
             poll_votes: None,
+            thread_replies: None,
             poll_composer: None,
             photo_quality: Default::default(),
             camera_capture: None,
@@ -3612,6 +3615,7 @@ impl WhatsAppApp {
         self.message_info = None;
         self.reactors = None;
         self.poll_votes = None;
+        self.thread_replies = None;
         self.group_rosters.clear();
         self.channel_details.clear();
         self.channel_details_in_flight.clear();
@@ -4155,6 +4159,7 @@ impl WhatsAppApp {
             self.message_info = None;
             self.reactors = None;
             self.poll_votes = None;
+            self.thread_replies = None;
         }
     }
 
@@ -4429,6 +4434,7 @@ impl WhatsAppApp {
             self.message_info = None;
             self.reactors = None;
             self.poll_votes = None;
+            self.thread_replies = None;
             self.cancel_message_delete(cx);
             // A selection and an open reaction picker both belong to the
             // conversation being left: their rows are not on screen here, so
@@ -6553,6 +6559,18 @@ impl Render for WhatsAppApp {
                 self.reactors.as_ref().map(|shown| {
                     reactors::render_reactors(
                         shown,
+                        self,
+                        cx.entity().clone(),
+                        &self.message_delete_focus,
+                        cx,
+                    )
+                    .into_any_element()
+                })
+            })
+            .or_else(|| {
+                self.thread_replies.as_ref().map(|panel| {
+                    thread_replies::render_thread_replies(
+                        panel,
                         self,
                         cx.entity().clone(),
                         &self.message_delete_focus,

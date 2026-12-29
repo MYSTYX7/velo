@@ -391,6 +391,12 @@ catalog! {
     SelectOneOrMore => ("Select one or more", "Selecione uma ou mais opções");
     TakeBackVote => ("Take back your vote", "Retirar seu voto");
     ViewVotes => ("View votes", "Ver votos");
+    RepliesTitle => ("Replies", "Respostas");
+    OneReply => ("1 reply", "1 resposta");
+    WriteAReply => ("Write a reply", "Escreva uma resposta");
+    NoRepliesYet => ("No replies yet. Be the first to write one.", "Nenhuma resposta ainda. Seja a primeira pessoa a responder.");
+    RepliesUnavailable => ("The replies could not be loaded. Close this and try again.", "Não foi possível carregar as respostas. Feche e tente novamente.");
+    ReplyNotSent => ("Your reply was not sent. It is still in the box, so you can try again.", "Sua resposta não foi enviada. Ela continua na caixa para você tentar de novo.");
     PollVotesTitle => ("Votes", "Votos");
     NoVotesYet => ("No votes yet", "Nenhum voto ainda");
     OnePersonVoted => ("1 person voted", "1 pessoa votou");

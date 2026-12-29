@@ -2873,6 +2873,7 @@ impl Render for PhotoSheet {
                             text: BubbleText::of_message(&row.message),
                             message: row.message.clone(),
                             poll_marks: Default::default(),
+                            announcements: false,
                             playing_message_id: None,
                             is_group: row.is_group,
                             is_own_number: false,

@@ -661,6 +661,9 @@ fn render_row(
                 chat_jid: chat_jid.clone(),
                 selection_order: *ix as u64,
                 poll_marks: app.poll_marks(chat_jid, msg),
+                announcements: app
+                    .selected_chat_data()
+                    .is_some_and(|chat| crate::app::thread_replies::is_announcements(chat)),
                 playing_message_id: app.playing_message_id().map(|s| s.to_string()),
                 is_group,
                 is_own_number,

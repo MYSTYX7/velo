@@ -377,6 +377,12 @@ hindi_catalog! {
     SelectOneOrMore => "एक या ज़्यादा चुनें";
     TakeBackVote => "अपना वोट वापस लें";
     ViewVotes => "वोट देखें";
+    RepliesTitle => "जवाब";
+    OneReply => "1 जवाब";
+    WriteAReply => "जवाब लिखें";
+    NoRepliesYet => "अभी तक कोई जवाब नहीं। पहला जवाब आप लिखें।";
+    RepliesUnavailable => "जवाब लोड नहीं हो सके। इसे बंद करके फिर कोशिश करें।";
+    ReplyNotSent => "आपका जवाब नहीं भेजा गया। वह अब भी बॉक्स में है, इसलिए फिर कोशिश कर सकते हैं।";
     PollVotesTitle => "वोट";
     NoVotesYet => "अभी तक कोई वोट नहीं";
     OnePersonVoted => "1 व्यक्ति ने वोट दिया";

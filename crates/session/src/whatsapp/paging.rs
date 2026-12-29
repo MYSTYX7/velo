@@ -640,7 +640,7 @@ impl WhatsAppClient {
     /// sender names, exactly as the attach load does them, so a page read
     /// forwards and a page read backwards are the same rows with the same
     /// names, and neither leaves an unread tail nobody sends a receipt for.
-    async fn hydrate_message_page(
+    pub(super) async fn hydrate_message_page(
         store: &Arc<ChatStore>,
         client: &Arc<Client>,
         names: &NameBook,

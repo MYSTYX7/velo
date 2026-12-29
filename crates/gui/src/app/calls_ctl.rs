@@ -1464,9 +1464,14 @@ impl WhatsAppApp {
                 let typed = self
                     .command_palette_input()
                     .or_else(|| self.forward_picker.as_ref().map(|p| p.input.clone()))
-                    .or_else(|| self.poll_question_input());
+                    .or_else(|| self.poll_question_input())
+                    .map(|input| input.read(cx).focus_handle(cx))
+                    .or_else(|| {
+                        let input = self.thread_reply_input()?;
+                        Some(input.read(cx).focus_handle(cx))
+                    });
                 match typed {
-                    Some(input) => window.focus(&input.read(cx).focus_handle(cx), cx),
+                    Some(focus) => window.focus(&focus, cx),
                     None => window.focus(&self.message_delete_focus, cx),
                 }
             }

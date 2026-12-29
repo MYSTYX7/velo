@@ -99,6 +99,9 @@ pub struct BubbleProps {
     /// Whether the conversation is with your own number, which is what makes
     /// a sent message read the moment it lands.
     pub is_own_number: bool,
+    /// A community's announcement group, whose posts stand in the middle and
+    /// are replied to from under them.
+    pub announcements: bool,
     /// Resolved while the list holds the app, so rendering never re-enters it.
     pub quoted_sender_is_self: bool,
     /// First message of a run by this author, which is what earns the sender
@@ -237,6 +240,8 @@ pub fn render_message_bubble(
         .media
         .as_ref()
         .filter(|_| !crate::labs::hidden_by_delete(&message));
+    let replies = crate::app::thread_replies::button_count(props.announcements, &message)
+        .filter(|_| !props.selecting);
     let only_emoji = content.is_only_emoji();
     let bare = only_emoji || is_lone_sticker(&message);
     // A photo or video sits in its bubble with one small inset on every side,
@@ -391,7 +396,9 @@ pub fn render_message_bubble(
             })
         })
         .map(|el| {
-            if is_from_me {
+            if props.announcements {
+                el.justify_center()
+            } else if is_from_me {
                 el.justify_end()
             } else {
                 el.justify_start()
@@ -1018,6 +1025,33 @@ pub fn render_message_bubble(
                                     });
                                 }),
                         ),
+                    )
+                })
+                .when_some(replies, |el, count| {
+                    let (chat, id) = (props.chat_jid.clone(), message_id.clone());
+                    let target = entity.clone();
+                    let selector = format!("thread-replies-{message_id}");
+                    // The reactions overlap the bubble's edge, so this goes
+                    // above them only when there are none.
+                    el.child(
+                        div()
+                            .mt(metrics.space_xs())
+                            .debug_selector(move || selector)
+                            .child(
+                                Button::new(SharedString::from(format!("replies-{message_id}")))
+                                    .icon(crate::components::ProductIcon::Reply)
+                                    .label(crate::app::thread_replies::button_label(count))
+                                    .ghost()
+                                    .xsmall()
+                                    .tab_stop(true)
+                                    .cursor_pointer()
+                                    .on_click(move |_, window, cx| {
+                                        cx.stop_propagation();
+                                        target.update(cx, |app, cx| {
+                                            app.open_thread_replies(&chat, &id, window, cx)
+                                        });
+                                    }),
+                            ),
                     )
                 })
                 .when_some(picker_below, |el, picked| {
