@@ -29,6 +29,7 @@ pub mod liquid_glass;
 pub mod material;
 pub mod metrics;
 pub mod palette;
+pub mod quick_reactions;
 pub mod wallpaper;
 pub mod window_material;
 
@@ -140,6 +141,8 @@ pub struct ProductTheme {
     /// What the conversation is drawn on.
     pub wallpaper: wallpaper::Wallpaper,
     pub doodle_size: doodle::DoodleSize,
+    /// The emoji offered first when reacting, in order.
+    pub quick_reactions: Vec<&'static str>,
     /// How much the interface moves.
     pub motion: crate::motion::MotionLevel,
     pub reduce_transparency: bool,
@@ -152,6 +155,8 @@ pub struct ProductTheme {
     pub system_effects: bool,
     /// The side rail's saved width, carried so a Settings save keeps it.
     rail_expanded: bool,
+    /// The chat list's, for the same reason.
+    chat_list_width: Option<f32>,
     /// Whatever the config file asked for that could not be honoured. Empty
     /// when the file is absent or fully applied.
     pub problems: Vec<String>,
@@ -211,6 +216,7 @@ impl ProductTheme {
             dark_theme: settings.dark_theme,
             wallpaper: settings.wallpaper,
             doodle_size: settings.doodle_size,
+            quick_reactions: settings.quick_reactions,
             motion: settings.motion,
             reduce_transparency: settings.reduce_transparency,
             window_material: settings.window_material,
@@ -218,6 +224,7 @@ impl ProductTheme {
             window: None,
             system_effects: false,
             rail_expanded: settings.rail_expanded,
+            chat_list_width: settings.chat_list_width,
             problems: settings.problems,
             location,
             loaded_at,
@@ -242,11 +249,13 @@ impl ProductTheme {
             language: self.language,
             wallpaper: self.wallpaper,
             doodle_size: self.doodle_size,
+            quick_reactions: self.quick_reactions.clone(),
             motion: self.motion,
             reduce_transparency: self.reduce_transparency,
             window_material: self.window_material,
             see_through: self.see_through,
             rail_expanded: self.rail_expanded,
+            chat_list_width: self.chat_list_width,
             problems: self.problems.clone(),
         }
     }
@@ -322,6 +331,28 @@ pub fn install(settings: ThemeSettings, cx: &mut App) {
     // [`install_resolved`].
     let loaded_at = current.loaded_at;
     install_resolved(settings, fit, loaded_at, cx);
+}
+
+/// Remember how wide the chat list was dragged, `None` for the usual width.
+///
+/// The theme in force learns it as well: Settings writes from that, and one
+/// opened before the file is read again would put the old width back.
+pub fn remember_chat_list_width(width: Option<f32>, cx: &mut App) {
+    cx.global_mut::<ProductTheme>().chat_list_width = width;
+    let mut saved = config::load();
+    if saved.chat_list_width == width {
+        return;
+    }
+    // A document with a mistake in it reads as the defaults. Writing those
+    // back would cost its author everything else in it.
+    if !saved.problems.is_empty() {
+        log::warn!("the chat list's width was not remembered: theme.json has a problem");
+        return;
+    }
+    saved.chat_list_width = width;
+    if let Err(error) = config::save(&saved) {
+        log::warn!("the chat list's width was not remembered: {error}");
+    }
 }
 
 /// Fold a window's size into the design scale.

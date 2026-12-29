@@ -157,6 +157,9 @@ pub enum UiEvent {
         message_id: String,
         sender: String,
         emoji: String,
+        /// The picture, when the reaction is a sticker.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sticker: Option<Box<crate::MediaContent>>,
     },
     /// Votes in a poll changed. Carries all of its current votes rather than
     /// the one that moved, so a front end replaces what it holds and one that

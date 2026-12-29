@@ -1,6 +1,27 @@
 // Hindi (हिन्दी). A string not listed here falls back to English, so a new
 // message never shows up blank: translate it here when there is time.
 hindi_catalog! {
+    Accounts => "खाते";
+    AllAccounts => "सभी खाते";
+    AddAccount => "खाता जोड़ें";
+    NewAccount => "नया खाता";
+    SwitchAccount => "खाता बदलें";
+    BackToAccount => "इस पर जाएँ:";
+    AccountShown => "अभी खुला है";
+    AccountOnline => "कनेक्टेड";
+    AccountOffline => "ऑफ़लाइन";
+    AccountNotLinked => "अभी लिंक नहीं है";
+    RenameAccount => "नाम बदलें";
+    AccountNamePlaceholder => "इस कंप्यूटर पर नाम";
+    RemoveAccountShort => "हटाएँ";
+    RemoveAccount => "खाता हटाएँ";
+    AccountsStayConnected => "कोई भी खाता खुला हो, सभी खाते कनेक्टेड रहते हैं और सूचनाएँ देते रहते हैं।";
+    RemovingAnAccount => "इसकी चैट, मीडिया और एन्क्रिप्शन कुंजियाँ इस कंप्यूटर से मिट जाएँगी। आपके फ़ोन और दूसरे खातों पर असर नहीं होगा। इसके बाद उस फ़ोन पर लिंक्ड डिवाइस खोलकर Velo को वहाँ से भी हटाएँ।";
+    SwitchingEndsTheCall => "आप कॉल पर हैं। यह खाता छोड़ने पर कॉल कट जाएगी।";
+    EndCallAndSwitch => "कॉल काटें और बदलें";
+    SwitchingStopsSending => "यहाँ कुछ अभी भेजा या रिकॉर्ड किया जा रहा है। अभी यह खाता छोड़ने पर वह रुक जाएगा।";
+    SwitchAccountAnyway => "फिर भी बदलें";
+    AccountsUnavailable => "Velo की बैकग्राउंड सेवा जवाब नहीं दे रही, इसलिए अभी खाते नहीं बदले जा सकते। थोड़ी देर में फिर कोशिश करें।";
     VoiceChanger => "आवाज़ बदलें";
     VoiceEffectHint => "चुना गया असर भेजते समय लागू होगा।";
     VoiceFxOriginal => "मूल";
@@ -17,6 +38,9 @@ hindi_catalog! {
     DismissTransfer => "हटाएँ";
     AttachmentUnavailable => "मूल अटैचमेंट उपलब्ध नहीं है।";
     CancelFileSave => "डाउनलोड रद्द करें";
+    MediaOffline => "WhatsApp दोबारा कनेक्ट होने पर फिर कोशिश करें।";
+    MediaTryAgain => "फिर कोशिश करें या दोबारा भेजने के लिए कहें।";
+    MediaStorage => "स्टोरेज और फ़ाइल की अनुमतियाँ जाँचें।";
     DownloadFailed => "डाउनलोड विफल";
     UploadPrepareFailed => "फ़ाइल तैयार नहीं हुई";
     UploadStageFailed => "फ़ाइल सेवा तक नहीं पहुँची";
@@ -65,8 +89,13 @@ hindi_catalog! {
     AttachRotate => "घुमाएँ";
     AttachOriginal => "मूल";
     AttachSquare => "वर्गाकार";
+    CropPhoto => "काटें";
+    CropFree => "मुक्त";
+    CropDone => "हो गया";
+    CropFrame => "काटने का फ़्रेम। तीर कुंजियाँ इसे खिसकाती हैं, Shift के साथ आकार बदलती हैं।";
+    AddMoreFiles => "और फ़ाइलें जोड़ें";
+    FilesAreStillBeingAdded => "पिछली फ़ाइलें अभी जोड़ी जा रही हैं। थोड़ी देर में फिर कोशिश करें।";
     AttachQuality => "पूरी क्वालिटी";
-    AttachStandard => "सामान्य";
     GalleryAll => "सभी थीम";
     GalleryDark => "डार्क";
     GalleryLight => "लाइट";
@@ -204,12 +233,23 @@ hindi_catalog! {
     SaveAs => "इस रूप में सहेजें…";
     Close => "बंद करें";
     LoadingImage => "तस्वीर लोड हो रही है...";
+    LoadingVideo => "वीडियो लोड हो रहा है…";
+    CouldNotPlayThatVideo => "यह वीडियो नहीं चल सका";
+    VideoPosition => "वीडियो में जगह";
+    VideoVolume => "आवाज़";
+    SoundOff => "आवाज़ बंद करें · M";
+    SoundOn => "आवाज़ चालू करें · M";
+    FullScreen => "फ़ुल स्क्रीन · F";
+    LeaveFullScreen => "फ़ुल स्क्रीन से बाहर · F";
+    PreviousInAlbum => "पिछला · Page Up";
+    NextInAlbum => "अगला · Page Down";
     Edited => "बदला गया";
     LoadingFullQuality => "पूरी क्वालिटी लोड हो रही है…";
     ZoomIn => "ज़ूम इन करें";
     ZoomOut => "ज़ूम आउट करें";
     FitPhoto => "फ़ोटो को विंडो में फ़िट करें";
     CopyImage => "इमेज कॉपी करें";
+    CopySelection => "चुना हुआ टेक्स्ट कॉपी करें";
     CopyCaption => "कैप्शन कॉपी करें";
     CopyLink => "लिंक कॉपी करें";
     ThisFileCannotBeShownHere => "यह फ़ाइल यहाँ नहीं दिखाई जा सकती।";
@@ -218,9 +258,6 @@ hindi_catalog! {
     PreviousMatch => "पिछला मिलान";
     NextMatch => "अगला मिलान";
     CloseSearch => "खोज बंद करें";
-    SendThisImage => "यह तस्वीर भेजें?";
-    SendThisVideo => "यह वीडियो भेजें?";
-    SendThisFile => "यह फ़ाइल भेजें?";
     Save => "सहेजें";
     Running => "चल रहा है";
     Stopped => "रुका हुआ";
@@ -316,6 +353,9 @@ hindi_catalog! {
     React => "प्रतिक्रिया दें";
     Reactions => "रिएक्शन";
     Reply => "जवाब दें";
+    NotificationNow => "अभी";
+    OneMoreMessage => "1 और संदेश";
+    TestNotificationWorks => "आपके नोटिफ़िकेशन काम कर रहे हैं।";
     ImageTapToDownload => "फ़ोटो";
     Image => "[तस्वीर]";
     StickerTapToDownload => "स्टिकर";
@@ -325,8 +365,8 @@ hindi_catalog! {
     Open => "खोलें";
     ShowInFolder => "फ़ोल्डर में दिखाएँ";
     VideoText => "[वीडियो]";
-    VoteRequestedNotConfirmedTapToRetry => "वोट भेजा गया · पुष्टि नहीं हुई · फिर से कोशिश के लिए टैप करें";
-    Requested => "भेजा गया";
+    VoteNotSent => "आपका वोट नहीं भेजा गया। फिर से कोशिश करें।";
+    EarlierVotesMayBeMissing => "हो सकता है कि पहले के कुछ वोट यहाँ न हों";
     SelectOne => "एक चुनें";
     LiveLocation => "लाइव लोकेशन";
     OpenInMaps => "मैप में खोलें";
@@ -349,6 +389,7 @@ hindi_catalog! {
     DownloadingAudio => "ऑडियो डाउनलोड हो रहा है…";
     AudioUnavailable => "ऑडियो उपलब्ध नहीं";
     PlaybackSpeed => "चलाने की गति";
+    NotSent => "नहीं भेजा गया";
     NotSentRetry => "नहीं भेजा गया · फिर कोशिश करें";
     SendThisMessageAgain => "यह संदेश फिर से भेजें";
     Edit => "बदलें";
@@ -360,6 +401,10 @@ hindi_catalog! {
     DoodleSmall => "छोटा";
     DoodleMedium => "मध्यम";
     DoodleLarge => "बड़ा";
+    StartAtSignIn => "साइन इन करते ही Velo शुरू करें";
+    StartAtSignInDetail => "Velo बैकग्राउंड में चुपचाप चलता है, ताकि विंडो बंद होने पर भी मैसेज और कॉल आते रहें।";
+    OpenWindowAtSignIn => "विंडो भी खोलें";
+    OpenWindowAtSignInDetail => "Velo सिर्फ़ बैकग्राउंड में चलने के बजाय वहीं खुलता है जहाँ आपने उसे छोड़ा था।";
     AppearanceAutoSave => "थीम और वॉलपेपर अपने आप सेव होते हैं।";
     Copy => "कॉपी करें";
     CopyText => "टेक्स्ट कॉपी करें";
@@ -395,10 +440,14 @@ hindi_catalog! {
     ScheduleMessage => "संदेश शेड्यूल करें";
     PickerEmoji => "इमोजी";
     PickerStickers => "स्टिकर";
+    GiphyInfo => "खोज के शब्द GIPHY को भेजे जाते हैं। भेजने से पहले GIF चुनकर देखें।";
+    GiphyEmpty => "कोई GIF नहीं मिला। दूसरी खोज करें।";
+    GiphyError => "GIPHY से लोड नहीं हुआ। फिर कोशिश करें।";
+    GiphyLength => "50 तक अक्षर लिखें।";
     PickerGifs => "GIF";
     GifPickerEmpty => "आपके भेजे या मिले GIF यहाँ दिखेंगे। भेजने के लिए अटैच → GIF या लूपिंग वीडियो चुनें।";
     AttachGif => "GIF या लूपिंग वीडियो";
-    MentionSomeone => "किसी का उल्लेख करें";
+    MentionEveryone => "सभी";
     EmojiGifsStickers => "इमोजी, GIF और स्टिकर";
     NoGroups => "कोई ग्रुप नहीं";
     NoArchivedChats => "कोई आर्काइव चैट नहीं";
@@ -644,4 +693,11 @@ hindi_catalog! {
     AutoDownloadDocumentsHint => "आने वाले दस्तावेज़ अपने-आप डाउनलोड करें।";
     AutoDownloadSaveToDownloads => "Downloads फ़ोल्डर में सहेजें";
     AutoDownloadSaveToDownloadsHint => "नए फ़ोटो, ऑडियो, वीडियो और दस्तावेज़ आते ही Downloads फ़ोल्डर में कॉपी करें।";
+    QuickReactions => "त्वरित प्रतिक्रियाएँ";
+    QuickReactionsHint => "संदेश पर प्रतिक्रिया देते समय ये पहले दिखती हैं। बदलने के लिए किसी एक को चुनें।";
+    QuickReactionsAdd => "त्वरित प्रतिक्रिया जोड़ें";
+    QuickReactionsReset => "हमेशा वाली छह रखें";
+    ReactionNotSent => "आपकी प्रतिक्रिया नहीं भेजी गई। फिर से कोशिश करें।";
+    StickersFromChats => "चैट से";
+    NoStickersHere => "यहाँ अभी कोई स्टिकर नहीं है। जो आप भेजते या पाते हैं, वे चैट से में दिखेंगे।";
 }

@@ -15,6 +15,7 @@ use whatsapp_rust::wacore_binary::jid::{Jid, JidExt as _, observe_str};
 use whatsapp_rust::waproto::{buffa::MessageField, whatsapp as wa};
 
 use super::WhatsAppClient;
+use super::reactions::{Given, ReactionSticker};
 use crate::exec::Task;
 
 /// What a send-like mutation produced: the server-assigned message id.
@@ -132,53 +133,57 @@ impl WhatsAppClient {
     /// fact this side already holds. A message this side has never seen is
     /// refused instead of guessed at, because a key with the wrong `from_me`
     /// is a reaction the server drops silently.
+    ///
+    /// Two changes to one message leave in the order they were asked for, and
+    /// one overtaken before it left is not sent at all. What was sent is kept
+    /// and published here: the server does not send a device its own
+    /// reactions back.
     pub fn send_reaction(
         &self,
         chat_jid: String,
         message_id: String,
         emoji: String,
     ) -> Task<Result<SendId, String>> {
+        self.give_reaction(chat_jid, message_id, Given::Emoji(emoji))
+    }
+
+    /// React to a message with a sticker, in place of whatever reaction of
+    /// ours it had. Taken back by [`send_reaction`](Self::send_reaction) with
+    /// nothing, as an emoji is.
+    pub fn send_sticker_reaction(
+        &self,
+        chat_jid: String,
+        message_id: String,
+        sticker: ReactionSticker,
+    ) -> Task<Result<SendId, String>> {
+        self.give_reaction(chat_jid, message_id, Given::Sticker(sticker))
+    }
+
+    fn give_reaction(
+        &self,
+        chat_jid: String,
+        message_id: String,
+        given: Given,
+    ) -> Task<Result<SendId, String>> {
         let session = self.session.clone();
+        let ui = self.ui_sender.clone();
+        let turn = self.reaction_turns.take(&chat_jid, &message_id);
         self.exec.spawn(async move {
-            let chat: Jid = chat_jid
-                .parse()
-                .map_err(|_| "not a chat address".to_string())?;
+            // A sticker is not spelled out: it has its own request.
+            if let Given::Emoji(emoji) = &given
+                && velo_core::is_sticker_reaction(emoji)
+            {
+                return Err("not an emoji".to_string());
+            }
+            let lane = Arc::clone(&turn.lane);
+            let _sending = lane.lock().await;
+            if !turn.is_latest() {
+                return Err("a newer reaction took its place".to_string());
+            }
             let Some(live) = session.lock().await.clone() else {
                 return Err("no session yet".to_string());
             };
-            let stored = live
-                .chat_store
-                .message(&chat, &message_id)
-                .await
-                .map_err(|e| format!("database query failed: {e}"))?
-                .ok_or_else(|| "message not found".to_string())?;
-            let participant = if stored.from_me {
-                None
-            } else {
-                Some(stored.sender_jid.clone())
-            };
-            let key = {
-                let mut constructed: wa::MessageKey = Default::default();
-                constructed.id = Some(message_id);
-                constructed.remote_jid = Some(chat.to_string());
-                constructed.from_me = Some(stored.from_me);
-                constructed.participant = participant.map(|j| j.to_string());
-                constructed
-            };
-            let result = live
-                .client
-                .send_reaction_raw(&chat, key, &emoji)
-                .await
-                .map_err(|e| e.to_string())?;
-            if let Err(error) = live
-                .chat_store
-                .record_operation(&chat, result.message_id.as_str())
-            {
-                log::warn!(
-                    "reaction was sent but its acknowledgement could not be tracked: {error}"
-                );
-            }
-            Ok(result.message_id.into_string())
+            super::reactions::react(&live, &ui, &chat_jid, message_id, given).await
         })
     }
 

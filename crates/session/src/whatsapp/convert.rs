@@ -129,6 +129,7 @@ pub(super) fn stored_to_chat_message(stored: velo_chat_store::StoredMessage) -> 
         is_read: is_read || system.is_some(),
         media,
         reactions: std::collections::HashMap::new(),
+        reaction_stickers: std::collections::HashMap::new(),
         // The store has tracked the real delivery state all along; the UI used
         // to flatten it to a bool and lose the delivered/read distinction that
         // the second tick exists to show.
@@ -276,6 +277,15 @@ pub(super) fn quote_context(quoted: &velo_core::QuotedMessage) -> wa::ContextInf
             let mut constructed: wa::Message = Default::default();
             constructed.sticker_message =
                 MessageField::some(wa::message::StickerMessage::default());
+            constructed
+        }
+        Some(QuotedKind::Poll) => {
+            let mut constructed: wa::Message = Default::default();
+            constructed.poll_creation_message_v3 = MessageField::some({
+                let mut constructed: wa::message::PollCreationMessage = Default::default();
+                constructed.name = caption;
+                constructed
+            });
             constructed
         }
         None => {
@@ -545,6 +555,46 @@ mod tests {
         let poll = message.poll.expect("a v4 creation hydrates a poll");
         assert_eq!(poll.question, "Onde jantamos?");
         assert_eq!(poll.options.len(), 2);
+    }
+
+    /// What is sent for a reply to a poll reads back as the same quote, so
+    /// the other side sees a poll and its question.
+    #[test]
+    fn a_quoted_poll_is_sent_as_a_poll_with_its_question() {
+        let quote = velo_core::QuotedMessage {
+            message_id: "POLL".into(),
+            sender: "a@s.whatsapp.net".into(),
+            sender_name: String::new(),
+            preview: "Onde jantamos?".into(),
+            kind: Some(velo_core::QuotedKind::Poll),
+        };
+        let mut reply: wa::Message = Default::default();
+        reply.extended_text_message = MessageField::some({
+            let mut constructed: wa::message::ExtendedTextMessage = Default::default();
+            constructed.text = Some("Em casa".into());
+            constructed.context_info = MessageField::some(quote_context(&quote));
+            constructed
+        });
+        assert_eq!(quoted_from(&reply), Some(quote));
+    }
+
+    /// A reply made from the stored row quotes the same words as one that
+    /// arrived with the poll inside it.
+    #[test]
+    fn a_stored_poll_is_quoted_by_its_question() {
+        let mut stored = stored_poll_creation();
+        stored.text = None;
+        let quote = super::super::sends::quote_of(stored);
+        assert_eq!(quote.preview, "Onde jantamos?");
+        assert_eq!(quote.kind, Some(velo_core::QuotedKind::Poll));
+
+        let mut deleted = stored_poll_creation();
+        deleted.text = None;
+        deleted.message = None;
+        deleted.revoked = true;
+        let quote = super::super::sends::quote_of(deleted);
+        assert_eq!(quote.preview, velo_core::DELETED_PLACEHOLDER);
+        assert_eq!(quote.kind, None);
     }
 
     #[test]

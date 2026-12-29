@@ -103,6 +103,39 @@ impl Bridge {
         reply: tokio::sync::oneshot::Sender<CommandOutcome>,
     ) -> Option<(Action, tokio::sync::oneshot::Sender<CommandOutcome>)> {
         match action {
+            Action::LoadWrapped {
+                id,
+                year,
+                hidden,
+                answer_to,
+            } => {
+                let Some(permit) = self.permit() else {
+                    let _ = reply.send(too_busy());
+                    return None;
+                };
+                let hub = self.hub.clone();
+                let generation = hub.account_generation();
+                let task = client.load_wrapped(year, hidden);
+                velo_session::spawn(async move {
+                    let result = task
+                        .await
+                        .map_err(|error| error.to_string())
+                        .and_then(|result| result)
+                        .and_then(|stats| {
+                            if generation != hub.account_generation() {
+                                return Err("The linked account changed.".into());
+                            }
+                            Ok(Box::new(stats))
+                        });
+                    answer_now(
+                        &answer_to,
+                        answered(id, Ok(DaemonMessage::Wrapped { id, result })),
+                    );
+                    let _ = reply.send(CommandOutcome::Accepted);
+                    drop(permit);
+                });
+                None
+            }
             Action::LoadCallHistory {
                 id,
                 refresh,
@@ -1038,6 +1071,78 @@ impl Bridge {
                     };
                     answer_now(&answer_to, answered(id, answer));
                     let _ = reply.send(CommandOutcome::Accepted);
+                    drop(permit);
+                });
+                None
+            }
+            Action::VotePoll {
+                id,
+                request:
+                    velo_ipc::VotePoll {
+                        chat_jid,
+                        poll_id,
+                        selected_option_indices,
+                    },
+                answer_to,
+            } => {
+                let Some(permit) = self.permit() else {
+                    let _ = reply.send(too_busy());
+                    return None;
+                };
+                let vote = client.vote_poll(chat_jid, poll_id, selected_option_indices);
+                // Taken now and answered later: the connection carries nothing
+                // else while a command is outstanding, and this one waits for
+                // the network.
+                let _ = reply.send(CommandOutcome::Accepted);
+                velo_session::spawn(async move {
+                    let answer = match vote.await {
+                        Ok(Ok(())) => Ok(DaemonMessage::Accepted { id: Some(id) }),
+                        Ok(Err(detail)) => {
+                            log::warn!("a poll vote failed: {detail}");
+                            Err(ProtocolError::Failed {
+                                detail,
+                                retryable: true,
+                            })
+                        }
+                        Err(_) => Err(ProtocolError::NoSession {
+                            detail: "the session stopped before the vote was cast".to_string(),
+                        }),
+                    };
+                    answer_now(&answer_to, answered(id, answer));
+                    drop(permit);
+                });
+                None
+            }
+            Action::CompletePollVotes {
+                id,
+                request: velo_ipc::PollRef { chat_jid, poll_id },
+                answer_to,
+            } => {
+                let Some(permit) = self.permit() else {
+                    let _ = reply.send(too_busy());
+                    return None;
+                };
+                let votes = client.complete_poll_votes(chat_jid, poll_id);
+                // Taken now and answered later: the connection carries nothing
+                // else while a command is outstanding, and this one waits for
+                // the network.
+                let _ = reply.send(CommandOutcome::Accepted);
+                velo_session::spawn(async move {
+                    let failed = |detail: String| ProtocolError::Failed {
+                        detail,
+                        retryable: true,
+                    };
+                    let answer = match votes.await {
+                        Ok(Ok(true)) => Ok(DaemonMessage::Accepted { id: Some(id) }),
+                        Ok(Ok(false)) => Err(failed(
+                            "the phone did not bring this poll's earlier votes".to_string(),
+                        )),
+                        Ok(Err(detail)) => Err(failed(detail)),
+                        Err(_) => Err(ProtocolError::NoSession {
+                            detail: "the session stopped before the votes arrived".to_string(),
+                        }),
+                    };
+                    answer_now(&answer_to, answered(id, answer));
                     drop(permit);
                 });
                 None
@@ -2126,23 +2231,43 @@ impl Bridge {
                 );
                 CommandOutcome::Accepted
             }
-            Action::SendReaction(velo_ipc::SendReaction {
-                chat_jid,
-                message_id,
-                emoji,
-            }) => {
+            Action::SendReaction {
+                id,
+                request:
+                    velo_ipc::SendReaction {
+                        chat_jid,
+                        message_id,
+                        emoji,
+                        sticker,
+                    },
+                answer_to,
+            } => {
+                // Before a staged sticker is taken: see `too_busy`.
                 let Some(permit) = self.permit() else {
                     return too_busy();
                 };
-                // Nothing to draw ahead of the send: the front end paints
-                // its own reaction optimistically and the network echo
-                // confirms it, so the task's answer is dropped like a send's
-                // own delivery is — `hold` only keeps the permit for it.
-                let task = client.send_reaction(chat_jid, message_id, emoji);
+                let sticker = match sticker {
+                    None => None,
+                    Some(source) => match self.reaction_sticker(source).await {
+                        Ok(sticker) => Some(sticker),
+                        Err(refusal) => return CommandOutcome::Refused(refusal),
+                    },
+                };
+                // Accepted now, so that a second tap is not kept waiting
+                // behind the first one's round trip, and answered when the
+                // network has: the front end drew its reaction ahead of this
+                // and takes it back if it did not go out.
+                let task = match sticker {
+                    Some(sticker) => client.send_sticker_reaction(chat_jid, message_id, sticker),
+                    None => client.send_reaction(chat_jid, message_id, emoji),
+                };
                 hold(
                     permit,
                     [velo_session::spawn(async move {
-                        let _ = task.await;
+                        let result = task.await;
+                        if let Some(id) = id {
+                            answer_now(&answer_to, answered(id, mutation_answer(id, result)));
+                        }
                     })],
                 );
                 CommandOutcome::Accepted
@@ -2221,6 +2346,7 @@ impl Bridge {
                 mime_type,
                 file_name,
                 caption,
+                mentions,
                 local_id,
                 quoted,
             }) => {
@@ -2284,6 +2410,7 @@ impl Bridge {
                             mime_type,
                             file_name,
                             caption,
+                            mentions,
                         },
                         document,
                         id,
@@ -2302,6 +2429,7 @@ impl Bridge {
             Action::MarkAudioPlayed(_)
             | Action::MarkStatusWatched(_)
             | Action::LoadMessages { .. }
+            | Action::LoadWrapped { .. }
             | Action::LoadCallHistory { .. }
             | Action::SearchEverywhere { .. }
             | Action::ChatAction { .. }
@@ -2323,7 +2451,9 @@ impl Bridge {
             | Action::ListChannels { .. }
             | Action::GetChannelInfo { .. }
             | Action::JoinChannel { .. }
-            | Action::LeaveChannel { .. } => {
+            | Action::LeaveChannel { .. }
+            | Action::VotePoll { .. }
+            | Action::CompletePollVotes { .. } => {
                 CommandOutcome::Refused("a store read reached the wrong path".to_string())
             }
             Action::Typing(velo_ipc::Typing { jid, composing }) => {
@@ -2332,31 +2462,6 @@ impl Bridge {
                 } else {
                     client.send_paused(&jid);
                 }
-                CommandOutcome::Accepted
-            }
-            Action::VotePoll(velo_ipc::VotePoll {
-                chat_jid,
-                poll_id,
-                selected_option_indices,
-            }) => {
-                // Off this loop like a wire vote: the ballot encrypts to
-                // the creation's secret and the network round trip is not
-                // this loop's work. A failure is a log line — the bubble
-                // draws the options, not the outcome, and there is no
-                // staged send to un-draw.
-                let Some(permit) = self.permit() else {
-                    return too_busy();
-                };
-                let task =
-                    client.vote_poll(chat_jid.clone(), poll_id.clone(), selected_option_indices);
-                hold(
-                    permit,
-                    [velo_session::spawn(async move {
-                        if let Err(detail) = task.await {
-                            log::warn!("poll vote for {poll_id} failed: {detail}");
-                        }
-                    })],
-                );
                 CommandOutcome::Accepted
             }
             Action::SendPoll(velo_ipc::SendPoll {
@@ -2793,6 +2898,7 @@ impl Bridge {
         if let Some(mut summary) = self.hub.chat(jid).filter(ChatSummary::has_unread) {
             summary.unread = 0;
             summary.manually_unread = false;
+            summary.unread_for_me = false;
             self.hub
                 .apply(Change::live(DaemonEvent::ChatUpdated(summary)));
         }
@@ -2854,6 +2960,46 @@ impl Bridge {
             None => Err(format!(
                 "no message boundary known for {}; let its history load before marking it read",
                 observe_str(jid)
+            )),
+        }
+    }
+
+    /// The sticker a reaction names, with the bytes of a staged one.
+    ///
+    /// Taken as a file send takes its payload, and off this thread for the
+    /// same reason.
+    async fn reaction_sticker(
+        &self,
+        source: velo_ipc::ReactionSticker,
+    ) -> Result<velo_session::ReactionSticker, String> {
+        let upload = match source {
+            velo_ipc::ReactionSticker::Upload { upload } => upload,
+            velo_ipc::ReactionSticker::Message {
+                chat_jid,
+                message_id,
+            } => {
+                return Ok(velo_session::ReactionSticker::Message {
+                    chat_jid,
+                    message_id,
+                });
+            }
+            velo_ipc::ReactionSticker::Reaction { key } => {
+                return Ok(velo_session::ReactionSticker::Given(key));
+            }
+        };
+        let account_media = crate::media::AccountMedia::new(self.hub.account_id());
+        let key = upload.clone();
+        let taken = velo_session::unblock(move || {
+            account_media.take_for_send(&key, velo_core::OutgoingMedia::Sticker)
+        })
+        .await;
+        match taken {
+            Ok(Some((data, _))) => Ok(velo_session::ReactionSticker::Bytes(data)),
+            Ok(None) => Err(format!(
+                "nothing cached under {upload}; stage it before sending"
+            )),
+            Err(e) => Err(format!(
+                "the payload staged under {upload} could not be read: {e}"
             )),
         }
     }
@@ -3349,6 +3495,7 @@ mod tests {
             mime_type: "image/jpeg".to_string(),
             file_name: "foto.jpg".to_string(),
             caption: None,
+            mentions: Default::default(),
             local_id: Some("local-1".to_string()),
             quoted: None,
         })
@@ -3377,11 +3524,21 @@ mod tests {
     }
 
     fn send_reaction() -> Action {
-        Action::SendReaction(velo_ipc::SendReaction {
-            chat_jid: fixtures::PEER.to_string(),
-            message_id: "3EB0A".to_string(),
-            emoji: "👍".to_string(),
-        })
+        let (answer_to, _) = tokio::sync::mpsc::channel(1);
+        reaction_answered_to(None, answer_to)
+    }
+
+    fn reaction_answered_to(id: Option<RequestId>, answer_to: Outbox) -> Action {
+        Action::SendReaction {
+            id,
+            request: velo_ipc::SendReaction {
+                chat_jid: fixtures::PEER.to_string(),
+                message_id: "3EB0A".to_string(),
+                emoji: "👍".to_string(),
+                sticker: None,
+            },
+            answer_to,
+        }
     }
 
     #[tokio::test]
@@ -3406,6 +3563,23 @@ mod tests {
             b.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
         );
+    }
+
+    /// A sticker that was never staged is said to be missing, and one that
+    /// was is taken: nothing else would ever remove it.
+    #[tokio::test]
+    async fn a_staged_sticker_is_taken_for_its_reaction() {
+        let bridge = connected();
+        let key = staged_key("reaction-sticker");
+        crate::media::put(&key, b"webp").expect("a staged payload");
+        let source = || velo_ipc::ReactionSticker::Upload {
+            upload: key.clone(),
+        };
+        assert_eq!(
+            bridge.reaction_sticker(source()).await,
+            Ok(velo_session::ReactionSticker::Bytes(b"webp".to_vec()))
+        );
+        assert!(bridge.reaction_sticker(source()).await.is_err());
     }
 
     /// The refusal for being busy asks the client to retry, so it must not
@@ -3519,27 +3693,79 @@ mod tests {
         client.close(Duration::from_secs(1)).await;
     }
 
-    /// A vote is taken, not staged: there is no bubble to un-draw on
-    /// refusal, so the session takes it and a ballot it cannot cast is a
-    /// log line rather than an outcome. Here there is no session at all,
-    /// and the answer is still acceptance — the failure has nowhere to go
-    /// that the voter could act on.
+    /// The window drew the reaction before it was sent, so one that did not
+    /// go out has to say so under the id it was asked with.
     #[tokio::test]
-    async fn a_vote_is_accepted_and_cast_off_the_command_path() {
+    async fn a_reaction_that_fails_is_answered_after_it_was_accepted() {
         let mut bridge = connected();
         let client = client();
+        let (answer_to, mut answers) = tokio::sync::mpsc::channel(2);
 
-        let outcome = bridge
-            .act(
-                &client,
-                Action::VotePoll(velo_ipc::VotePoll {
+        // There is no session behind this client, so the send cannot work.
+        assert_eq!(
+            bridge
+                .act(&client, reaction_answered_to(Some(42), answer_to))
+                .await,
+            CommandOutcome::Accepted
+        );
+        let frame = tokio::time::timeout(Duration::from_secs(5), answers.recv())
+            .await
+            .expect("an answer in time")
+            .expect("an answer");
+        let frame: DaemonMessage = serde_json::from_str(&frame).unwrap();
+        assert!(matches!(
+            frame,
+            DaemonMessage::Error {
+                id: Some(42),
+                error: ProtocolError::Refused { .. }
+            }
+        ));
+        client.close(Duration::from_secs(1)).await;
+    }
+
+    /// A vote is taken at once and answered when it is known what became of
+    /// it, and so is the question for a poll's earlier votes. There is no
+    /// session here, so neither can succeed, and the window that asked is told.
+    #[tokio::test]
+    async fn a_vote_that_cannot_be_cast_is_answered_as_failed() {
+        let mut bridge = connected();
+        let client = client();
+        let (answer_to, mut answers) = tokio::sync::mpsc::channel(2);
+        for action in [
+            Action::VotePoll {
+                id: 7,
+                request: velo_ipc::VotePoll {
                     chat_jid: fixtures::PEER.to_string(),
                     poll_id: "3EB0C".to_string(),
                     selected_option_indices: vec![0],
-                }),
-            )
-            .await;
-        assert_eq!(outcome, CommandOutcome::Accepted);
+                },
+                answer_to: answer_to.clone(),
+            },
+            Action::CompletePollVotes {
+                id: 7,
+                request: velo_ipc::PollRef {
+                    chat_jid: fixtures::PEER.to_string(),
+                    poll_id: "3EB0C".to_string(),
+                },
+                answer_to: answer_to.clone(),
+            },
+        ] {
+            let (reply, taken) = tokio::sync::oneshot::channel();
+            assert!(bridge.begin_slow(&client, action, reply).is_none());
+            assert_eq!(taken.await.unwrap(), CommandOutcome::Accepted);
+            let frame: DaemonMessage =
+                serde_json::from_str(&answers.recv().await.expect("an answer")).unwrap();
+            assert!(
+                matches!(
+                    frame,
+                    DaemonMessage::Error {
+                        id: Some(7),
+                        error: ProtocolError::Failed { .. }
+                    }
+                ),
+                "got {frame:?}"
+            );
+        }
         client.close(Duration::from_secs(1)).await;
     }
 

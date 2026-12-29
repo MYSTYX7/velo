@@ -224,6 +224,19 @@ pub(crate) fn layer(
 
             let mut drawn: Vec<AnyElement> = Vec::new();
             for run in runs_on_screen(&items, &messages, from..*to + 1) {
+                // The person goes on writing in the next row, which has the
+                // picture while it is on screen.
+                if run.rows.1 < *to
+                    && matches!(
+                        items.get(run.rows.1),
+                        Some(TimelineItem::Message {
+                            ends_run: false,
+                            ..
+                        })
+                    )
+                {
+                    continue;
+                }
                 // An arriving message slides in. The ones before it do not, so
                 // the topmost says how far from the edge the picture stands.
                 let Some((corner, at)) = room(run.rows.0) else {

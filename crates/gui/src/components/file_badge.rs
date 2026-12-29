@@ -47,15 +47,33 @@ pub fn extension_label(name: &str, mime: &str) -> Option<String> {
     from_name.or(from_mime).map(|ext| ext.to_uppercase())
 }
 
+/// What [`extension_label`] is drawn as in large letters: three of them, the
+/// same for the old and the new format of one program.
+pub fn type_letters(label: &str) -> &str {
+    match label {
+        "DOCX" => "DOC",
+        "XLSX" => "XLS",
+        "PPTX" => "PPT",
+        other => other,
+    }
+}
+
+/// The colour that stands for a document of this kind.
+pub fn document_tint(label: Option<&str>, cx: &App) -> gpui::Hsla {
+    let product = cx.product();
+    product.hsla(document_colour(label, &product.palette))
+}
+
 /// The colour a document's tile is filled with: red for PDF, blue for text
-/// documents, green for spreadsheets, amber for slides, grey otherwise. From
-/// the theme's semantic tokens, so every preset agrees with itself.
+/// documents, green for spreadsheets, amber for slides and archives, grey
+/// otherwise. From the theme's semantic tokens, so every preset agrees with itself.
 fn document_colour(label: Option<&str>, theme: &crate::theme::Palette) -> crate::theme::Rgb {
     match label {
         Some("PDF") => theme.danger,
         Some("DOC" | "DOCX" | "ODT" | "RTF" | "TXT") => theme.info,
         Some("XLS" | "XLSX" | "CSV" | "ODS") => theme.success,
         Some("PPT" | "PPTX" | "KEY" | "ODP") => theme.warning,
+        Some("ZIP" | "RAR" | "7Z" | "TAR" | "GZ") => theme.warning,
         _ => theme.muted_foreground,
     }
 }
@@ -107,7 +125,7 @@ pub fn file_badge(kind: FileKind, label: Option<&str>, size: Pixels, cx: &App) -
 
 #[cfg(test)]
 mod tests {
-    use super::extension_label;
+    use super::{extension_label, type_letters};
 
     #[test]
     fn labels_come_from_the_name_then_the_type() {
@@ -127,6 +145,8 @@ mod tests {
             .as_deref(),
             Some("DOCX")
         );
+        assert_eq!(type_letters("DOCX"), "DOC");
+        assert_eq!(type_letters("PDF"), "PDF");
         assert_eq!(
             extension_label("archive.backup", "application/octet-stream"),
             None

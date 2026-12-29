@@ -56,6 +56,7 @@ mod outgoing_video;
 mod paging;
 /// Stored ballots read back as who voted for what.
 mod polls;
+mod reactions;
 mod ui_queue;
 
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -103,6 +104,7 @@ pub use ops::{
 pub use outgoing::OutgoingFile;
 pub use paging::ReadBoundary;
 pub use profile::ProfileView;
+pub use reactions::ReactionSticker;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -837,6 +839,8 @@ pub struct WhatsAppClient {
     /// different account after a front-end switch.
     account_id: AccountId,
     played_gate: Arc<std::sync::Mutex<HashSet<i64>>>,
+    /// See [`WhatsAppClient::complete_poll_votes`].
+    complete_polls: polls::CompletePolls,
     /// Shared registry for the physical database and one chat migration run.
     stores: Arc<StoreRegistry>,
     /// Where the session's work runs: a runtime on a thread of its own on a
@@ -897,6 +901,8 @@ pub struct WhatsAppClient {
     /// while the process is offline); a live message in an unnamed special
     /// chat asks for just that chat.
     resolve_chat_names: chat_names::ChatNameResolveSignal,
+    /// The order this account's own reactions leave in. See [`reactions`].
+    reaction_turns: Arc<reactions::ReactionTurns>,
 }
 
 fn live_content_fallback(message: &wa::Message, has_media: bool) -> String {
@@ -945,6 +951,7 @@ impl WhatsAppClient {
         Ok(Self {
             account_id,
             played_gate: Arc::new(std::sync::Mutex::new(HashSet::new())),
+            complete_polls: Default::default(),
             stores,
             exec: Executor::new()?,
             ui_sender,
@@ -960,6 +967,7 @@ impl WhatsAppClient {
             history_budget,
             resolve_avatars,
             resolve_chat_names,
+            reaction_turns: Arc::default(),
         })
     }
 
@@ -2557,6 +2565,62 @@ impl WhatsAppClient {
         Self::handle_inbound_message_with_read(msg, info, client, ui_tx, names, eager, None).await;
     }
 
+    /// Say who reacted to `target_id`, and with what.
+    async fn publish_reaction(
+        target_id: &str,
+        emoji: String,
+        sticker: Option<velo_core::MediaContent>,
+        info: &whatsapp_rust::wacore::types::message::MessageInfo,
+        client: &Arc<Client>,
+        names: &NameBook,
+        ui_tx: &UiEventSender,
+    ) {
+        // The envelope's chat, as the store files it. The key inside is
+        // written from the sender's side: in a direct chat its `remote_jid`
+        // can name this account instead of them, and the reaction went
+        // looking for a chat with ourselves.
+        let chat = &info.source.chat;
+
+        // A reaction hangs off a row somebody already has, so it is dropped
+        // rather than guessed at, like the receipt above.
+        let Some(chat_jid) = names.chat_key(client, chat).await else {
+            warn!(
+                "dropping reaction on {} in {}: the PN/LID pair behind it could not be read",
+                target_id,
+                chat.observe()
+            );
+            return;
+        };
+
+        // One person, one reaction. `ChatMessage::add_reaction` keys by this
+        // string and enforces one per sender — and a removal is an *empty*
+        // reaction matched the same way — so a react under the phone number
+        // and its replacement or removal under the LID were two different
+        // people: the first emoji stayed up and the second was counted
+        // beside it.
+        let own = if info.source.is_from_me {
+            reactions::own_reactor(client, names).await
+        } else {
+            None
+        };
+        let sender = match own {
+            Some(own) => own,
+            None => names
+                .identity(client, &info.source.sender)
+                .await
+                .canonical_jid
+                .clone(),
+        };
+
+        let _ = ui_tx.send(UiEvent::ReactionReceived {
+            chat_jid,
+            message_id: target_id.to_owned(),
+            sender,
+            emoji,
+            sticker: sticker.map(Box::new),
+        });
+    }
+
     /// One decrypted inbound message -> UiEvent (reaction or chat message).
     async fn handle_inbound_message_with_read(
         msg: &wa::Message,
@@ -2584,41 +2648,17 @@ impl WhatsAppClient {
                     target_id
                 );
 
-                // Use remote_jid from key if available, otherwise use chat
-                // from info. A `remote_jid` that will not even parse names no
-                // chat, so the envelope's own does.
-                let chat = key
-                    .remote_jid
-                    .as_deref()
-                    .and_then(|jid| jid.parse::<Jid>().ok())
-                    .unwrap_or_else(|| info.source.chat.clone());
-
-                // A reaction hangs off a row somebody already has, so it is
-                // dropped rather than guessed at, like the receipt above.
-                let Some(chat_jid) = names.chat_key(client, &chat).await else {
-                    warn!(
-                        "dropping reaction on {} in {}: the PN/LID pair behind it could not be read",
-                        target_id,
-                        chat.observe()
-                    );
-                    return;
-                };
-
-                // One person, one reaction. `ChatMessage::add_reaction` keys
-                // by this string and enforces one per sender — and a removal
-                // is an *empty* reaction matched the same way — so a react
-                // under the phone number and its replacement or removal under
-                // the LID were two different people: the first emoji stayed up
-                // and the second was counted beside it.
-                let reactor = names.identity(client, &info.source.sender).await;
-
-                let _ = ui_tx.send(UiEvent::ReactionReceived {
-                    chat_jid,
-                    message_id: target_id.clone(),
-                    sender: reactor.canonical_jid.clone(),
-                    emoji,
-                });
+                Self::publish_reaction(target_id, emoji, None, info, client, names, ui_tx).await;
             }
+            return;
+        }
+
+        // A sticker that reacts is no message: the store files it under the
+        // one it points at, and deleting it takes the reaction back.
+        if let Some(target_id) = velo_chat_store::sticker_reaction_target(msg) {
+            let key = reactions::sticker_key(base_msg, &info.id);
+            let picture = reactions::sticker_picture(base_msg);
+            Self::publish_reaction(target_id, key, picture, info, client, names, ui_tx).await;
             return;
         }
 
@@ -2707,6 +2747,7 @@ impl WhatsAppClient {
             is_read: false,
             media: None,
             reactions: std::collections::HashMap::new(),
+            reaction_stickers: std::collections::HashMap::new(),
             // Our own message echoed back has by definition reached the
             // server; someone else's carries no send state of ours.
             status: if info.source.is_from_me {
@@ -2742,6 +2783,28 @@ impl WhatsAppClient {
         {
             quoted.preview =
                 crate::mentions::apply_to(&quoted_names, std::mem::take(&mut quoted.preview));
+        }
+
+        // A reply may name its original and not say what it was, or call it a
+        // poll and leave the question out. The stored original knows.
+        if let Some(quoted) = chat_message.quoted.as_mut()
+            && quoted.lacks_original()
+            && let Some(store) = names.chat_store()
+            && let Ok(Some(original)) = store.message(&info.source.chat, &quoted.message_id).await
+        {
+            let mentioned = crate::mentions::resolve_for(
+                client,
+                names,
+                original
+                    .message
+                    .as_deref()
+                    .map(velo_chat_store::normalized_message),
+                None,
+            )
+            .await;
+            let original = sends::quote_of(original);
+            quoted.preview = crate::mentions::apply_to(&mentioned, original.preview);
+            quoted.kind = original.kind.or(quoted.kind);
         }
 
         Self::hydrate_quoted_authors(client, names, std::slice::from_mut(&mut chat_message)).await;
@@ -3091,19 +3154,44 @@ impl WhatsAppClient {
                 } else {
                     client.download(&downloadable, limits).await
                 };
+                // Wait on the library's ready notification, never poll or hold
+                // the session lock. A detached, cancelled or replaced session
+                // must not resume a previous account's request.
+                let result = if result.as_ref().is_err_and(media::reconnectable)
+                    && !tx.is_closed()
+                    && client
+                        .wait_for_session_ready(std::time::Duration::from_secs(8))
+                        .await
+                        .is_ok()
+                    && !tx.is_closed()
+                    && session
+                        .lock()
+                        .await
+                        .as_ref()
+                        .is_some_and(|current| Arc::ptr_eq(current, &live))
+                {
+                    client.download(&downloadable, limits).await
+                } else {
+                    result
+                };
                 match result {
                     Ok(data) => {
                         info!("Media downloaded successfully: {} bytes", data.len());
                         let _ = tx.send(Ok(data));
                     }
                     Err(e) => {
-                        error!("Failed to download media: {}", e);
+                        warn!("Media download did not complete");
                         let _ = tx.send(Err(DownloadFailed {
                             gone: matches!(
                                 e,
                                 whatsapp_rust::download::ClientDownloadError::ReferenceRejected(_)
                             ),
-                            detail: e.to_string(),
+                            detail: if media::reconnectable(&e) {
+                                "media_offline"
+                            } else {
+                                "media_unavailable"
+                            }
+                            .to_owned(),
                         }));
                     }
                 }

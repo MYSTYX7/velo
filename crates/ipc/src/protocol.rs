@@ -151,6 +151,9 @@ pub struct ChatSummary {
     /// express "badge with no number", so a client reading only `unread` would
     /// render such a chat as read.
     pub manually_unread: bool,
+    /// Whether one of the unread messages tags this account or answers it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread_for_me: bool,
     pub last_message: Option<MessagePreview>,
     /// When this chat was pinned, as millis since the epoch. `None` reads as
     /// unpinned, which is also what a daemon built before this field says
@@ -159,6 +162,14 @@ pub struct ChatSummary {
     pub pinned_at_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pinned_messages: Vec<(String, String, i64)>,
+    /// The media-cache key of its picture, once that has been fetched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_key: Option<String>,
+    /// The newest message as a list draws it, down to its tick: see
+    /// [`velo_core::ChatMessage::for_preview`]. `last_message` stays the read
+    /// boundary; this is only how its line looks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newest: Option<Box<velo_core::ChatMessage>>,
     /// Server-reported community relationship, omitted until known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_hierarchy: Option<GroupHierarchy>,
@@ -281,10 +292,48 @@ pub enum AccountStatus {
 }
 
 /// The account-level summary sent by the control plane.
+///
+/// Enough to draw one row of an account switcher and nothing more: who it is,
+/// whether it is online, and how much is waiting there. Everything else about
+/// an account stays on that account's own connection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountOverview {
     pub id: velo_core::AccountId,
     pub status: AccountStatus,
+    /// The name the user gave this account on this computer, such as "Work".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Who the account is on WhatsApp. `None` until it has been paired.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<AccountIdentity>,
+    #[serde(default)]
+    pub connected: bool,
+    /// Unread messages, counted by the tray's rules.
+    #[serde(default)]
+    pub unread: u32,
+}
+
+impl AccountOverview {
+    /// What to call this account: the user's own name for it, then its
+    /// WhatsApp name, then its number. `None` when nobody has paired it.
+    #[must_use]
+    pub fn display_name(&self) -> Option<String> {
+        let identity = self.identity.as_ref();
+        self.label
+            .clone()
+            .or_else(|| identity.and_then(|who| who.name.clone()))
+            .filter(|name| !name.trim().is_empty())
+            .or_else(|| self.phone())
+    }
+
+    /// The account's number as people write it, `+` and digits.
+    #[must_use]
+    pub fn phone(&self) -> Option<String> {
+        let jid = self.identity.as_ref()?.jid.as_deref()?;
+        // A device suffix (`:12`) names this link rather than the person.
+        let digits = jid.split(['@', ':']).next().unwrap_or(jid);
+        (!digits.is_empty()).then(|| format!("+{digits}"))
+    }
 }
 
 /// Current set of local accounts. Intermediate lifecycle states may be
@@ -376,6 +425,15 @@ pub enum ClientScope {
     Account { account: AccountId },
 }
 
+/// Main views available from the native tray.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrayDestination {
+    Chats,
+    Calls,
+    Status,
+}
+
 /// A daemon-to-client frame.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -423,6 +481,10 @@ pub enum DaemonMessage {
         snapshot: Box<StateSnapshot>,
     },
     /// Device work answered only to the front end that requested it.
+    Wrapped {
+        id: RequestId,
+        result: Result<Box<velo_core::Wrapped>, String>,
+    },
     CallHistory {
         id: RequestId,
         result: Result<Vec<velo_core::CallHistoryEntry>, String>,
@@ -669,6 +731,12 @@ pub enum DaemonMessage {
     /// forward with it open. Versionless like [`DaemonMessage::ShowWindow`],
     /// and ignored the same way by a client with no window.
     OpenChat { jid: String },
+    /// Show another account in this window: a notification for it was
+    /// clicked. The window attaches to that account, and the chat that was
+    /// clicked is waiting there as an ordinary [`DaemonMessage::OpenChat`].
+    FocusAccount { account: velo_core::AccountId },
+    /// The native tray asked for a particular view.
+    Navigate { destination: TrayDestination },
     /// A message the daemon accepted could not be delivered.
     ///
     /// Also versionless, and for the same reason: nothing about the daemon's
@@ -758,6 +826,7 @@ impl ClientRequest {
                 | Self::RelinkAccount { .. }
                 | Self::ResetAccount { .. }
                 | Self::RemoveAccount { .. }
+                | Self::RenameAccount { .. }
                 | Self::SetLogLevel { .. }
                 | Self::ShowWindow
                 | Self::ReloadPlugins
@@ -912,6 +981,9 @@ pub struct SendMedia {
     /// media; a document carries it as its caption.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption: Option<String>,
+    /// Whom that line tags, as [`SendText::mentions`].
+    #[serde(default, skip_serializing_if = "velo_core::OutgoingMentions::is_empty")]
+    pub mentions: velo_core::OutgoingMentions,
     /// The id to give the message until the server assigns a real one, as
     /// [`SendText::local_id`].
     ///
@@ -938,18 +1010,39 @@ pub struct EditMessage {
     pub new_text: String,
 }
 
-/// React to a message with an emoji. See [`ClientRequest::SendReaction`].
+/// React to a message with an emoji or a sticker. See
+/// [`ClientRequest::SendReaction`].
 ///
 /// Small enough for the socket, unlike the sends above it: an emoji is a
-/// few bytes, so there is no staging and no local id — the front end draws
-/// nothing ahead of the send. An empty `emoji` removes our reaction rather
-/// than adding one, the same spelling the session's own `send_reaction`
-/// already accepts on the wire protocol's path.
+/// few bytes, so there is no local id. Asked with an id, it is answered when
+/// the network has: accepted, or the reason it did not go out, for a front
+/// end that drew it ahead of the send. An empty `emoji` removes our reaction
+/// rather than adding one, the same spelling the session's own
+/// `send_reaction` already accepts on the wire protocol's path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SendReaction {
     pub chat_jid: String,
     pub message_id: String,
     pub emoji: String,
+    /// The sticker to react with. `emoji` says nothing beside one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sticker: Option<ReactionSticker>,
+}
+
+/// Where the sticker of a [`SendReaction`] is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "from", rename_all = "snake_case")]
+pub enum ReactionSticker {
+    /// A file the client staged, as [`SendMedia::upload`] is.
+    Upload { upload: String },
+    /// A message the account has.
+    Message {
+        chat_jid: String,
+        message_id: String,
+    },
+    /// A reaction already on the same message, by its key in
+    /// [`velo_core::ChatMessage::reactions`].
+    Reaction { key: String },
 }
 
 /// Star or unstar one message. See [`ClientRequest::StarMessage`].
@@ -1079,6 +1172,13 @@ pub struct VotePoll {
     /// Options by index into the creation's option list. The whole ballot: it
     /// replaces the vote before it, and an empty one takes the vote back.
     pub selected_option_indices: Vec<u32>,
+}
+
+/// A stored poll. See [`ClientRequest::CompletePollVotes`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PollRef {
+    pub chat_jid: String,
+    pub poll_id: String,
 }
 
 /// One page of a chat's messages. See [`ClientRequest::LoadMessages`].
@@ -1300,6 +1400,12 @@ pub enum ClientRequest {
     RemoveAccount {
         account: velo_core::AccountId,
     },
+    /// Name one account on this computer, or `None` to go back to the name it
+    /// has on WhatsApp. Nothing is sent to WhatsApp.
+    RenameAccount {
+        account: velo_core::AccountId,
+        label: Option<String>,
+    },
     /// Ask for a fresh snapshot, after a [`DaemonMessage::Resync`] or on
     /// reconnect.
     Snapshot,
@@ -1348,6 +1454,10 @@ pub enum ClientRequest {
     },
     Call(CallAction),
     CallDevices(Box<CallDeviceAction>),
+    LoadWrapped {
+        year: i32,
+        hidden: Vec<String>,
+    },
     LoadCallHistory {
         refresh: bool,
     },
@@ -1453,13 +1563,23 @@ pub enum ClientRequest {
     MarkStatusWatched(MarkStatusWatched),
     /// Vote on a poll by option index.
     ///
-    /// Fire-and-forget like typing, not staged like a send: there is no
-    /// bubble to rename on refusal, and the vote the daemon cannot cast is
-    /// one the session answers with a log line rather than a state change.
+    /// Answered under the request's id when the vote has been sent, or with
+    /// the reason it was not: a window shows a ballot from the tap on, and
+    /// has to take it back when it does not go through. The votes themselves
+    /// arrive as an event.
+    ///
     /// The option names, the secret and the creator behind the indexes come
     /// from the stored creation message, so a vote on a poll this device
     /// never saw is refused rather than guessed.
     VotePoll(VotePoll),
+    /// Fetch the votes a poll had before this device could see them, from the
+    /// user's own phone.
+    ///
+    /// Answered with [`DaemonMessage::Accepted`] when no vote is missing,
+    /// which for most polls is known without asking anybody, and with an
+    /// error when earlier votes may be: the phone is off, or did not have
+    /// them. What it sends arrives as the usual event.
+    CompletePollVotes(PollRef),
     /// Ask a question with options in a chat.
     SendPoll(SendPoll),
     /// Share someone's contact card in a chat.
@@ -1918,6 +2038,10 @@ mod tests {
             ClientRequest::CreateAccount,
             ClientRequest::ResetAccount { account: id },
             ClientRequest::RemoveAccount { account: id },
+            ClientRequest::RenameAccount {
+                account: id,
+                label: Some("Work".into()),
+            },
         ];
         for request in requests {
             assert!(request.is_control_request());
@@ -1941,6 +2065,10 @@ mod tests {
                 accounts: vec![AccountOverview {
                     id,
                     status: AccountStatus::Starting,
+                    label: None,
+                    identity: None,
+                    connected: false,
+                    unread: 0,
                 }],
             },
         };
@@ -1959,6 +2087,14 @@ mod tests {
                 accounts: vec![AccountOverview {
                     id,
                     status: AccountStatus::Running,
+                    label: Some("Work".into()),
+                    identity: Some(AccountIdentity {
+                        name: Some("Example".into()),
+                        jid: Some("999000:4@s.whatsapp.net".into()),
+                        lid: None,
+                    }),
+                    connected: true,
+                    unread: 3,
                 }],
             },
         };
@@ -1971,6 +2107,29 @@ mod tests {
             serde_json::from_str::<DaemonMessage>(&line).unwrap(),
             changed
         );
+    }
+
+    #[test]
+    fn an_account_is_called_by_the_most_personal_name_it_has() {
+        let mut account = AccountOverview {
+            id: velo_core::AccountId::LEGACY,
+            status: AccountStatus::Running,
+            label: Some("Work".into()),
+            identity: Some(AccountIdentity {
+                name: Some("Example".into()),
+                jid: Some("999000:4@s.whatsapp.net".into()),
+                lid: None,
+            }),
+            connected: true,
+            unread: 0,
+        };
+        assert_eq!(account.display_name().as_deref(), Some("Work"));
+        account.label = None;
+        assert_eq!(account.display_name().as_deref(), Some("Example"));
+        account.identity.as_mut().unwrap().name = None;
+        assert_eq!(account.display_name().as_deref(), Some("+999000"));
+        account.identity = None;
+        assert_eq!(account.display_name(), None);
     }
 
     #[test]
@@ -2024,7 +2183,10 @@ mod tests {
             name: "quem quer que seja".to_string(),
             unread,
             manually_unread: false,
+            unread_for_me: false,
             last_message: None,
+            avatar_key: None,
+            newest: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,
@@ -2087,7 +2249,10 @@ mod tests {
                 name: "quem quer que seja".into(),
                 unread: 0,
                 manually_unread: false,
+                unread_for_me: false,
                 last_message: None,
+                avatar_key: None,
+                newest: None,
                 pinned_at_ms: None,
                 pinned_messages: Vec::new(),
                 muted_until_ms: None,
@@ -2240,7 +2405,10 @@ mod tests {
             name: "n".into(),
             unread,
             manually_unread: false,
+            unread_for_me: false,
             last_message: None,
+            avatar_key: None,
+            newest: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,
@@ -2267,7 +2435,10 @@ mod tests {
             name: "n".into(),
             unread: 0,
             manually_unread: true,
+            unread_for_me: false,
             last_message: None,
+            avatar_key: None,
+            newest: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,
@@ -2395,7 +2566,10 @@ mod tests {
             name: "Announcements".into(),
             unread: 0,
             manually_unread: false,
+            unread_for_me: false,
             last_message: None,
+            avatar_key: None,
+            newest: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,
@@ -2425,6 +2599,9 @@ mod tests {
                 name: "Alice".into(),
                 unread: 2,
                 manually_unread: false,
+                unread_for_me: false,
+                avatar_key: None,
+                newest: None,
                 pinned_at_ms: None,
                 pinned_messages: Vec::new(),
                 muted_until_ms: None,
@@ -2554,6 +2731,7 @@ mod tests {
                     mime_type: "image/jpeg".into(),
                     file_name: "praia.jpg".into(),
                     caption: Some("olha isso".into()),
+                    mentions: Default::default(),
                     local_id: Some("local-1".into()),
                     quoted: None,
                 })),
@@ -2566,19 +2744,35 @@ mod tests {
                     kind: OutgoingMedia::Document,
                     mime_type: "application/pdf".into(),
                     file_name: "nota.pdf".into(),
-                    caption: None,
+                    caption: Some("@559900000002".into()),
+                    mentions: velo_core::OutgoingMentions {
+                        members: vec!["559900000002@s.whatsapp.net".into()],
+                        everyone: false,
+                    },
                     local_id: None,
                     quoted: None,
                 })),
-                r#"{"request":"send_media","jid":"559900000001@s.whatsapp.net","upload":"u-local-2","kind":"document","mime_type":"application/pdf","file_name":"nota.pdf","local_id":null}"#.to_string(),
+                r#"{"request":"send_media","jid":"559900000001@s.whatsapp.net","upload":"u-local-2","kind":"document","mime_type":"application/pdf","file_name":"nota.pdf","caption":"@559900000002","mentions":{"members":["559900000002@s.whatsapp.net"],"everyone":false},"local_id":null}"#.to_string(),
             ),
             (
                 ClientRequest::SendReaction(Box::new(SendReaction {
                     chat_jid: "559900000001@s.whatsapp.net".into(),
                     message_id: "3EB0A".into(),
                     emoji: "👍".into(),
+                    sticker: None,
                 })),
                 r#"{"request":"send_reaction","chat_jid":"559900000001@s.whatsapp.net","message_id":"3EB0A","emoji":"👍"}"#.to_string(),
+            ),
+            (
+                ClientRequest::SendReaction(Box::new(SendReaction {
+                    chat_jid: "559900000001@s.whatsapp.net".into(),
+                    message_id: "3EB0A".into(),
+                    emoji: String::new(),
+                    sticker: Some(ReactionSticker::Upload {
+                        upload: "u-local-3".into(),
+                    }),
+                })),
+                r#"{"request":"send_reaction","chat_jid":"559900000001@s.whatsapp.net","message_id":"3EB0A","emoji":"","sticker":{"from":"upload","upload":"u-local-3"}}"#.to_string(),
             ),
             (
                 ClientRequest::Typing(Typing {
@@ -2616,6 +2810,13 @@ mod tests {
                     selected_option_indices: vec![1],
                 }),
                 r#"{"request":"vote_poll","chat_jid":"559900000001-1620000000@g.us","poll_id":"3EB0C","selected_option_indices":[1]}"#.to_string(),
+            ),
+            (
+                ClientRequest::CompletePollVotes(PollRef {
+                    chat_jid: "559900000001-1620000000@g.us".into(),
+                    poll_id: "3EB0C".into(),
+                }),
+                r#"{"request":"complete_poll_votes","chat_jid":"559900000001-1620000000@g.us","poll_id":"3EB0C"}"#.to_string(),
             ),
             (
                 ClientRequest::LoadMessages(LoadMessages {
@@ -3105,7 +3306,10 @@ mod audio_played_tests {
                 name: "Example".into(),
                 unread: 5,
                 manually_unread: true,
+                unread_for_me: false,
                 last_message: None,
+                avatar_key: None,
+                newest: None,
                 pinned_at_ms: None,
                 pinned_messages: Vec::new(),
                 group_hierarchy: None,

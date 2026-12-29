@@ -150,17 +150,23 @@ impl Language {
             QuotedKind::Audio => self.text(super::TextKey::VoiceMessage),
             QuotedKind::Document => self.text(super::TextKey::Document),
             QuotedKind::Sticker => self.text(super::TextKey::StickerText),
+            QuotedKind::Poll => self.text(super::TextKey::AttachPoll),
         }
     }
 
-    pub fn quoted_summary(self, quoted: &QuotedMessage) -> &str {
-        if !quoted.preview.is_empty() {
-            return &quoted.preview;
+    /// The line under the name of whoever is quoted. Never empty: an original
+    /// nobody knows anything about is still a message.
+    pub fn quoted_summary(self, preview: &str, kind: Option<QuotedKind>) -> &str {
+        if preview == velo_core::DELETED_PLACEHOLDER {
+            return self.text(super::TextKey::MessageDeleted);
         }
-        quoted
-            .kind
-            .map(|kind| self.quoted_kind(kind))
-            .unwrap_or_default()
+        if !preview.trim().is_empty() {
+            return preview;
+        }
+        kind.map_or_else(
+            || self.text(super::TextKey::Message),
+            |kind| self.quoted_kind(kind),
+        )
     }
 
     fn participant(self, person: &NoticeParticipant) -> String {
@@ -372,6 +378,36 @@ mod tests {
     }
 
     #[test]
+    fn a_quote_has_a_line_in_every_language() {
+        let kinds = [
+            None,
+            Some(QuotedKind::Image),
+            Some(QuotedKind::Video),
+            Some(QuotedKind::Audio),
+            Some(QuotedKind::Document),
+            Some(QuotedKind::Sticker),
+            Some(QuotedKind::Poll),
+        ];
+        for language in [Language::English, Language::Portuguese, Language::Hindi] {
+            for kind in kinds {
+                for preview in ["", " \n", velo_core::DELETED_PLACEHOLDER] {
+                    let line = language.quoted_summary(preview, kind);
+                    assert!(!line.trim().is_empty(), "{language:?} {kind:?}");
+                    assert_ne!(line, velo_core::DELETED_PLACEHOLDER);
+                }
+            }
+        }
+        assert_eq!(
+            Language::Portuguese.quoted_summary("", Some(QuotedKind::Poll)),
+            "Enquete"
+        );
+        assert_eq!(
+            Language::English.quoted_summary("Which day?", Some(QuotedKind::Poll)),
+            "Which day?"
+        );
+    }
+
+    #[test]
     fn captions_and_contact_names_are_never_used_as_translation_keys() {
         let mut quote = QuotedMessage {
             message_id: "synthetic".into(),
@@ -380,10 +416,15 @@ mod tests {
             preview: "Photo".into(),
             kind: Some(QuotedKind::Image),
         };
-        assert_eq!(Language::Portuguese.quoted_summary(&quote), "Photo");
+        let summary = |language: Language, quote: &QuotedMessage| {
+            language
+                .quoted_summary(&quote.preview, quote.kind)
+                .to_owned()
+        };
+        assert_eq!(summary(Language::Portuguese, &quote), "Photo");
         quote.preview.clear();
-        assert_eq!(Language::Portuguese.quoted_summary(&quote), "Foto");
-        assert_eq!(Language::English.quoted_summary(&quote), "Photo");
+        assert_eq!(summary(Language::Portuguese, &quote), "Foto");
+        assert_eq!(summary(Language::English, &quote), "Photo");
         let person = NoticeParticipant {
             jid: "peer@example.invalid".into(),
             phone_jid: None,

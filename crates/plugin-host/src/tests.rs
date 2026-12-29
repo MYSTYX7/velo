@@ -1832,6 +1832,7 @@ fn every_converted_event_is_one_the_filter_admits() {
             message_id: "MSG1".into(),
             sender: "a@s.whatsapp.net".into(),
             emoji: "\u{1f44d}".into(),
+            sticker: None,
         },
         UiEvent::ChatPresence {
             chat_jid: "a@s.whatsapp.net".into(),

@@ -242,10 +242,21 @@ pub fn icon_button(
 /// No byte counter for this phase yet. The fixed arc signifies activity,
 /// while the neighbouring label names the real phase.
 pub fn transfer_ring(id: SharedString, cx: &App) -> gpui::AnyElement {
+    let size = cx.product().metrics.text_body();
+    transfer_ring_of(id, size, cx.theme().foreground, cx)
+}
+
+/// The same in another size and colour.
+pub fn transfer_ring_of(
+    id: SharedString,
+    size: Pixels,
+    colour: Hsla,
+    cx: &App,
+) -> gpui::AnyElement {
     use gpui::{Animation, AnimationExt as _, IntoElement as _, Transformation, percentage};
     let icon = Icon::from(super::ProductIcon::TransferRing)
-        .size(cx.product().metrics.text_body())
-        .text_color(cx.theme().foreground);
+        .size(size)
+        .text_color(colour);
     if cx.reduce_motion() || !crate::motion::continuous(crate::motion::level()) {
         return icon.into_any_element();
     }

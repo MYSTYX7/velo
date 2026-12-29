@@ -28,6 +28,9 @@ use super::paging::chat_cursor;
 use super::ui_queue::Sender as UiEventSender;
 use crate::names::NameBook;
 
+/// A reaction as a message holds it: its key, and its picture if a sticker.
+type Reaction = (String, Option<velo_core::MediaContent>);
+
 /// What a history load has to say: the chats, whether they are the whole
 /// list, and where the list continues.
 ///
@@ -1265,6 +1268,17 @@ impl WhatsAppClient {
                 return;
             }
         };
+        // The store files our own under no address at all, and a front end
+        // knows them by ours.
+        let own = if by_message
+            .values()
+            .flatten()
+            .any(|entry| entry.sender_jid == Jid::default())
+        {
+            super::reactions::own_reactor(client, names).await
+        } else {
+            None
+        };
         for msg in msgs.iter_mut() {
             let Some(entries) = by_message.remove(&msg.id) else {
                 continue;
@@ -1281,12 +1295,30 @@ impl WhatsAppClient {
             // A linear scan rather than a map: a message has a handful of
             // reactors, and keeping the order they were stored in is what
             // makes a reloaded row draw them the way the live one did.
-            let mut latest: Vec<(String, String)> = Vec::new();
+            let mut latest: Vec<(String, Reaction)> = Vec::new();
             for entry in entries {
-                let who = names.identity(client, &entry.sender_jid).await;
-                match latest.iter_mut().find(|(jid, _)| *jid == who.canonical_jid) {
-                    Some((_, emoji)) => *emoji = entry.emoji,
-                    None => latest.push((who.canonical_jid.clone(), entry.emoji)),
+                let who = if entry.sender_jid == Jid::default() {
+                    let Some(own) = own.clone() else {
+                        continue;
+                    };
+                    own
+                } else {
+                    names
+                        .identity(client, &entry.sender_jid)
+                        .await
+                        .canonical_jid
+                        .clone()
+                };
+                let given = match (entry.sticker_id(), entry.sticker.as_deref()) {
+                    (Some(id), Some(sticker)) => (
+                        super::reactions::sticker_key(sticker, id),
+                        super::reactions::sticker_picture(sticker),
+                    ),
+                    _ => (entry.emoji, None),
+                };
+                match latest.iter_mut().find(|(jid, _)| *jid == who) {
+                    Some((_, held)) => *held = given,
+                    None => latest.push((who, given)),
                 }
             }
             // Through `add_reaction` rather than into the map, because the
@@ -1294,8 +1326,8 @@ impl WhatsAppClient {
             // straight in restored every stored reactor, so a message the
             // live path had capped came back over the cap after a reload —
             // and drew a different set from the copy beside it.
-            for (sender, emoji) in latest {
-                msg.add_reaction(emoji, sender);
+            for (sender, (emoji, sticker)) in latest {
+                msg.add_reaction_with(emoji, sticker, sender);
             }
         }
     }

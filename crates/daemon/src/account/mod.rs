@@ -13,6 +13,7 @@
 //! reimplementing the same construction `main.rs` used to do once, inline,
 //! for the one account a single-account daemon ever had.
 
+mod labels;
 mod retirement;
 
 use std::collections::HashMap;
@@ -200,6 +201,11 @@ pub struct AccountRegistry {
     construction: tokio::sync::Mutex<()>,
     accounts: RwLock<HashMap<AccountId, Arc<AccountRuntime>>>,
     overview: watch::Sender<Arc<AccountsSnapshot>>,
+    /// What the user calls each account on this computer.
+    labels: RwLock<labels::Labels>,
+    /// The account a clicked notification belongs to, while the window started
+    /// for it has not attached yet. See [`crate::tray::TrayHub::open_chat`].
+    pending_focus: std::sync::Mutex<Option<AccountId>>,
     retirements: watch::Sender<Vec<(AccountId, AccountId)>>,
     retirement_proofs: RwLock<HashMap<AccountId, velo_session::StoredAccount>>,
     retired_ids: RwLock<std::collections::HashSet<AccountId>>,
@@ -233,6 +239,8 @@ impl AccountRegistry {
             construction: tokio::sync::Mutex::new(()),
             accounts: RwLock::new(HashMap::new()),
             overview,
+            labels: RwLock::default(),
+            pending_focus: std::sync::Mutex::new(None),
             retirements: watch::channel(Vec::new()).0,
             retirement_proofs: RwLock::new(HashMap::new()),
             retired_ids: RwLock::new(std::collections::HashSet::new()),
@@ -528,20 +536,110 @@ impl AccountRegistry {
         true
     }
 
-    fn publish_snapshot(&self) {
+    /// Read the names given to `known` accounts, forgetting the names of
+    /// accounts that have since been removed.
+    pub async fn load_labels(&self, known: Vec<AccountId>) {
+        let read = velo_session::unblock(move || labels::load(&known)).await;
+        if let Ok(read) = read {
+            *self
+                .labels
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = read;
+            self.publish_snapshot();
+        }
+    }
+
+    /// Name one account, or go back to its WhatsApp name.
+    ///
+    /// # Errors
+    ///
+    /// The account is not here, or the name could not be written down. An
+    /// unwritten name is not applied: it would be gone at the next start.
+    pub async fn rename(&self, id: AccountId, label: Option<String>) -> Result<()> {
+        anyhow::ensure!(self.get(id).is_some(), "that account is not available");
+        let mut next = self
+            .labels
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        next.set(id, label);
+        let written = next.clone();
+        velo_session::unblock(move || labels::save(&written))
+            .await
+            .map_err(|_| anyhow::anyhow!("the name was not saved"))??;
+        *self
+            .labels
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
+        self.publish_snapshot();
+        Ok(())
+    }
+
+    /// Which account a notification came from, once there is more than one to
+    /// tell apart.
+    #[must_use]
+    pub fn notification_source(&self, id: AccountId) -> Option<String> {
+        let snapshot = self.snapshot();
+        let paired = snapshot
+            .accounts
+            .iter()
+            .filter(|account| account.identity.is_some())
+            .count();
+        (paired > 1)
+            .then(|| snapshot.accounts.iter().find(|account| account.id == id))
+            .flatten()
+            .and_then(AccountOverview::display_name)
+    }
+
+    /// Have the next window to attach show `id`.
+    pub fn focus_on_attach(&self, id: AccountId) {
+        *self
+            .pending_focus
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(id);
+    }
+
+    /// The account the window just started should show, once.
+    pub fn take_pending_focus(&self) -> Option<AccountId> {
+        self.pending_focus
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
+
+    /// Publish the account list if anything a switcher draws has changed.
+    pub(crate) fn publish_snapshot(&self) {
+        let labels = self
+            .labels
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut accounts: Vec<_> = self
             .accounts
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .values()
-            .map(|runtime| AccountOverview {
-                id: runtime.id(),
-                status: runtime.status(),
+            .map(|runtime| {
+                let hub = runtime.hub();
+                let state = hub.watch_tray().borrow().clone();
+                AccountOverview {
+                    id: runtime.id(),
+                    status: runtime.status(),
+                    label: labels.get(runtime.id()),
+                    identity: hub.watch_identity().borrow().clone(),
+                    connected: state.connected,
+                    unread: state.shown_unread(),
+                }
             })
             .collect();
         accounts.sort_by_key(|account| account.id.get());
-        self.overview
-            .send_replace(Arc::new(AccountsSnapshot { accounts }));
+        let next = AccountsSnapshot { accounts };
+        self.overview.send_if_modified(|current| {
+            let changed = **current != next;
+            if changed {
+                *current = Arc::new(next);
+            }
+            changed
+        });
     }
 }
 

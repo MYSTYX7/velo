@@ -17,6 +17,9 @@ pub(crate) enum MessageOp {
     },
     /// A reaction to another message. `emoji` empty means "remove my reaction".
     Reaction { target_id: String, emoji: String },
+    /// A reaction with a sticker. It arrives as a message of its own, and is
+    /// taken back by revoking that one. `proto` is what draws the sticker.
+    StickerReaction { target_id: String, proto: Vec<u8> },
     /// A vote in a poll, still encrypted to the poll's own secret.
     PollVote {
         poll_id: String,
@@ -231,6 +234,29 @@ pub(crate) fn is_control_carrier(base: &wa::Message) -> bool {
         || base.status_notification_message.is_set()
 }
 
+/// What stands before a sticker's message id in the emoji column.
+pub(crate) const STICKER_REACTION: &str = "sticker:";
+
+/// The message a sticker reacts to, when it is a reaction rather than a
+/// message of its own: WhatsApp sends an ordinary sticker whose
+/// `messageAssociation` is an annotation pointing at its target.
+#[must_use]
+pub fn sticker_reaction_target(msg: &wa::Message) -> Option<&str> {
+    use wa::message_association::AssociationType;
+    let base = normalized_message(msg);
+    if !base.sticker_message.is_set() && !base.lottie_sticker_message.is_set() {
+        return None;
+    }
+    [msg, base]
+        .into_iter()
+        .filter_map(|message| message.message_context_info.as_option())
+        .filter_map(|context| context.message_association.as_option())
+        .find(|link| link.association_type == Some(AssociationType::STICKER_ANNOTATION))
+        .and_then(|link| link.parent_message_key.as_option())
+        .and_then(|key| key.id.as_deref())
+        .filter(|id| !id.is_empty())
+}
+
 /// Classify one decrypted message into its materialization op.
 pub(crate) fn classify(msg: &wa::Message) -> MessageOp {
     let base = normalized_message(msg);
@@ -239,9 +265,21 @@ pub(crate) fn classify(msg: &wa::Message) -> MessageOp {
         let Some(target_id) = reaction.key.as_option().and_then(|k| k.id.clone()) else {
             return MessageOp::Ignore;
         };
-        return MessageOp::Reaction {
-            target_id,
-            emoji: reaction.text.clone().unwrap_or_default(),
+        let emoji = reaction.text.clone().unwrap_or_default();
+        // Our own spelling of a sticker, which no emoji may pass for.
+        if emoji.starts_with(STICKER_REACTION) {
+            return MessageOp::Ignore;
+        }
+        return MessageOp::Reaction { target_id, emoji };
+    }
+
+    if let Some(target_id) = sticker_reaction_target(msg) {
+        let mut sticker = wa::Message::default();
+        sticker.sticker_message = base.sticker_message.clone();
+        sticker.lottie_sticker_message = base.lottie_sticker_message.clone();
+        return MessageOp::StickerReaction {
+            target_id: target_id.to_owned(),
+            proto: waproto::codec::message_to_vec(&sticker),
         };
     }
 
@@ -388,6 +426,44 @@ mod tests {
             constructed.id = Some(id.into());
             constructed
         })
+    }
+
+    #[test]
+    fn a_sticker_pointing_at_a_message_is_a_reaction_to_it() {
+        use wa::message_association::AssociationType;
+        let mut msg = wa::Message::default();
+        msg.sticker_message = MessageField::some(Default::default());
+        assert!(matches!(
+            classify(&msg),
+            MessageOp::Store {
+                kind: "sticker",
+                ..
+            }
+        ));
+
+        let mut link = wa::MessageAssociation::default();
+        link.association_type = Some(AssociationType::STICKER_ANNOTATION);
+        link.parent_message_key = key_for("TARGET");
+        let mut context = wa::MessageContextInfo::default();
+        context.message_association = MessageField::some(link);
+        msg.message_context_info = MessageField::some(context);
+        let MessageOp::StickerReaction { target_id, proto } = classify(&msg) else {
+            panic!("expected a sticker reaction");
+        };
+        assert_eq!(target_id, "TARGET");
+        let kept = waproto::codec::message_decode(&proto).unwrap();
+        assert!(kept.sticker_message.is_set());
+        assert!(!kept.message_context_info.is_set());
+    }
+
+    #[test]
+    fn an_emoji_cannot_pass_for_a_sticker() {
+        let mut reaction = wa::message::ReactionMessage::default();
+        reaction.key = key_for("TARGET");
+        reaction.text = Some("sticker:3EB0".into());
+        let mut msg = wa::Message::default();
+        msg.reaction_message = MessageField::some(reaction);
+        assert!(matches!(classify(&msg), MessageOp::Ignore));
     }
 
     #[test]

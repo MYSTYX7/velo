@@ -1449,19 +1449,7 @@ impl WhatsAppApp {
     /// to change, and every window-level shortcut stayed dead until a click
     /// gave the window a focus of its own.
     pub fn sync_overlay_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ringing = self
-            .calls
-            .read(cx)
-            .state()
-            .stage()
-            .filter(|stage| !matches!(stage, Stage::Active(_)))
-            .map(|stage| stage.call_id().to_string());
-        let wanted = keyboard_owner_for(
-            ringing,
-            self.keyboard_surfaces,
-            self.keyboard_intent,
-            self.showing_settings(cx),
-        );
+        let wanted = self.wanted_keyboard_owner(cx);
         if self.keyboard_owner.as_ref() == Some(&wanted) {
             return;
         }
@@ -1487,20 +1475,7 @@ impl WhatsAppApp {
                     window.focus(&input.read(cx).focus_handle(cx), cx);
                 }
             }
-            KeyboardOwner::PastePreview => {
-                // Put typing immediately into the caption after Ctrl-V. The
-                // modal's outer focus trap still owns Escape and Tab; the
-                // inner input is the focus target, not the scrim behind it.
-                if let Some(caption) = self
-                    .paste_preview
-                    .as_ref()
-                    .and_then(|preview| preview.caption.as_ref())
-                {
-                    window.focus(&caption.read(cx).focus_handle(cx), cx);
-                } else {
-                    window.focus(&self.paste_preview_focus, cx);
-                }
-            }
+            KeyboardOwner::Crop => window.focus(&self.crop_focus, cx),
             KeyboardOwner::Viewer => {
                 let handle = self.viewer.read(cx).focus().clone();
                 window.focus(&handle, cx)
@@ -1513,6 +1488,29 @@ impl WhatsAppApp {
             KeyboardOwner::Composer => self.focus_composer(window, cx),
         }
         self.keyboard_owner = Some(wanted);
+    }
+
+    /// Whether [`Self::sync_overlay_focus`] has something to do. Asked first,
+    /// because it is asked every frame: an update of the app, even one that
+    /// changes nothing, has every row of the conversation built again.
+    pub(super) fn overlay_focus_is_stale(&self, cx: &App) -> bool {
+        self.keyboard_owner.as_ref() != Some(&self.wanted_keyboard_owner(cx))
+    }
+
+    fn wanted_keyboard_owner(&self, cx: &App) -> KeyboardOwner {
+        let ringing = self
+            .calls
+            .read(cx)
+            .state()
+            .stage()
+            .filter(|stage| !matches!(stage, Stage::Active(_)))
+            .map(|stage| stage.call_id().to_string());
+        keyboard_owner_for(
+            ringing,
+            self.keyboard_surfaces,
+            self.keyboard_intent,
+            self.showing_settings(cx),
+        )
     }
 
     /// Put the names this window knows onto the calls the daemon sent.
@@ -1619,7 +1617,7 @@ fn keyboard_owner_for(
         Some(call_id) => KeyboardOwner::RingingCall(call_id),
         None if surfaces.message_delete => KeyboardOwner::MessageDelete,
         None if surfaces.message_edit => KeyboardOwner::MessageEdit,
-        None if surfaces.paste_preview => KeyboardOwner::PastePreview,
+        None if surfaces.crop => KeyboardOwner::Crop,
         None if surfaces.viewer => KeyboardOwner::Viewer,
         None if showing_settings => KeyboardOwner::Screen,
         None if surfaces.status_reader => KeyboardOwner::StatusReader,
@@ -1657,7 +1655,14 @@ pub(crate) fn exercise_call_frame_adoption(
     let mut retired = false;
     while let Ok(event) = events.try_recv() {
         match event {
-            FromDaemon::ShowWindow | FromDaemon::OpenChat(_) => {}
+            FromDaemon::Navigate(_)
+            | FromDaemon::ShowWindow
+            | FromDaemon::OpenChat(_)
+            | FromDaemon::Accounts(_)
+            | FromDaemon::Summaries(_)
+            | FromDaemon::Summary(_)
+            | FromDaemon::SummaryGone(_)
+            | FromDaemon::FocusAccount(_) => {}
             FromDaemon::CallFrames => {
                 app.update(&mut cx, |app, cx| {
                     app.draw_waiting_call_frames(cx);
@@ -1695,7 +1700,7 @@ mod keyboard_owner_tests {
         status_reader: false,
         composer: false,
         viewer: false,
-        paste_preview: false,
+        crop: false,
         message_edit: false,
         message_delete: false,
         call_card: false,
@@ -1720,7 +1725,7 @@ mod keyboard_owner_tests {
             status_reader: false,
             composer: true,
             viewer: true,
-            paste_preview: true,
+            crop: true,
             message_edit: false,
             message_delete: false,
             call_card: true,
@@ -1731,21 +1736,18 @@ mod keyboard_owner_tests {
         );
         assert_eq!(
             keyboard_owner_for(None, all, ChatOpen::ToCompose, true),
-            KeyboardOwner::PastePreview,
+            KeyboardOwner::Crop,
             "a pending paste outranks the media viewer and settings"
         );
         assert_eq!(
-            owner(KeyboardSurfaces {
-                paste_preview: false,
-                ..all
-            }),
+            owner(KeyboardSurfaces { crop: false, ..all }),
             KeyboardOwner::Viewer,
             "the media viewer is next when no paste preview is open"
         );
         assert_eq!(
             owner(KeyboardSurfaces {
                 viewer: false,
-                paste_preview: false,
+                crop: false,
                 ..all
             }),
             KeyboardOwner::Composer

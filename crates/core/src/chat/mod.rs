@@ -14,8 +14,12 @@ mod reactions;
 mod retain;
 
 pub use group_hierarchy::{GroupHierarchy, SubgroupKind};
-pub use media::{DownloadableMedia, MediaContent, MediaType, OutgoingMedia, download_cache_key};
+pub use media::{
+    DownloadableMedia, MAX_PAGE_PICTURE_BYTES, MediaContent, MediaType, OutgoingMedia,
+    download_cache_key,
+};
 pub use message::{ChatMessage, DELETED_PLACEHOLDER, PollContent, PollVote, Resend};
+pub use reactions::{is_sticker_reaction, reaction_text, sticker_reaction};
 pub use retain::ReleasedMedia;
 
 use chrono::{DateTime, Utc};
@@ -23,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use wacore_binary::jid::{Jid, JidExt};
 
-use crate::quoted::QuotedMessage;
+use crate::quoted::{QuotedKind, QuotedMessage};
 
 pub fn fallback_chat_name(jid: &Jid) -> String {
     if jid.is_status_broadcast() {
@@ -239,6 +243,10 @@ pub struct Chat {
     pub participants: HashMap<String, String>,
     /// Messages in this chat
     pub messages: Vec<ChatMessage>,
+    /// The newest message as a row draws it, for a chat known only by its
+    /// summary. Never part of the timeline: it carries no media and no quote.
+    #[serde(skip)]
+    pub newest: Option<Box<ChatMessage>>,
     /// Whether the durable store has ever handed us this chat. Live-created
     /// chats (incoming message before its store row commits — e.g. the
     /// initial-pairing window) stay `false` until a history load adopts them,
@@ -320,6 +328,7 @@ impl Chat {
             avatar_live: false,
             participants: HashMap::new(),
             messages: Vec::new(),
+            newest: None,
             from_store: false,
             history_complete: false,
         }
@@ -409,12 +418,73 @@ impl Chat {
             .or_else(|| self.participant_name(&message.sender))
     }
 
+    /// The message a list row describes: the newest one held, or the summary's
+    /// when that is newer or all there is.
+    pub fn row_message(&self) -> Option<&ChatMessage> {
+        match (self.messages.last(), self.newest.as_deref()) {
+            (Some(held), Some(newest)) if newest.timestamp > held.timestamp => Some(newest),
+            (Some(held), _) => Some(held),
+            (None, newest) => newest,
+        }
+    }
+
+    /// [`Self::row_message`], small enough to travel with a summary.
+    pub fn preview_message(&self) -> Option<Box<ChatMessage>> {
+        self.row_message().map(|message| {
+            let mut preview = message.for_preview();
+            preview.sender_name = self.author_name(message).map(str::to_owned);
+            Box::new(preview)
+        })
+    }
+
+    /// Take a newer summary of this chat, keeping the timeline already held
+    /// for as long as it agrees.
+    ///
+    /// Nobody tells a list that only follows summaries which message was
+    /// edited or deleted, so a timeline that says otherwise is let go of
+    /// rather than shown: opening the chat reads it again.
+    pub fn follow_summary(&mut self, mut summary: Chat) {
+        match summary.newest.as_deref() {
+            Some(newest) => {
+                while self.messages.last().is_some_and(|held| {
+                    held.timestamp >= newest.timestamp && !held.same_message(newest)
+                }) {
+                    self.messages.pop();
+                }
+                if let Some(held) = self.messages.last_mut()
+                    && held.same_message(newest)
+                {
+                    let shown = held.for_preview();
+                    if shown.content == newest.content && shown.revoked == newest.revoked {
+                        held.status = newest.status;
+                    } else {
+                        self.messages.clear();
+                    }
+                }
+            }
+            None if summary.last_message.is_none() => self.messages.clear(),
+            None => {}
+        }
+        if self.messages.is_empty() {
+            self.history_complete = false;
+        }
+        summary.messages = std::mem::take(&mut self.messages);
+        summary.participants = std::mem::take(&mut self.participants);
+        summary.history_complete = self.history_complete;
+        summary.name_priority = self.name_priority;
+        if summary.avatar_cache_key == self.avatar_cache_key {
+            summary.avatar_picture_id = self.avatar_picture_id.take();
+        }
+        *self = summary;
+    }
+
     /// What this chat calls whoever is at `jid`, if it knows.
     pub fn participant_name(&self, jid: &str) -> Option<&str> {
         self.participants.get(jid).map(String::as_str)
     }
 
-    /// Give a reply's quote bar the name of whoever it is answering.
+    /// Give a reply's quote bar the name of whoever it is answering, and the
+    /// original's own words where the envelope left them out.
     ///
     /// The envelope carries the quoted author's JID and never their push
     /// name, so this is the only place the two meet: the chat holds the
@@ -424,12 +494,29 @@ impl Chat {
         let Some(quoted) = message.quoted.as_mut() else {
             return;
         };
-        if !quoted.sender_name.is_empty() {
-            return;
-        }
-        if let Some(name) = self.quoted_author(quoted) {
+        if quoted.sender_name.is_empty()
+            && let Some(name) = self.quoted_author(quoted)
+        {
             quoted.sender_name = name;
         }
+        if let Some((preview, kind)) = self.quoted_original(quoted) {
+            quoted.preview = preview;
+            quoted.kind = kind;
+        }
+    }
+
+    /// What the loaded original says, for a quote that says nothing itself.
+    fn quoted_original(&self, quoted: &QuotedMessage) -> Option<(String, Option<QuotedKind>)> {
+        if !quoted.lacks_original() {
+            return None;
+        }
+        self.messages
+            .iter()
+            .find(|message| message.id == quoted.message_id)
+            .map(|message| {
+                let (preview, kind) = message.quoted_body();
+                (preview, kind.or(quoted.kind))
+            })
     }
 
     /// Give every loaded reply the name of whoever it is answering.
@@ -441,23 +528,30 @@ impl Chat {
     pub fn name_quoted_authors(&mut self) {
         // Resolved against the whole page first: the answer for one row can
         // come from another row, and both borrows cannot be held at once.
-        let resolved: Vec<Option<String>> = self
+        let resolved: Vec<_> = self
             .messages
             .iter()
             .map(|message| {
                 let quoted = message.quoted.as_ref()?;
-                quoted
+                let name = quoted
                     .sender_name
                     .is_empty()
                     .then(|| self.quoted_author(quoted))
-                    .flatten()
+                    .flatten();
+                Some((name, self.quoted_original(quoted)))
             })
             .collect();
-        for (message, name) in self.messages.iter_mut().zip(resolved) {
+        for (message, resolved) in self.messages.iter_mut().zip(resolved) {
             if let Some(quoted) = message.quoted.as_mut()
-                && let Some(name) = name
+                && let Some((name, original)) = resolved
             {
-                quoted.sender_name = name;
+                if let Some(name) = name {
+                    quoted.sender_name = name;
+                }
+                if let Some((preview, kind)) = original {
+                    quoted.preview = preview;
+                    quoted.kind = kind;
+                }
             }
         }
     }
@@ -586,6 +680,46 @@ mod tests {
 
         chat.name_quoted_authors();
         assert_eq!(chat.messages[1].quoted.as_ref().unwrap().sender_name, "Ana");
+    }
+
+    /// A reply can name a poll and leave its question out, or name nothing
+    /// but the original's id. The loaded original answers for both, also when
+    /// the author's name is already known.
+    #[test]
+    fn a_quote_that_says_nothing_takes_the_words_of_its_original() {
+        let mut poll = ChatMessage::new_incoming("m1".into(), "a@lid".into(), String::new());
+        poll.poll = Some(PollContent {
+            question: "Which day?".into(),
+            options: vec!["Saturday".into(), "Sunday".into()],
+            selectable_count: 1,
+            votes: Vec::new(),
+        });
+        for kind in [None, Some(QuotedKind::Poll)] {
+            let mut reply = ChatMessage::new_incoming("m2".into(), "b@lid".into(), "Sunday".into());
+            reply.quoted = Some(QuotedMessage {
+                message_id: "m1".into(),
+                sender: "a@lid".into(),
+                sender_name: "Ana".into(),
+                preview: String::new(),
+                kind,
+            });
+
+            let mut reloaded = Chat::new("120363000000000001@g.us".to_string());
+            reloaded.is_group = true;
+            let mut live = reloaded.clone();
+            reloaded.messages = vec![poll.clone(), reply.clone()];
+            reloaded.name_quoted_authors();
+            live.add_message(poll.clone());
+            live.add_message(reply);
+
+            for chat in [reloaded, live] {
+                let reply = chat.messages.iter().find(|m| m.id == "m2").unwrap();
+                let quoted = reply.quoted.as_ref().unwrap();
+                assert_eq!(quoted.preview, "Which day?");
+                assert_eq!(quoted.kind, Some(QuotedKind::Poll));
+                assert_eq!(quoted.sender_name, "Ana");
+            }
+        }
     }
 
     /// The quote bar and the bubble are the same question about the same

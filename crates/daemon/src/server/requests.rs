@@ -147,7 +147,15 @@ pub(super) async fn handle_request(
             acted(dispatch(hub, commands, Action::SendMedia(*request)).await)
         }
         ClientRequest::SendReaction(request) => {
-            acted(dispatch(hub, commands, Action::SendReaction(*request)).await)
+            let action = Action::SendReaction {
+                id,
+                request: *request,
+                answer_to: outbox.clone(),
+            };
+            match id {
+                Some(id) => out_of_band(hub, commands, id, action).await,
+                None => acted(dispatch(hub, commands, action).await),
+            }
         }
         ClientRequest::StarMessage(request) => {
             acted(dispatch(hub, commands, Action::StarMessage(*request)).await)
@@ -159,13 +167,62 @@ pub(super) async fn handle_request(
             acted(dispatch(hub, commands, Action::SetOnline(online)).await)
         }
         ClientRequest::VotePoll(request) => {
-            acted(dispatch(hub, commands, Action::VotePoll(request)).await)
+            let id = match addressed(id, "a vote needs an id to answer under") {
+                Ok(id) => id,
+                Err(answer) => return answer,
+            };
+            out_of_band(
+                hub,
+                commands,
+                id,
+                Action::VotePoll {
+                    id,
+                    request,
+                    answer_to: outbox.clone(),
+                },
+            )
+            .await
+        }
+        ClientRequest::CompletePollVotes(request) => {
+            let id = match addressed(id, "a poll's votes need an id to answer under") {
+                Ok(id) => id,
+                Err(answer) => return answer,
+            };
+            out_of_band(
+                hub,
+                commands,
+                id,
+                Action::CompletePollVotes {
+                    id,
+                    request,
+                    answer_to: outbox.clone(),
+                },
+            )
+            .await
         }
         ClientRequest::SendPoll(request) => {
             acted(dispatch(hub, commands, Action::SendPoll(request)).await)
         }
         ClientRequest::SendContact(request) => {
             acted(dispatch(hub, commands, Action::SendContact(request)).await)
+        }
+        ClientRequest::LoadWrapped { year, hidden } => {
+            let id = match addressed(id, "a Wrapped request needs an id") {
+                Ok(id) => id,
+                Err(answer) => return answer,
+            };
+            out_of_band(
+                hub,
+                commands,
+                id,
+                Action::LoadWrapped {
+                    id,
+                    year,
+                    hidden,
+                    answer_to: outbox.clone(),
+                },
+            )
+            .await
         }
         ClientRequest::LoadCallHistory { refresh } => {
             let id = match addressed(id, "a call history request needs an id") {
@@ -955,7 +1012,8 @@ pub(super) async fn handle_request(
         | ClientRequest::CreateAccount
         | ClientRequest::RelinkAccount { .. }
         | ClientRequest::ResetAccount { .. }
-        | ClientRequest::RemoveAccount { .. } => acted(Err(ProtocolError::Refused {
+        | ClientRequest::RemoveAccount { .. }
+        | ClientRequest::RenameAccount { .. } => acted(Err(ProtocolError::Refused {
             detail: "control requests require a control-scoped connection".to_string(),
         })),
         ClientRequest::Shutdown => Answer {

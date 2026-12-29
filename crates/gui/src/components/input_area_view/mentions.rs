@@ -9,15 +9,17 @@ use velo_core::{GroupMember, GroupRoster, MentionedText, OutgoingMentions, liter
 /// a community can have thousands of members.
 const MAX_MATCHES: usize = 50;
 /// The most rows its height shows, a cut one at either end included.
-const ROWS_IN_SIGHT: usize = 8;
+const ROWS_IN_SIGHT: usize = 7;
 
-gpui::actions!(velo, [NextMention, PreviousMention]);
+gpui::actions!(velo, [NextMention, PreviousMention, AcceptMention]);
 
 pub(super) fn init_bindings(cx: &mut App) {
     let context = Some("MentionPicker > Input");
     cx.bind_keys([
         gpui::KeyBinding::new("down", NextMention, context),
         gpui::KeyBinding::new("up", PreviousMention, context),
+        // The field would indent with it.
+        gpui::KeyBinding::new("tab", AcceptMention, context),
     ]);
 }
 
@@ -26,6 +28,9 @@ pub(super) struct Picker {
     group: Option<String>,
     members: Vec<GroupMember>,
     matches: Vec<InlineToken>,
+    /// What was typed to find them, and where its `@` is.
+    query: String,
+    start: usize,
     selected: usize,
     scroll: gpui::ScrollHandle,
     /// The people in sight, as the app last heard, and the avatar cache keys
@@ -68,9 +73,18 @@ impl Picker {
         // A number is typed with whatever spacing its owner likes.
         let compact: String = query.split_whitespace().collect();
         let mut matches = Vec::new();
-        if self.can_mention_all() && "all".starts_with(&query) {
-            matches.push(InlineToken::new("@all", "@all"));
-        }
+        let everyone = crate::tr!(MentionEveryone).to_lowercase();
+        let everyone = (self.can_mention_all()
+            && ("all".starts_with(&query) || everyone.starts_with(&query)))
+        .then(|| InlineToken::new("@all", "@all"));
+        // Everybody is told only when it was asked for in full. Anything
+        // shorter offers people first.
+        let (first, last) = if query == "all" {
+            (everyone, None)
+        } else {
+            (None, everyone)
+        };
+        matches.extend(first);
         // Names that start with what was typed come first: "@an" is far more
         // often Ana than Johanna.
         let mut people: Vec<_> = self
@@ -103,6 +117,7 @@ impl Picker {
                 .take(MAX_MATCHES)
                 .map(|(_, _, jid, name)| InlineToken::new(jid, format!("@{name}"))),
         );
+        matches.extend(last);
         matches
     }
 
@@ -153,6 +168,37 @@ impl Picker {
         }
         targets
     }
+}
+
+/// The part of a name that was typed, which is where [`Picker::search`] found
+/// it: at the start of the name or of a word before anywhere else.
+fn typed_part(name: &str, query: &str) -> Option<Range<usize>> {
+    let query: Vec<char> = query.to_lowercase().chars().collect();
+    if query.is_empty() {
+        return None;
+    }
+    let found = |start: usize| {
+        let mut wanted = query.iter().peekable();
+        for (at, c) in name[start..].char_indices() {
+            if wanted.peek().is_none() {
+                return Some(start..start + at);
+            }
+            for lower in c.to_lowercase() {
+                if wanted.next().is_some_and(|wanted| *wanted != lower) {
+                    return None;
+                }
+            }
+        }
+        wanted.peek().is_none().then_some(start..name.len())
+    };
+    let starts = |words: bool| {
+        name.char_indices()
+            .map(|(at, _)| at)
+            .filter(move |&at| !words || at == 0 || name[..at].ends_with(char::is_whitespace))
+    };
+    starts(true)
+        .find_map(found)
+        .or_else(|| starts(false).find_map(found))
 }
 
 fn trigger(text: &str, cursor: usize) -> Option<Range<usize>> {
@@ -232,7 +278,10 @@ impl InputAreaView {
             return;
         };
         let text = self.input.read(cx).text().to_string();
-        self.mentions.matches = self.mentions.search(&text[range.start + 1..range.end]);
+        let query = &text[range.start + 1..range.end];
+        self.mentions.matches = self.mentions.search(query);
+        self.mentions.query = query.to_owned();
+        self.mentions.start = range.start;
         self.mentions.selected = 0;
         self.mentions.scroll.scroll_to_item(0);
         cx.notify();
@@ -297,76 +346,97 @@ impl InputAreaView {
         }
         let hover = cx.theme().secondary;
         let primary = cx.theme().primary;
+        let face = metrics.dense(34.);
         let rows = self.mentions.matches.iter().enumerate().map(|(i, token)| {
             let entity = cx.entity();
             let everyone = token.id().as_str() == "@all";
-            let avatar = crate::components::Avatar::new(
-                token.id().clone(),
-                token.label(),
-                metrics.avatar_inline(),
-            )
-            .group(everyone)
-            .picture(
-                self.mentions.pictures.get(token.id().as_str()).cloned(),
-                None,
-            )
-            .on(cx.theme().popover);
+            let chosen = i == self.mentions.selected;
+            let (picture, name) = if everyone {
+                let picture = div()
+                    .size(face)
+                    .flex_none()
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(primary.opacity(0.18))
+                    .text_color(primary)
+                    .child(
+                        gpui_component::Icon::new(crate::components::ProductIcon::Users)
+                            .size(metrics.icon_small()),
+                    );
+                let name = div().child(crate::tr!(MentionEveryone));
+                (picture.into_any_element(), name)
+            } else {
+                let picture =
+                    crate::components::Avatar::new(token.id().clone(), token.label(), face)
+                        .picture(
+                            self.mentions.pictures.get(token.id().as_str()).cloned(),
+                            None,
+                        )
+                        .on(cx.theme().popover);
+                let label = token.label().as_str();
+                let name = label.strip_prefix('@').unwrap_or(label).to_owned();
+                let typed = typed_part(&name, &self.mentions.query).map(|part| {
+                    let colour = gpui::HighlightStyle {
+                        color: Some(primary),
+                        ..Default::default()
+                    };
+                    (part, colour)
+                });
+                let name = div().child(gpui::StyledText::new(name).with_highlights(typed));
+                (picture.into_any_element(), name)
+            };
             div()
                 .id(("mention", i))
                 .flex()
                 .items_center()
-                .gap(metrics.space_sm())
+                .gap(metrics.space_lg())
                 .flex_shrink_0()
-                .px(metrics.space_md())
-                .py(metrics.space_xs())
-                .rounded(metrics.radius_md())
+                .h(metrics.avatar_row())
+                .pl(metrics.space_sm())
+                .pr(metrics.space_md())
+                .rounded(metrics.scaled(18.))
                 .cursor_pointer()
-                .when(i == self.mentions.selected, |row| row.bg(hover))
+                .when(chosen, |row| row.bg(hover))
                 .hover(move |row| row.bg(hover))
-                .when(everyone, |row| row.text_color(primary))
-                .child(avatar)
-                .child(div().truncate().child(token.label().clone()))
+                .child(picture)
+                .child(
+                    name.flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(gpui::FontWeight::MEDIUM),
+                )
+                .children(chosen.then(|| Self::tab_key(metrics, cx)))
                 .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
                     cx.stop_propagation();
                     window.prevent_default();
                     entity.update(cx, |view, cx| view.pick_mention(i, window, cx));
                 })
         });
-        let popup = div()
-            .absolute()
-            .bottom(gpui::relative(1.))
-            .left(metrics.space_md())
-            .mb(metrics.space_xs())
-            .w(metrics.scaled(300.))
+        let list = div()
+            .w(metrics.scaled(240.))
             .max_w_full()
-            .flex()
-            .flex_col()
             .bg(cx.theme().popover)
             .text_color(cx.theme().popover_foreground)
             .border_1()
             .border_color(cx.theme().border)
-            .rounded(metrics.radius_lg())
+            .rounded(metrics.scaled(24.))
             .shadow_lg()
-            .p(metrics.space_xs())
+            .p(metrics.space_sm())
             .occlude()
-            .child(
-                div()
-                    .px(metrics.space_md())
-                    .py(metrics.space_xs())
-                    .text_size(metrics.text_small())
-                    .text_color(cx.theme().muted_foreground)
-                    .child(crate::tr!(MentionSomeone)),
-            )
             .child(
                 div()
                     .id("group-mentions")
                     .flex()
                     .flex_col()
-                    .max_h(metrics.scaled(240.))
+                    // Five and a part of the next, which says there are more.
+                    .max_h(metrics.avatar_row() * 5.45)
                     .track_scroll(&self.mentions.scroll)
                     .overflow_y_scroll()
                     .children(rows),
             );
+        let popup = self.above_typed(self.mentions.start, metrics.space_xxl(), list, metrics, cx);
         let entity = cx.entity();
         el.relative()
             .child(popup)
@@ -375,6 +445,9 @@ impl InputAreaView {
             }))
             .on_action(cx.listener(|view, _: &PreviousMention, _, cx| {
                 view.move_mention(false, cx);
+            }))
+            .on_action(cx.listener(|view, _: &AcceptMention, window, cx| {
+                view.accept_mention(window, cx);
             }))
             .capture_key_down(move |event, window, cx| {
                 let key = event.keystroke.key.as_str();
@@ -387,7 +460,6 @@ impl InputAreaView {
                     }
                     match key {
                         "escape" => view.dismiss_mentions(cx),
-                        "tab" => view.accept_mention(window, cx),
                         "left" | "right" | "home" | "end" => {
                             view.dismiss_mentions(cx);
                             return;
@@ -444,6 +516,29 @@ mod tests {
         picker.members[0].is_admin = true;
         assert!(picker.allows("@all"));
         assert_eq!(picker.search("all").len(), 1);
+    }
+
+    #[test]
+    fn everybody_comes_last_until_asked_for() {
+        let picker = group(3);
+        let ids = |query| -> Vec<String> {
+            let found = picker.search(query);
+            found.iter().map(|t| t.id().as_str().to_owned()).collect()
+        };
+        assert_eq!(ids(""), ["1@lid", "2@lid", "@all"]);
+        assert_eq!(ids("all"), ["@all"]);
+        assert_eq!(ids("every"), ["@all"]);
+    }
+
+    #[test]
+    fn the_typed_part_of_a_name_is_marked() {
+        assert_eq!(typed_part("Mira", "mi"), Some(0..2));
+        assert_eq!(typed_part("Ana Silva", "si"), Some(4..6));
+        assert_eq!(typed_part("Johanna Ana", "ana"), Some(8..11));
+        assert_eq!(typed_part("Johanna", "an"), Some(3..5));
+        assert_eq!(typed_part("Élise", "él"), Some(0..3));
+        assert_eq!(typed_part("Mira", ""), None);
+        assert_eq!(typed_part("Mira", "mirabel"), None);
     }
 
     #[test]

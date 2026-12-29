@@ -11,6 +11,7 @@ mod directx_devices;
 mod directx_renderer;
 mod dispatcher;
 mod display;
+mod emoji_fallback;
 mod events;
 mod fast;
 // Velo: opt-in D3D11 backdrop support.

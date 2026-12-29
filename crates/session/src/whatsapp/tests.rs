@@ -2139,6 +2139,94 @@ async fn starred_and_pending_media_reads_project_rehydrated_quotes() {
     assert_eq!(quote.kind, Some(velo_core::QuotedKind::Image));
 }
 
+/// A reply that names a poll and leaves its question out reads the question
+/// after a restart, and says so once the poll is deleted.
+#[tokio::test]
+async fn a_reply_to_a_poll_quotes_the_stored_question_after_a_restart() {
+    let store = SqliteStore::open("file:velo-session-quoted-poll?mode=memory&cache=shared")
+        .await
+        .expect("in-memory store");
+    store
+        .database()
+        .provision_device(store.device_id())
+        .await
+        .expect("seed device parent");
+    let poll = |question: Option<&str>| {
+        let mut constructed: wa::Message = Default::default();
+        constructed.poll_creation_message_v3 = MessageField::some({
+            let mut constructed: wa::message::PollCreationMessage = Default::default();
+            constructed.name = question.map(str::to_owned);
+            constructed
+        });
+        constructed
+    };
+    let reply = {
+        let mut constructed: wa::Message = Default::default();
+        constructed.extended_text_message = MessageField::some({
+            let mut constructed: wa::message::ExtendedTextMessage = Default::default();
+            constructed.text = Some("Sunday".into());
+            constructed.context_info = MessageField::some({
+                let mut constructed: wa::ContextInfo = Default::default();
+                constructed.stanza_id = Some("P".into());
+                constructed.participant = Some(TEST_PEER.into());
+                constructed.quoted_message = MessageField::some(poll(None));
+                constructed
+            });
+            constructed
+        });
+        constructed
+    };
+    let revoke = {
+        let mut constructed: wa::Message = Default::default();
+        constructed.protocol_message = MessageField::some({
+            let mut constructed: wa::message::ProtocolMessage = Default::default();
+            constructed.r#type = Some(wa::message::protocol_message::Type::REVOKE);
+            constructed.key = MessageField::some({
+                let mut constructed: wa::MessageKey = Default::default();
+                constructed.id = Some("P".into());
+                constructed.from_me = Some(true);
+                constructed
+            });
+            constructed
+        });
+        constructed
+    };
+
+    let chat_store = ChatStore::new(&store).await.expect("chat store");
+    for (message, id, at) in [
+        (poll(Some("Which day?")), "P", 1_700_000_000),
+        (reply, "R", 1_700_000_060),
+    ] {
+        chat_store
+            .handler()
+            .handle_event(Arc::new(incoming(message, id, at)));
+    }
+    chat_store.flush().await.expect("store poll and reply");
+    drop(chat_store);
+
+    let chat: Jid = TEST_PEER.parse().expect("test JID");
+    let quote_of_reply = async |chat_store: &ChatStore| {
+        let row = chat_store.message(&chat, "R").await.expect("read");
+        super::convert::stored_to_chat_message(row.expect("reply"))
+            .quoted
+            .expect("projected quote")
+    };
+    let chat_store = ChatStore::new(&store).await.expect("reopened chat store");
+    let quote = quote_of_reply(&chat_store).await;
+    assert_eq!(quote.message_id, "P");
+    assert_eq!(quote.preview, "Which day?");
+    assert_eq!(quote.kind, Some(velo_core::QuotedKind::Poll));
+
+    chat_store
+        .handler()
+        .handle_event(Arc::new(incoming(revoke, "D", 1_700_000_120)));
+    chat_store.flush().await.expect("store deletion");
+    let quote = quote_of_reply(&chat_store).await;
+    assert_eq!(quote.message_id, "P");
+    assert_eq!(quote.preview, velo_core::DELETED_PLACEHOLDER);
+    assert_eq!(quote.kind, None);
+}
+
 async fn test_session(name: &str) -> (Arc<ChatStore>, Arc<Client>) {
     let (chat_store, bot) = test_bot(name).await;
     (chat_store, bot.client())
@@ -2336,6 +2424,7 @@ fn alias_history_unread_deduplicates_only_matching_messages() {
         is_read: false,
         media: None,
         reactions: HashMap::new(),
+        reaction_stickers: HashMap::new(),
         status: MessageStatus::default(),
         quoted: None,
         revoked: false,
@@ -2387,6 +2476,7 @@ fn watched_updates_come_back_watched() {
         is_read: false,
         media: None,
         reactions: HashMap::new(),
+        reaction_stickers: HashMap::new(),
         status: MessageStatus::default(),
         quoted: None,
         revoked: false,
@@ -4411,4 +4501,57 @@ fn a_sent_link_preview_is_the_one_every_client_reads() {
     let mut message = wa::Message::default();
     message.extended_text_message = MessageField::some(text);
     assert_eq!(velo_chat_store::link_preview(&message), Some(preview));
+}
+
+/// A sticker that reacts reaches the window as a reaction with its picture,
+/// and never as a message.
+#[tokio::test]
+async fn a_live_sticker_reaction_is_not_a_message() {
+    use whatsapp_rust::waproto::buffa::MessageField;
+
+    let (chat_store, client) = test_session("sticker-reaction").await;
+    let mut sticker: wa::message::StickerMessage = Default::default();
+    sticker.file_sha256 = Some(vec![9; 32]);
+    sticker.file_enc_sha256 = Some(vec![8; 32]);
+    sticker.media_key = Some(vec![7; 32]);
+    sticker.direct_path = Some("/v/sticker".into());
+    sticker.file_length = Some(1);
+    let mut target: wa::MessageKey = Default::default();
+    target.id = Some("TARGET".into());
+    let mut link: wa::MessageAssociation = Default::default();
+    link.association_type = Some(wa::message_association::AssociationType::STICKER_ANNOTATION);
+    link.parent_message_key = MessageField::some(target);
+    let mut context: wa::MessageContextInfo = Default::default();
+    context.message_association = MessageField::some(link);
+    let mut message: wa::Message = Default::default();
+    message.sticker_message = MessageField::some(sticker);
+    message.message_context_info = MessageField::some(context);
+
+    let (ui_tx, mut ui_rx) = super::ui_queue::channel(
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(super::ui_queue::HistoryBudget::new()),
+    );
+    WhatsAppClient::handle_inbound_message(
+        &message,
+        &live_info(TEST_GROUP, TEST_PEER, Some("Ana"), "S1", 1_700_000_100),
+        &client,
+        &ui_tx,
+        &book_with(&chat_store),
+        true,
+    )
+    .await;
+    match ui_rx.try_recv() {
+        Ok(velo_core::UiEvent::ReactionReceived {
+            message_id,
+            emoji,
+            sticker,
+            ..
+        }) => {
+            assert_eq!(message_id, "TARGET");
+            assert_eq!(emoji, velo_core::sticker_reaction(&[9; 32]));
+            assert!(sticker.is_some_and(|sticker| sticker.downloadable.is_some()));
+        }
+        other => panic!("expected a reaction, got {other:?}"),
+    }
+    assert!(ui_rx.try_recv().is_err());
 }

@@ -12,7 +12,7 @@
 #[cfg(not(target_family = "wasm"))]
 mod cpal_output {
     use std::io::Cursor;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     use cpal::traits::{DeviceTrait, StreamTrait};
@@ -39,6 +39,9 @@ mod cpal_output {
         /// The speaker it was prepared for, so it plays there.
         device: Option<String>,
     }
+
+    /// A video's sound track, ready for the output callback.
+    pub struct PreparedTrack(PreparedAudio);
 
     /// Audio player for PTT voice messages.
     pub struct AudioPlayer {
@@ -79,6 +82,13 @@ mod cpal_output {
         /// back unchanged whatever was asked.
         time_scale: f32,
         completion_tx: Option<oneshot::Sender<()>>,
+        /// How loud the queued clip plays, as `f32` bits the callback reads.
+        volume: Arc<AtomicU32>,
+        /// How loud a video's track plays. A voice note is always at full
+        /// volume: it has no control that could turn it up again.
+        track_volume: f32,
+        /// Whether the queued clip is a video's track.
+        is_track: bool,
     }
 
     impl Default for AudioPlayer {
@@ -102,7 +112,23 @@ mod cpal_output {
                 speed: 1.0,
                 time_scale: 1.0,
                 completion_tx: None,
+                volume: Arc::new(AtomicU32::new(1.0f32.to_bits())),
+                track_volume: 1.0,
+                is_track: false,
             }
+        }
+
+        /// How loud a video's sound track plays, now and from here on, in
+        /// `0.0..=1.0`. Voice notes do not follow it.
+        pub fn set_track_volume(&mut self, volume: f32) {
+            self.track_volume = volume.clamp(0.0, 1.0);
+            if self.is_track {
+                self.set_volume(self.track_volume);
+            }
+        }
+
+        fn set_volume(&self, volume: f32) {
+            self.volume.store(volume.to_bits(), Ordering::Relaxed);
         }
 
         /// Choose the speed for the next clip.
@@ -280,57 +306,49 @@ mod cpal_output {
 
             self.replace_stream();
             self.output = device;
-            self.start_resampled(samples, config, sample_format, time_scale)
+            self.start_resampled(samples, config, sample_format, time_scale, 0)
         }
 
-        /// Play raw f32 PCM samples at the specified sample rate.
+        /// Get a video's sound track ready, without touching player state.
         ///
-        /// Always at 1×. This is a video's audio track, and the chosen speed
-        /// belongs to voice notes: the frames play at normal speed either way, so
-        /// a 2× left over from a voice note made the sound race the picture and
-        /// finish early. Enforced here rather than remembered at each call site,
-        /// which is what it was.
+        /// Converting a whole track to the speaker's rate takes long enough
+        /// to be seen, so this belongs on the background executor like
+        /// [`prepare`](Self::prepare).
         ///
-        /// Borrowed, not owned: this is resampled into a buffer of its own
-        /// before anything plays, so taking the caller's `Vec` bought a copy
-        /// of the whole track and then dropped it. Three minutes of mono at
-        /// 44.1 kHz is 31 MB.
-        pub fn play_samples(
-            &mut self,
-            samples: &[f32],
+        /// Always at 1×: the chosen speed belongs to voice notes. The frames
+        /// play at normal speed either way, so a 2× left over from a voice
+        /// note made the sound race the picture and finish early. Enforced
+        /// here rather than remembered at each call site.
+        pub fn prepare_track(
+            samples: &Arc<[f32]>,
             src_sample_rate: u32,
-        ) -> Result<(), PlayerError> {
-            self.play_at(samples, src_sample_rate, 1.0)
-        }
-
-        fn play_at(
-            &mut self,
-            samples: &[f32],
-            src_sample_rate: u32,
-            speed: f32,
-        ) -> Result<(), PlayerError> {
-            self.replace_stream();
-
+        ) -> Result<PreparedTrack, PlayerError> {
             if samples.is_empty() {
                 return Err(PlayerError::EmptyAudio);
             }
-
-            info!(
-                "Playing {} samples at {} Hz",
-                samples.len(),
-                src_sample_rate
-            );
-
             let (config, sample_format, device) = output_choice()?;
+            let mut prepared =
+                prepare_samples(samples, src_sample_rate, 1, 1.0, config, sample_format);
+            prepared.device = device;
+            Ok(PreparedTrack(prepared))
+        }
+
+        /// Play a prepared track from `from` seconds into it.
+        pub fn play_track(&mut self, track: PreparedTrack, from: f32) -> Result<(), PlayerError> {
+            let PreparedAudio {
+                samples,
+                config,
+                sample_format,
+                time_scale,
+                device,
+            } = track.0;
+            self.replace_stream();
+            self.is_track = true;
+            self.set_volume(self.track_volume);
             self.output = device;
-            let prepared =
-                prepare_samples(samples, src_sample_rate, 1, speed, config, sample_format);
-            self.start_resampled(
-                prepared.samples,
-                prepared.config,
-                prepared.sample_format,
-                prepared.time_scale,
-            )
+            let channels = usize::from(config.channels.max(1));
+            let start = (from.max(0.0) * config.sample_rate as f32) as usize * channels;
+            self.start_resampled(samples, config, sample_format, time_scale, start)
         }
 
         fn replace_stream(&mut self) {
@@ -347,6 +365,8 @@ mod cpal_output {
             config: StreamConfig,
             sample_format: SampleFormat,
             time_scale: f32,
+            // Where to start, in interleaved samples.
+            start: usize,
         ) -> Result<(), PlayerError> {
             self.sample_rate = config.sample_rate;
             let output_channels = config.channels as usize;
@@ -371,7 +391,7 @@ mod cpal_output {
             self.started = Arc::new(PlaybackStart::default());
             let is_playing = self.is_playing.clone();
             let position = self.position.clone();
-            position.store(0, Ordering::Relaxed);
+            position.store(start, Ordering::Relaxed);
             let finished = self.finished.clone();
             finished.store(false, Ordering::Relaxed);
 
@@ -392,6 +412,7 @@ mod cpal_output {
                     finished,
                     completion_tx,
                     self.started.clone(),
+                    self.volume.clone(),
                 ),
                 SampleFormat::I16 => build_stream::<i16>(
                     &device,
@@ -402,6 +423,7 @@ mod cpal_output {
                     finished,
                     completion_tx,
                     self.started.clone(),
+                    self.volume.clone(),
                 ),
                 SampleFormat::U16 => build_stream::<u16>(
                     &device,
@@ -412,6 +434,7 @@ mod cpal_output {
                     finished,
                     completion_tx,
                     self.started.clone(),
+                    self.volume.clone(),
                 ),
                 other => Err(PlayerError::StreamError(format!(
                     "unsupported output sample format {other:?}"
@@ -447,6 +470,8 @@ mod cpal_output {
             self.is_playing.store(false, Ordering::Relaxed);
             self.finished.store(false, Ordering::Relaxed);
             self.position.store(0, Ordering::Relaxed);
+            self.is_track = false;
+            self.set_volume(1.0);
             self.total_samples = 0;
             self.channels = 1;
             self.completion_tx = None;
@@ -476,6 +501,24 @@ mod cpal_output {
         }
     }
 
+    /// Write `audio` from `from` on into one output buffer, silence past its
+    /// end. Returns how many samples it had.
+    fn fill<T: SizedSample + FromSample<f32>>(
+        data: &mut [T],
+        audio: &[f32],
+        from: usize,
+        volume: f32,
+    ) -> usize {
+        let rest = audio.get(from..).unwrap_or_default();
+        let played = rest.len().min(data.len());
+        let (sound, silence) = data.split_at_mut(played);
+        for (out, sample) in sound.iter_mut().zip(rest) {
+            *out = T::from_sample(sample * volume);
+        }
+        silence.fill(T::from_sample(0.0));
+        played
+    }
+
     /// Build the output stream for the device's sample format, converting our
     /// f32 samples in the callback (same dispatch as call_device's speaker path).
     #[allow(clippy::too_many_arguments)]
@@ -488,6 +531,7 @@ mod cpal_output {
         finished: Arc<AtomicBool>,
         completion_tx: Arc<Mutex<Option<oneshot::Sender<()>>>>,
         started: Arc<PlaybackStart>,
+        volume: Arc<AtomicU32>,
     ) -> Result<Stream, PlayerError> {
         let err_is_playing = is_playing.clone();
         let err_finished = finished.clone();
@@ -496,33 +540,28 @@ mod cpal_output {
             .build_output_stream(
                 config,
                 move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
-                    let mut pos = position.load(Ordering::Relaxed);
-                    let before = pos;
-
-                    for sample in data.iter_mut() {
-                        let s = if pos < audio.len() {
-                            let s = audio[pos];
-                            if pos == before {
-                                started.samples(1);
-                            }
-                            pos += 1;
-                            s
-                        } else {
-                            // Mark as done and notify completion (only once)
-                            if is_playing.swap(false, Ordering::Relaxed) {
-                                finished.store(true, Ordering::Relaxed);
-                                if let Ok(mut guard) = completion_tx.lock()
-                                    && let Some(tx) = guard.take()
-                                {
-                                    let _ = tx.send(());
-                                }
-                            }
-                            0.0
-                        };
-                        *sample = T::from_sample(s);
+                    let from = position.load(Ordering::Relaxed);
+                    let volume = f32::from_bits(volume.load(Ordering::Relaxed));
+                    let played = fill(data, &audio, from, volume);
+                    if played > 0 {
+                        started.samples(1);
                     }
-
-                    position.store(pos, Ordering::Relaxed);
+                    // Mark as done and notify completion (only once)
+                    if played < data.len() && is_playing.swap(false, Ordering::Relaxed) {
+                        finished.store(true, Ordering::Relaxed);
+                        if let Ok(mut guard) = completion_tx.lock()
+                            && let Some(tx) = guard.take()
+                        {
+                            let _ = tx.send(());
+                        }
+                    }
+                    // Unless a seek moved it meanwhile, which stands.
+                    let _ = position.compare_exchange(
+                        from,
+                        from + played,
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    );
                 },
                 move |err: cpal::Error| {
                     if !crate::call_device::ends_stream(err.kind()) {
@@ -828,6 +867,31 @@ mod cpal_output {
         }
 
         #[test]
+        fn the_volume_reaches_what_is_sent_to_the_speaker() {
+            let audio = [0.5, -0.5, 0.25];
+            let mut out = [9.0f32; 4];
+            assert_eq!(fill(&mut out, &audio, 0, 0.5), 3);
+            assert_eq!(out, [0.25, -0.25, 0.125, 0.0]);
+            assert_eq!(fill(&mut out, &audio, 1, 0.0), 2, "muted, it goes on");
+            assert_eq!(out, [0.0; 4]);
+            assert_eq!(fill(&mut out, &audio, 7, 1.0), 0);
+        }
+
+        #[test]
+        fn a_voice_note_does_not_follow_the_volume_of_videos() {
+            let mut player = AudioPlayer::default();
+            let heard =
+                |player: &AudioPlayer| f32::from_bits(player.volume.load(Ordering::Relaxed));
+            player.set_track_volume(0.0);
+            assert_eq!(heard(&player), 1.0);
+            player.is_track = true;
+            player.set_track_volume(0.3);
+            assert_eq!(heard(&player), 0.3);
+            player.stop();
+            assert_eq!(heard(&player), 1.0);
+        }
+
+        #[test]
         fn preparing_empty_audio_fails_before_touching_the_output_device() {
             assert!(matches!(
                 AudioPlayer::prepare(Vec::new(), 1.0),
@@ -940,7 +1004,7 @@ mod cpal_output {
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub use cpal_output::{AudioPlayer, PreparedAudio};
+pub use cpal_output::{AudioPlayer, PreparedAudio, PreparedTrack};
 
 #[derive(Debug)]
 pub enum PlayerError {

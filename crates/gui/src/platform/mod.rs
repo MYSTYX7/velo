@@ -39,17 +39,21 @@ pub mod download;
 pub mod drop;
 pub mod files;
 pub mod fonts;
+pub(crate) mod giphy;
 pub mod identity;
 pub mod keyboard;
 pub mod launch;
 pub mod lifecycle;
 pub mod locale;
 pub mod log_store;
+#[cfg(all(test, windows))]
+mod newest_emoji;
 pub(crate) mod notifications;
 pub mod pdf;
 pub mod picker;
 pub mod plugins;
 pub mod prefs;
+pub mod reduced_motion;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod right_to_left;
 pub mod startup;

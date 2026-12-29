@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Entity, InteractiveElement as _, IntoElement, ListAlignment,
-    ListState, ParentElement, SharedString, Styled, canvas, div, list, prelude::FluentBuilder as _,
-    size,
+    ListState, ParentElement, SharedString, StatefulInteractiveElement as _, Styled, canvas, div,
+    list, prelude::FluentBuilder as _, size,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::scroll::Scrollbar;
@@ -24,16 +24,19 @@ use gpui_component::scroll::Scrollbar;
 use crate::app::BubbleIds;
 use crate::app::people::ask_for_people;
 use crate::app::{MessageListCache, TimelineItem, WhatsAppApp};
-use crate::components::message_bubble::render_encryption_notice;
-use crate::components::message_bubble::{Album, AlbumTile, AudioProgress, BubbleProps};
+use crate::components::message_bubble::{
+    Album, AlbumTile, AudioProgress, BubbleProps, FileTile, bubble_corners, files,
+    render_encryption_notice, rounded_corners, style_bubble_surface,
+};
 use crate::components::parts;
 use crate::components::run_pictures::{self, PicturePlace};
 use crate::components::{Avatar, BubbleText, EmptyState, ProductIcon, render_message_bubble};
 use crate::responsive::ResponsiveLayout;
+use crate::theme::metrics::MESSAGE_LEADING;
 use crate::theme::{ActiveProductTheme as _, Metrics};
 use crate::utils::format_date_divider;
 
-use velo_core::{MediaType, TypingSummary};
+use velo_core::{ComposingKind, MediaType, TypingSummary};
 
 /// A list state for a conversation, anchored at its newest row.
 ///
@@ -125,6 +128,9 @@ pub fn render_message_list(
     chat_jid: SharedString,
     is_group: bool,
     is_own_number: bool,
+    // There are messages, and they are on their way: said by drawing nothing,
+    // because "No messages yet" would be wrong for the moment it shows.
+    awaiting: bool,
     layout: ResponsiveLayout,
     underlap: gpui::Pixels,
     cx: &App,
@@ -136,6 +142,9 @@ pub fn render_message_list(
     // thing on screen with anything to say — drawn as an empty state instead,
     // the window said "No messages yet" over a live indicator, and the list
     // had already been synchronized to one row.
+    if cache.items.is_empty() && awaiting {
+        return div().flex_1().min_h_0().relative().into_any_element();
+    }
     if cache.items.is_empty() {
         return div()
             .flex_1()
@@ -173,13 +182,8 @@ pub fn render_message_list(
 
     let gutter = layout.conversation_padding();
     let media_state = state.clone();
-    let media_hits = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let painted_media = std::rc::Rc::clone(&media_hits);
-    let date_rows = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(
-        usize,
-        gpui::Bounds<gpui::Pixels>,
-    )>::new()));
-    let painted_dates = std::rc::Rc::clone(&date_rows);
+    let media_items = Arc::clone(&items);
+    let media_messages = Arc::clone(&messages);
     let media_entity = entity.clone();
     let media_chat = chat_jid.clone();
     let list_gap = layout.conversation_gap();
@@ -201,12 +205,28 @@ pub fn render_message_list(
         .min_h_0()
         .relative()
         .overflow_hidden()
+        // The rows are looked at from out here, by where the list says it placed
+        // them. A listener on a row would have the list drop what it holds of
+        // its rows and draw them all again while it scrolls.
         .on_children_prepainted(move |_, _, cx| {
+            if media_entity.read(cx).wants_older_timeline(&media_chat, cx) {
+                let entity = media_entity.clone();
+                let jid = media_chat.clone();
+                cx.defer(move |cx| entity.update(cx, |app, cx| app.want_older_messages(&jid, cx)));
+            }
+            let pane = media_state.viewport_bounds();
+            media_entity
+                .read(cx)
+                .timeline_in_sight
+                .set(Some(gpui::Bounds::from_corners(
+                    pane.origin,
+                    pane.bottom_right() - gpui::point(gpui::Pixels::ZERO, underlap),
+                )));
             // After every layout rather than on scrolling alone: opening a
             // chat, a new message and a resized window move the foot too.
             let away = newest_row
                 .is_some_and(|row| !newest_in_view(&media_state, row, list_gap, underlap));
-            if media_entity.read(cx).away_from_latest != away {
+            if media_entity.read(cx).latest_changed(&media_chat, away) {
                 let entity = media_entity.clone();
                 let jid = media_chat.clone();
                 cx.defer(move |cx| {
@@ -221,21 +241,26 @@ pub fn render_message_list(
                 return;
             }
             let viewport = media_state.viewport_bounds();
-            let mut visible: Vec<(usize, String)> =
-                std::mem::take(&mut *painted_media.borrow_mut())
-                    .into_iter()
-                    .filter(
-                        |(_, bounds): &((usize, String), gpui::Bounds<gpui::Pixels>)| {
-                            bounds.bottom() > viewport.top()
-                                && bounds.top() < viewport.bottom()
-                                && bounds.right() > viewport.left()
-                                && bounds.left() < viewport.right()
-                        },
-                    )
-                    .map(|(id, _)| id)
-                    .collect();
+            let app = media_entity.read(cx);
+            let mut visible: Vec<(usize, String)> = media_state
+                .placed_items()
+                .into_iter()
+                .filter(|(_, row)| row.bottom() > viewport.top() && row.top() < viewport.bottom())
+                .filter_map(|(row, _)| match media_items.get(row)? {
+                    TimelineItem::Message { ix, album, .. } => Some((ix, album)),
+                    _ => None,
+                })
+                // An album names its first photo again.
+                .flat_map(|(ix, album)| std::iter::once(ix).chain(album.iter().skip(1)))
+                .filter_map(|ix| Some((*ix, media_messages.get(*ix)?)))
+                .filter(|(_, message)| app.has_deferred_media_reference(message))
+                .map(|(ix, message)| (ix, message.id.clone()))
+                .collect();
             visible.sort();
             visible.dedup();
+            if !app.visible_media_is_news(&media_chat, &visible, cx) {
+                return;
+            }
             let entity = media_entity.clone();
             let jid = media_chat.to_string();
             cx.defer(move |cx| {
@@ -259,19 +284,6 @@ pub fn render_message_list(
             // a gutter there hung the scrollbar a gutter's width inside the
             // pane, floating over the conversation rather than at its edge.
             list(state.clone(), move |ix, _window, cx| {
-                let media_ids: Vec<(usize, String)> = match items.get(ix) {
-                    Some(TimelineItem::Message { ix, album, .. }) => std::iter::once(ix)
-                        // An album names its first photo again.
-                        .chain(album.iter().skip(1))
-                        .filter_map(|ix| Some((*ix, messages.get(*ix)?)))
-                        .filter(|(_, message)| {
-                            entity.read(cx).has_deferred_media_reference(message)
-                        })
-                        .map(|(ix, message)| (ix, message.id.clone()))
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                let is_date = matches!(items.get(ix), Some(TimelineItem::DateDivider(_)));
                 let picture_place = is_group
                     .then(|| {
                         run_pictures::place_in(ix, &items, &messages, &ids, &chat_jid, &entity, cx)
@@ -281,23 +293,6 @@ pub fn render_message_list(
                     .relative()
                     .w_full()
                     .px(gutter)
-                    .when(is_date, |element| {
-                        let rows = std::rc::Rc::clone(&date_rows);
-                        element.on_children_prepainted(move |bounds, _, _| {
-                            if let Some(bounds) = bounds.first() {
-                                rows.borrow_mut().push((ix, *bounds));
-                            }
-                        })
-                    })
-                    .when(!media_ids.is_empty(), |element| {
-                        let hits = std::rc::Rc::clone(&media_hits);
-                        element.on_children_prepainted(move |bounds, _, _| {
-                            if let Some(bounds) = bounds.first() {
-                                hits.borrow_mut()
-                                    .extend(media_ids.iter().map(|id| (id.clone(), *bounds)));
-                            }
-                        })
-                    })
                     .child(render_row(
                         &items,
                         &messages,
@@ -350,61 +345,58 @@ pub fn render_message_list(
                 ),
         )
         .when(!cx.reduce_motion() && cache.items.len() > 8, |el| {
-            let top = state.logical_scroll_top().item_ix;
-            el.when_some(sticky_date(&cache, top), |el, (divider, label)| {
-                let list = state.clone();
-                // Decided after the rows are placed, because only then is it
-                // known whether the day's own heading is on screen.
-                el.child(
-                    canvas(
-                        move |bounds, window, cx| {
-                            // Opening the sticker tray shortens the viewport. At
-                            // the latest message a floating date would cover the
-                            // first readable line even without scrolling.
-                            if newest_row
-                                .is_none_or(|row| newest_in_view(&list, row, list_gap, underlap))
-                            {
-                                return None;
-                            }
-                            // The heading hands over where its pill meets the
-                            // floating one, so the two are never seen at once.
-                            let heading_shows = painted_dates
-                                .borrow()
-                                .iter()
-                                .rev()
-                                .find(|(ix, _)| *ix == divider)
-                                .is_some_and(|(_, row)| {
-                                    row.top() + metrics.space_lg() >= bounds.top()
-                                        && row.top() < list.viewport_bounds().bottom()
-                                });
-                            (!heading_shows).then(|| {
-                                let width = bounds.size.width;
-                                let mut pill = render_floating_date(label, width, metrics, cx)
-                                    .into_any_element();
-                                pill.prepaint_as_root(
-                                    bounds.origin,
-                                    size(
-                                        AvailableSpace::Definite(width),
-                                        AvailableSpace::MinContent,
-                                    ),
-                                    window,
-                                    cx,
-                                );
-                                pill
-                            })
-                        },
-                        |_, pill, window, cx| {
-                            if let Some(mut pill) = pill {
-                                pill.paint(window, cx);
-                            }
-                        },
-                    )
-                    .absolute()
-                    .top(metrics.space_sm())
-                    .left_0()
-                    .right_0(),
+            let list = state.clone();
+            let items = Arc::clone(&cache.items);
+            // Decided after the rows are placed, because only then is it known
+            // whether the day's own heading is on screen. Asking where the list
+            // is before that also has it draw every row again as it scrolls.
+            el.child(
+                canvas(
+                    move |bounds, window, cx| {
+                        // Opening the sticker tray shortens the viewport. At
+                        // the latest message a floating date would cover the
+                        // first readable line even without scrolling.
+                        if newest_row
+                            .is_none_or(|row| newest_in_view(&list, row, list_gap, underlap))
+                        {
+                            return None;
+                        }
+                        let top = list.logical_scroll_top().item_ix;
+                        let (divider, label) = sticky_date(&items, top)?;
+                        // The heading hands over where its pill meets the
+                        // floating one, so the two are never seen at once.
+                        let heading_shows = list
+                            .placed_items()
+                            .into_iter()
+                            .find(|(ix, _)| *ix == divider)
+                            .is_some_and(|(_, row)| {
+                                row.top() + metrics.space_lg() >= bounds.top()
+                                    && row.top() < list.viewport_bounds().bottom()
+                            });
+                        (!heading_shows).then(|| {
+                            let width = bounds.size.width;
+                            let mut pill =
+                                render_floating_date(label, width, metrics, cx).into_any_element();
+                            pill.prepaint_as_root(
+                                bounds.origin,
+                                size(AvailableSpace::Definite(width), AvailableSpace::MinContent),
+                                window,
+                                cx,
+                            );
+                            pill
+                        })
+                    },
+                    |_, pill, window, cx| {
+                        if let Some(mut pill) = pill {
+                            pill.paint(window, cx);
+                        }
+                    },
                 )
-            })
+                .absolute()
+                .top(metrics.space_sm())
+                .left_0()
+                .right_0(),
+            )
         })
         .into_any_element()
 }
@@ -412,12 +404,12 @@ pub fn render_message_list(
 /// The day of the row at `top`: which row is its heading, and what it says.
 ///
 /// At its end the list reports one past the last row, which is the last day.
-fn sticky_date(cache: &MessageListCache, top: usize) -> Option<(usize, String)> {
+fn sticky_date(items: &[TimelineItem], top: usize) -> Option<(usize, String)> {
     if top == 0 {
         return None;
     }
-    let shown = cache.items.len().min(top.saturating_add(1));
-    cache.items[..shown]
+    let shown = items.len().min(top.saturating_add(1));
+    items[..shown]
         .iter()
         .enumerate()
         .rev()
@@ -496,7 +488,15 @@ fn render_row(
             } else {
                 Vec::new()
             };
-            render_typing(summary, pictures, is_group, metrics, cx).into_any_element()
+            // Whether the row above is a bubble of the same person.
+            let meets_above = matches!(
+                ix.checked_sub(1).and_then(|above| items.get(above)),
+                Some(TimelineItem::Message {
+                    meets_below: true,
+                    ..
+                })
+            );
+            render_typing(summary, pictures, is_group, meets_above, metrics, cx).into_any_element()
         }
         TimelineItem::Encryption => div()
             .w_full()
@@ -571,12 +571,62 @@ fn render_row(
                     .any(|(chat, picked)| chat == chat_jid && picked == id)
             };
             let photos = || album.iter().filter_map(|ix| messages.get(*ix));
+            let is_file = |message: &velo_core::ChatMessage| {
+                message.media.as_ref().is_some_and(files::is_page)
+                    && !crate::labs::hidden_by_delete(message)
+            };
+            let pointed_out_at = |id: &str| {
+                app.pointed_out
+                    .as_ref()
+                    .filter(|(chat, pointed, _)| chat == chat_jid.as_ref() && pointed == id)
+                    .map(|(_, _, at)| *at)
+            };
+            // Each file is drawn from its own message, alone or in a block.
+            let mut file_faces = Vec::new();
+            let file_tiles: Vec<FileTile> = if is_file(msg) {
+                std::iter::once(msg)
+                    .chain(photos().skip(1))
+                    .map(|file| {
+                        let faces = app.reaction_faces(chat_jid, file);
+                        file_faces.extend(app.unasked_reactors(&faces));
+                        FileTile {
+                            page: app.page_picture(file),
+                            transfer: app.file_transfer(chat_jid, &file.id, cx),
+                            saved: app.saved_document_path(&file.id).is_some(),
+                            pinned: is_pinned(&file.id),
+                            selected: is_selected(&file.id),
+                            faces,
+                            stickers: app.reaction_sticker_images(file, cx),
+                            // A row of one is marked as a whole.
+                            pointed_out: (!album.is_empty())
+                                .then(|| pointed_out_at(&file.id))
+                                .flatten(),
+                            message: Arc::clone(file),
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let reaction_faces = app.reaction_faces(chat_jid, msg);
             let unasked = app.unasked_reactors(&reaction_faces);
+            let poll_unasked = app.poll_unasked(chat_jid, msg);
+            let mut unasked_stickers = app.unasked_reaction_stickers(msg);
+            for file in file_tiles.iter().skip(1) {
+                unasked_stickers.extend(app.unasked_reaction_stickers(&file.message));
+            }
             let props = BubbleProps {
                 // How a channel's posts come by their ids is not known.
                 sender_device: (!chat_jid.ends_with("@newsletter"))
-                    .then(|| crate::labs::sender_device_shown(msg))
+                    // Under a block of files stands what the last one says.
+                    .then(|| {
+                        let last = if file_tiles.is_empty() {
+                            None
+                        } else {
+                            photos().next_back()
+                        };
+                        crate::labs::sender_device_shown(last.unwrap_or(msg))
+                    })
                     .flatten(),
                 reaction_at: app.reaction_arrivals.start(chat_jid, message_id),
                 pinned: is_pinned(message_id),
@@ -585,7 +635,7 @@ fn render_row(
                     .link_preview
                     .as_ref()
                     .and_then(|preview| app.link_picture(preview)),
-                album: (!album.is_empty()).then(|| {
+                album: (!album.is_empty() && file_tiles.is_empty()).then(|| {
                     Album(
                         photos()
                             .map(|photo| AlbumTile {
@@ -604,6 +654,7 @@ fn render_row(
                             .collect(),
                     )
                 }),
+                files: file_tiles,
                 ids: ids.clone(),
                 text: text.clone(),
                 message: Arc::clone(msg),
@@ -619,10 +670,10 @@ fn render_row(
                     .is_some_and(|quote| quote.sender == "Me" || app.is_own_number(&quote.sender)),
                 starts_run: *starts_run,
                 picture_place,
+                in_sight: std::rc::Rc::clone(&app.timeline_in_sight),
                 meets_above: *meets_above,
                 meets_below: *meets_below,
-                video_player_state: app.video_player_state(message_id),
-                video_frame: app.video_current_frame(message_id),
+                video_poster: app.video_poster(message_id),
                 decoded_image,
                 audio,
                 playback_speed: app.playback_speed(),
@@ -636,6 +687,10 @@ fn render_row(
                 reaction_picker_full: app.reaction_picker_full(),
                 reaction_picker_query: app.reaction_picker_query().to_string(),
                 reaction_picker_search: app.reaction_picker_search(),
+                reaction_picker_stickers: app.reaction_picker_stickers(),
+                posting_blocked: app
+                    .group_members(chat_jid)
+                    .and_then(|roster| roster.posting_blocked),
                 selecting: app
                     .message_selection()
                     .first()
@@ -647,17 +702,28 @@ fn render_row(
                 },
                 is_preparing: app.is_audio_preparing(message_id),
                 reaction_faces,
+                reaction_stickers: app.reaction_sticker_images(msg, cx),
             };
 
             let bubble = render_message_bubble(props, entity.clone(), layout, cx);
-            let controls = app
-                .upload_controls(chat_jid, message_id, entity.clone(), cx)
-                .or_else(|| app.download_controls(chat_jid, message_id, entity.clone(), false, cx))
-                .or_else(|| {
-                    photos().skip(1).find_map(|photo| {
-                        app.download_controls(chat_jid, &photo.id, entity.clone(), false, cx)
+            // A file's tile shows its own transfer. Only an upload that went
+            // wrong has a line under it, to send again or to remove.
+            let controls = if is_file(msg) {
+                std::iter::once(msg)
+                    .chain(photos().skip(1))
+                    .filter(|file| app.file_transfer(chat_jid, &file.id, cx).is_none())
+                    .find_map(|file| app.upload_controls(chat_jid, &file.id, entity.clone(), cx))
+            } else {
+                app.upload_controls(chat_jid, message_id, entity.clone(), cx)
+                    .or_else(|| {
+                        app.download_controls(chat_jid, message_id, entity.clone(), false, cx)
                     })
-                });
+                    .or_else(|| {
+                        photos().skip(1).find_map(|photo| {
+                            app.download_controls(chat_jid, &photo.id, entity.clone(), false, cx)
+                        })
+                    })
+            };
             let bubble = if let Some(controls) = controls {
                 div()
                     .w_full()
@@ -667,6 +733,7 @@ fn render_row(
             } else {
                 bubble.into_any_element()
             };
+            let unasked: Vec<_> = unasked.into_iter().chain(file_faces).collect();
             if !unasked.is_empty() {
                 let entity = entity.clone();
                 // Deferred until the list releases its read of the app.
@@ -674,9 +741,26 @@ fn render_row(
                     entity.update(cx, |app, _| app.demand_people(unasked));
                 });
             }
+            if poll_unasked {
+                let entity = entity.clone();
+                let (chat, id) = (chat_jid.clone(), msg.id.clone());
+                cx.defer(move |cx| {
+                    entity.update(cx, |app, cx| app.ask_earlier_votes(&chat, &id, cx));
+                });
+            }
+            if !unasked_stickers.is_empty() {
+                let entity = entity.clone();
+                cx.defer(move |cx| {
+                    entity.update(cx, |app, cx| {
+                        app.want_reaction_stickers(unasked_stickers, cx);
+                    });
+                });
+            }
             let app = entity.read(cx);
+            let block_of_files = is_file(msg) && !album.is_empty();
             let pointed_out = app.pointed_out.as_ref().and_then(|(chat, id, at)| {
                 (chat == chat_jid.as_ref()
+                    && !block_of_files
                     && (id == message_id || photos().any(|photo| photo.id == *id)))
                 .then_some(*at)
             });
@@ -830,23 +914,30 @@ fn render_date_divider(
         )
 }
 
-/// The three dots at the foot of the timeline.
+/// The bubble at the foot of the timeline while somebody is writing: three
+/// dots, or a microphone and moving bars for a voice note.
 ///
 /// In a group it carries the avatars of whoever is typing, because "someone
-/// is typing" in a busy group is not useful on its own.
+/// is typing" in a busy group is not useful on its own. The words are not
+/// drawn beside it: a pointer or a screen reader asks for them, and the chat's
+/// header says them while this row is scrolled out of sight.
 fn render_typing(
     summary: &TypingSummary,
     pictures: Vec<Option<String>>,
     is_group: bool,
+    meets_above: bool,
     metrics: Metrics,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let typists = summary.typists.clone();
     let overflow = summary.overflow();
-    let label = crate::i18n::Language::current().typing(summary, is_group, false);
-    // A single typist in a group gets their own colour on the dots; a crowd
+    let label: SharedString = crate::i18n::Language::current()
+        .typing(summary, is_group, false)
+        .into();
+    let recording = summary.kind == ComposingKind::Audio;
+    // A single typist in a group gets their own colour on the bubble; a crowd
     // stays neutral, because no one hue would be honest.
-    let dot_colour = if is_group && summary.total == 1 {
+    let ink = if is_group && summary.total == 1 {
         // Keyed on the JID, like every other colour derived from an identity:
         // a contact known by a push name in one place and a number in another
         // has to come out the same colour in both.
@@ -855,14 +946,18 @@ fn render_typing(
     } else {
         cx.theme().muted_foreground
     };
-    let subtle = parts::subtle(cx);
+    let still = cx.reduce_motion() || !crate::motion::continuous(crate::motion::level());
 
-    div()
-        .w_full()
+    let row = div()
+        .id("typing-row")
         .flex()
         .items_end()
         .gap(metrics.space_md())
-        .py(metrics.space_sm())
+        .role(gpui::Role::Image)
+        .aria_label(label.clone())
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+        })
         .when(is_group, |el| {
             el.child(
                 div()
@@ -871,9 +966,19 @@ fn render_typing(
                     .flex_shrink_0()
                     .children(typists.iter().enumerate().map(|(ix, typist)| {
                         div()
+                            .debug_selector(move || format!("typing-picture-{ix}"))
                             // Overlapped on purpose: a stack reads as "these
                             // people", where a row reads as a list.
-                            .when(ix > 0, |el| el.ml(-metrics.space_lg()))
+                            .when(ix > 0, |el| {
+                                el.relative().ml(-metrics.space_lg()).child(
+                                    // A ring around the one in front.
+                                    div()
+                                        .absolute()
+                                        .inset(-metrics.space_xxs())
+                                        .rounded_full()
+                                        .bg(cx.theme().background),
+                                )
+                            })
                             .child(
                                 Avatar::new(
                                     typist.jid.clone(),
@@ -906,61 +1011,114 @@ fn render_typing(
         })
         .child(
             div()
-                .flex()
-                .flex_col()
-                .gap(metrics.space_xs())
-                .when(is_group, |el| {
-                    el.child(
-                        div()
-                            .font_features(crate::components::parts::tabular())
-                            .text_size(metrics.text_micro())
-                            .text_color(subtle)
-                            .when(
-                                liquid_glass::clear(cx) || cx.product().wallpaper.image().is_some(),
-                                |el| {
-                                    el.bg(cx.theme().secondary)
-                                        .rounded(metrics.radius_md())
-                                        .px(metrics.space_sm())
-                                },
-                            )
-                            .child(label),
-                    )
+                .debug_selector(|| "typing-bubble".into())
+                .px(metrics.bubble_padding_x())
+                .py(metrics.bubble_padding_y())
+                .map(|el| {
+                    let corners = bubble_corners(false, !meets_above, true, metrics);
+                    let received = cx.product().hsla(cx.product().palette.message_received);
+                    style_bubble_surface(rounded_corners(el, corners), received, false, false, cx)
                 })
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(metrics.space_xs())
-                        .px(metrics.bubble_padding_x())
-                        .py(metrics.bubble_padding_y())
-                        .rounded(metrics.radius_lg())
-                        .rounded_bl(metrics.radius_bubble_tail())
-                        .bg(cx.product().hsla(cx.product().palette.message_received))
-                        .children((0..3).map(move |i| {
-                            use gpui::AnimationExt as _;
-                            let dot = div().size(metrics.space_sm()).rounded_full().bg(dot_colour);
-                            if cx.reduce_motion()
-                                || !crate::motion::continuous(crate::motion::level())
-                            {
-                                return dot.into_any_element();
+                        // A line of a message, which is what it turns into.
+                        .h((metrics.text_message() * MESSAGE_LEADING).round())
+                        .map(|el| {
+                            if recording {
+                                el.gap(metrics.space_md())
+                                    .child(
+                                        gpui_component::Icon::from(ProductIcon::Mic)
+                                            .size(metrics.icon_small())
+                                            .text_color(ink),
+                                    )
+                                    .child(recording_bars(ink, still, metrics))
+                            } else {
+                                el.child(typing_dots(ink, still, metrics))
                             }
-                            dot.relative()
-                                .with_animation(
-                                    ("typing-wave", i as usize),
-                                    gpui::Animation::new(std::time::Duration::from_millis(1050))
-                                        .repeat_synced()
-                                        .with_max_fps(30.),
-                                    move |dot, t| {
-                                        let lift = ((t - i as f32 * 0.14) * std::f32::consts::TAU)
-                                            .sin()
-                                            .max(0.);
-                                        dot.top(-metrics.space_xs() * lift)
-                                            .opacity(0.58 + 0.42 * lift)
-                                    },
-                                )
-                                .into_any_element()
-                        })),
+                        }),
                 ),
+        );
+    // The row is as wide as the timeline, what answers the pointer is not.
+    div()
+        .w_full()
+        .flex()
+        .pt(if meets_above {
+            metrics.bubble_gap_grouped()
+        } else {
+            metrics.bubble_gap_authored()
+        })
+        .child(row)
+}
+
+/// One turn of the dots and of the bars.
+const TYPING_TURN: std::time::Duration = std::time::Duration::from_millis(1200);
+
+fn typing_turn() -> gpui::Animation {
+    gpui::Animation::new(TYPING_TURN)
+        .repeat_synced()
+        .with_max_fps(30.)
+}
+
+fn typing_dots(ink: gpui::Hsla, still: bool, metrics: Metrics) -> impl IntoElement + use<> {
+    use gpui::AnimationExt as _;
+    div()
+        .flex()
+        .items_center()
+        .gap(metrics.space_xs() * 1.25)
+        .children((0..3).map(move |i| {
+            let dot = div().size(metrics.space_sm()).rounded_full().bg(ink);
+            if still {
+                return dot.into_any_element();
+            }
+            dot.relative()
+                .with_animation(("typing-wave", i as usize), typing_turn(), move |dot, t| {
+                    let lift = ((t - i as f32 * 0.12) * std::f32::consts::TAU)
+                        .sin()
+                        .max(0.);
+                    dot.top(-metrics.space_xs() * lift)
+                        .opacity(0.58 + 0.42 * lift)
+                })
+                .into_any_element()
+        }))
+}
+
+/// How tall each bar gets, and where in the turn it starts.
+const RECORDING_BARS: [(f32, f32); 7] = [
+    (0.6, 0.08),
+    (1.0, 0.52),
+    (0.45, 0.25),
+    (0.9, 0.71),
+    (0.55, 0.38),
+    (0.95, 0.83),
+    (0.4, 0.17),
+];
+
+fn recording_bars(ink: gpui::Hsla, still: bool, metrics: Metrics) -> impl IntoElement + use<> {
+    use gpui::AnimationExt as _;
+    let tallest = metrics.icon_small() * 1.25;
+    let width = metrics.space_xxs() * 1.5;
+    div()
+        .flex()
+        .items_center()
+        .h(tallest)
+        .gap(metrics.space_xxs() * 1.5)
+        .children(
+            RECORDING_BARS
+                .into_iter()
+                .enumerate()
+                .map(move |(i, (peak, start))| {
+                    let bar = div().w(width).rounded_full().bg(ink);
+                    if still {
+                        return bar.h(tallest * peak).into_any_element();
+                    }
+                    bar.with_animation(("recording-bar", i), typing_turn(), move |bar, t| {
+                        let swell = 0.5 - 0.5 * ((t + start) * std::f32::consts::TAU).cos();
+                        bar.h(tallest * (0.25 + (peak - 0.25) * swell))
+                    })
+                    .into_any_element()
+                }),
         )
 }
 
@@ -983,7 +1141,7 @@ mod tests {
         };
         // The encryption notice, then a heading and a message for each day.
         let cache = MessageListCache::new(&[on(13), on(14)], false, None);
-        let heading = |top| sticky_date(&cache, top).map(|(ix, _)| ix);
+        let heading = |top| sticky_date(&cache.items, top).map(|(ix, _)| ix);
         assert_eq!(heading(0), None);
         assert_eq!(heading(1), Some(1));
         assert_eq!(heading(2), Some(1));

@@ -29,9 +29,24 @@ use filters::render_filters;
 
 const CHAT_LIST_CONTEXT: &str = "ChatList";
 
+/// What the virtual list of chats updates to have its rows built.
+///
+/// It updates the view it is given on every frame. Were that the app, each
+/// frame would change what the rows of the conversation beside it were built
+/// from, and scrolling the conversation would build them all again.
+pub struct ChatListRows;
+
+impl gpui::Render for ChatListRows {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
 /// Everything the sidebar draws, gathered by the caller so this stays a pure
 /// function of one frame's state.
 pub struct ChatListProps<'a> {
+    pub rows: Entity<ChatListRows>,
+    pub wrapped_year: Option<i32>,
     pub cache: ChatListCache,
     pub destination: Destination,
     pub loading: bool,
@@ -133,6 +148,9 @@ pub fn render_chat_list(
                 .cloned()
                 .map(|input| render_search(input, metrics, cx)),
         )
+        .when_some(props.wrapped_year, |el, year| {
+            el.child(crate::app::wrapped::banner(year, entity.clone()))
+        })
         .when(props.destination == Destination::Channels, |el| {
             el.children(props.channel_follow.cloned().map(|input| {
                 let follow = entity.clone();
@@ -333,19 +351,32 @@ fn render_rows(
         if rows.is_empty() {
             el.child(render_empty(props, entity, metrics, cx))
         } else {
-            let entity_for_rows = entity.clone();
             el.child(
-                v_virtual_list(entity, "chat-list", item_sizes, {
-                    move |view, visible_range, _scroll_handle, cx| {
+                v_virtual_list(props.rows.clone(), "chat-list", item_sizes, {
+                    move |_, visible_range, _scroll_handle, cx| {
                         // The reader is near the end of what has been loaded,
                         // so there had better be more behind it. Asked from
                         // here because this closure is the one place that
                         // knows which rows are on screen; asking twice for the
                         // same page is what the paging state prevents.
-                        if crate::app::nearing_end(visible_range.end, rows.len()) {
-                            view.want_more_chats(cx);
+                        if crate::app::nearing_end(visible_range.end, rows.len())
+                            && entity.read(cx).has_more_chats(cx)
+                        {
+                            entity.update(cx, |app, cx| app.want_more_chats(cx));
                         }
-                        view.demand_avatars_for_visible_range(&rows, visible_range.clone(), cx);
+                        // The list first has its first row built to measure it,
+                        // which is not a look at the top of the list.
+                        let measuring = visible_range == (0..1) && rows.len() > 1;
+                        if !measuring && entity.read(cx).demands_new_avatars(&rows, &visible_range)
+                        {
+                            entity.update(cx, |app, cx| {
+                                app.demand_avatars_for_visible_range(
+                                    &rows,
+                                    visible_range.clone(),
+                                    cx,
+                                )
+                            });
+                        }
                         visible_range
                             .map(|ix| {
                                 let row = rows[ix].clone();
@@ -356,7 +387,7 @@ fn render_rows(
                                     .child(render_chat_item(
                                         row,
                                         is_selected,
-                                        entity_for_rows.clone(),
+                                        entity.clone(),
                                         layout,
                                         media.clone(),
                                         cx,

@@ -22,7 +22,6 @@ use crate::components::parts;
 use crate::responsive::ResponsiveLayout;
 use crate::theme::ActiveProductTheme as _;
 use crate::utils::{mime_to_image_format, scale_media_dimensions};
-use crate::video::VideoPlayerState;
 use velo_core::{DownloadableMedia, MediaType};
 
 /// What a media bubble needs from the app, read out before the row is built.
@@ -32,15 +31,13 @@ use velo_core::{DownloadableMedia, MediaType};
 /// instead.
 pub(super) struct MediaProps {
     pub chat_jid: SharedString,
-    pub video_player_state: Option<VideoPlayerState>,
-    pub video_frame: Option<Arc<RenderImage>>,
+    pub video_poster: Option<Arc<RenderImage>>,
     pub decoded_image: Option<RetainedImage>,
     pub audio: Option<super::AudioProgress>,
     pub playback_speed: f32,
     pub listened: Option<&'static str>,
     pub is_downloading: bool,
     pub is_preparing: bool,
-    pub saved_document_path: Option<std::path::PathBuf>,
     pub sticker_size: f32,
     /// The box of a photo or video, from [`picture_size`]. Unused by the rest.
     pub picture_size: (f32, f32),
@@ -171,15 +168,13 @@ pub(super) fn render_media_content(
     }
     let MediaProps {
         chat_jid,
-        video_player_state,
-        video_frame,
+        video_poster,
         decoded_image,
         audio,
         playback_speed,
         listened,
         is_downloading,
         is_preparing,
-        saved_document_path,
         sticker_size,
         picture_size: (picture_w, picture_h),
         picture_corners,
@@ -458,8 +453,7 @@ pub(super) fn render_media_content(
             message_id,
             entity,
             VideoProps {
-                state: video_player_state,
-                frame: video_frame,
+                frame: video_poster,
                 poster: decoded_image,
                 size: (picture_w, picture_h),
             },
@@ -479,34 +473,26 @@ pub(super) fn render_media_content(
             cx,
         )),
         MediaType::Document => {
-            let audio_controls = media_content.is_audio_attachment().then(|| {
-                super::audio::render_audio_player(
-                    media_content.clone(),
-                    message_id.clone(),
-                    None,
-                    is_playing,
-                    audio,
-                    playback_speed,
-                    is_downloading,
-                    is_preparing,
-                    entity.clone(),
-                    cx,
-                )
-            });
+            // Drawn by [`super::files`] unless it is a sound.
+            let name = render_sound_name(&media_content, cx);
             el.child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(cx.product().metrics.space_sm())
-                    .child(render_document_placeholder(
+                    .child(name)
+                    .child(super::audio::render_audio_player(
                         media_content,
                         message_id,
-                        entity,
+                        None,
+                        is_playing,
+                        audio,
+                        playback_speed,
                         is_downloading,
-                        saved_document_path,
+                        is_preparing,
+                        entity,
                         cx,
-                    ))
-                    .children(audio_controls),
+                    )),
             )
         }
     }
@@ -643,30 +629,6 @@ fn render_media_placeholder(
         )
 }
 
-/// One decoded video frame, filling the player's box.
-fn render_video_frame(
-    frame: Arc<RenderImage>,
-    width: f32,
-    height: f32,
-    fit: ObjectFit,
-    corners: Corners<gpui::Pixels>,
-    message_id: &str,
-) -> gpui::AnyElement {
-    div()
-        .w_full()
-        .h_full()
-        .child(
-            fill_picture(
-                img(crate::video::video_image(frame)),
-                (width, height),
-                corners,
-                message_id,
-            )
-            .object_fit(fit),
-        )
-        .into_any_element()
-}
-
 /// The format this row's `data` decodes as, when those bytes are a picture.
 ///
 /// Two layers, each answering its own half: `has_still_image` is the data
@@ -800,224 +762,41 @@ fn render_image_from_bytes(
         .h(px(height))
         .object_fit(gpui::ObjectFit::Contain)
 }
-/// A document: what it is, what it weighs, and how to keep it.
-///
-/// The old row was a 200x50 grey box carrying a file name. A document is
-/// chosen from a list by its extension and its size as much as its name, so
-/// all three are on the card.
-fn render_document_placeholder(
-    media_content: velo_core::MediaContent,
-    message_id: String,
-    entity: Entity<WhatsAppApp>,
-    is_downloading: bool,
-    saved_document_path: Option<std::path::PathBuf>,
-    cx: &App,
-) -> impl IntoElement + use<> {
+/// What a sound sent as a file is called and how large it is, over its player.
+/// What else can be done with the file is in the right-click menu.
+fn render_sound_name(media: &velo_core::MediaContent, cx: &App) -> impl IntoElement + use<> {
     let metrics = cx.product().metrics;
-    let name = media_content
+    let name = media
         .file_name
         .clone()
         .unwrap_or_else(|| crate::tr!(Document).to_string());
-    let extension = extension_of(&name);
-    let pdf = pdf_document(&name, &media_content.mime_type)
-        || media_content
-            .downloadable
-            .as_ref()
-            .is_some_and(|dl| pdf_document("", &dl.mime_type));
-    let size = media_content
+    let size = media
         .downloadable
         .as_ref()
-        .and_then(|dl| format_bytes(dl.file_length));
-    let detail = match (&extension, &size) {
-        (Some(ext), Some(size)) => format!("{ext} · {size}"),
-        (Some(ext), None) => ext.clone(),
-        (None, Some(size)) => size.clone(),
-        (None, None) => crate::tr!(Document).to_string(),
-    };
-
-    let row = div()
-        .flex()
-        .items_center()
-        .gap(metrics.space_lg())
-        .p(metrics.space_md())
-        .rounded(metrics.radius_md())
-        .glass_card(cx.theme().secondary, cx)
-        .border_1()
-        .border_color(cx.theme().border)
-        .child({
-            // The extension on a tile in its family's colour, the way a
-            // file manager — and every desktop messenger — shows a document.
-            let label =
-                crate::components::file_badge::extension_label(&name, &media_content.mime_type);
-            crate::components::file_badge::file_badge(
-                crate::components::file_badge::FileKind::Document,
-                label.as_deref(),
-                metrics.avatar_header(),
-                cx,
-            )
-        })
+        .and_then(|file| format_bytes(file.file_length));
+    parts::detail_stack()
         .child(
-            parts::detail_stack()
-                .child(
-                    parts::one_line()
-                        .text_size(metrics.text_secondary())
-                        .text_color(cx.theme().foreground)
-                        .child(name.clone()),
-                )
-                .child(
-                    div()
-                        .font_features(crate::components::parts::tabular())
-                        .text_size(metrics.text_micro())
-                        .text_color(parts::subtle(cx))
-                        .child(detail),
-                ),
-        );
-
-    // Doc bytes are never cached for rendering; with download metadata the
-    // card downloads the file into Velo's download cache, opens it from
-    // there, and copies it out with "Save as…".
-    match media_content.downloadable {
-        Some(dl) => {
-            let file_name = media_content
-                .file_name
-                .unwrap_or_else(|| "document".to_string());
-            let save_entity = entity.clone();
-            let save_id = message_id.clone();
-            let desktop = crate::platform::download::SUPPORTS_SAVED_FILE_ACTIONS;
-            let cached = desktop && saved_document_path.is_some();
-            let details = row;
-            let mut row = div().w_full().flex().justify_end().gap(metrics.space_xs());
-            if !cached && !(desktop && pdf) {
-                row = row.child(
-                    parts::icon_button(
-                        SharedString::from(format!("save-{message_id}")),
-                        Icon::new(if desktop {
-                            IconName::HardDrive
-                        } else {
-                            IconName::ArrowDown
-                        })
-                        .size(metrics.icon_small()),
-                        if desktop {
-                            crate::tr!(KeepInVelo)
-                        } else {
-                            crate::tr!(SaveToDownloads)
-                        },
-                        metrics.icon_button(),
-                    )
-                    .disabled(is_downloading)
-                    .when(!is_downloading, |button| button.cursor_pointer())
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        save_entity.update(cx, |app, cx| {
-                            app.download_document(
-                                save_id.clone(),
-                                file_name.clone(),
-                                dl.clone(),
-                                cx,
-                            )
-                        });
-                    }),
-                );
-            }
-            if desktop {
-                type FileAction = fn(&mut WhatsAppApp, &str, &mut gpui::Context<WhatsAppApp>);
-                let action = |prefix: &str, icon: Icon, label: &'static str, run: FileAction| {
-                    let target = entity.clone();
-                    let id = message_id.clone();
-                    parts::icon_button(
-                        SharedString::from(format!("{prefix}-{id}")),
-                        icon.size(metrics.icon_small()),
-                        label,
-                        metrics.icon_button(),
-                    )
-                    .disabled(is_downloading)
-                    .when(!is_downloading, |button| button.cursor_pointer())
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        target.update(cx, |app, cx| run(app, &id, cx));
-                    })
-                };
-                row = row.child(action(
-                    "copy-file",
-                    Icon::new(IconName::Copy),
-                    crate::tr!(Copy),
-                    WhatsAppApp::copy_current_message,
-                ));
-                if pdf {
-                    row = row.child(action(
-                        "open-pdf",
-                        Icon::new(IconName::ArrowRight),
-                        crate::tr!(Open),
-                        WhatsAppApp::preview_pdf,
-                    ));
-                } else if cached {
-                    row = row.child(action(
-                        "open",
-                        Icon::new(IconName::ArrowRight),
-                        crate::tr!(Open),
-                        WhatsAppApp::open_saved_document,
-                    ));
-                }
-                row = row
-                    .child(action(
-                        "download",
-                        Icon::new(crate::components::ProductIcon::Download),
-                        crate::tr!(DownloadToFolder),
-                        WhatsAppApp::download_media,
-                    ))
-                    .child(action(
-                        "save-as",
-                        Icon::new(IconName::Folder),
-                        crate::tr!(SaveAs),
-                        WhatsAppApp::save_media_as,
-                    ));
-            }
+            parts::one_line()
+                .text_size(metrics.text_secondary())
+                .text_color(cx.theme().foreground)
+                .child(name),
+        )
+        .children(size.map(|size| {
             div()
-                .flex()
-                .flex_col()
-                .gap(metrics.space_xs())
-                .child(details)
-                .child(row)
-                .into_any_element()
-        }
-        None if crate::platform::download::SUPPORTS_SAVED_FILE_ACTIONS
-            && (saved_document_path.is_some()
-                || (!media_content.data_is_preview && !media_content.data.is_empty())) =>
-        {
-            row.when(pdf, |row| {
-                let app = entity.clone();
-                let id = message_id.clone();
-                row.child(
-                    parts::icon_button(
-                        SharedString::from(format!("open-pdf-{id}")),
-                        Icon::new(IconName::ArrowRight).size(metrics.icon_small()),
-                        crate::tr!(Open),
-                        metrics.icon_button(),
-                    )
-                    .disabled(is_downloading)
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        app.update(cx, |app, cx| app.preview_pdf(&id, cx));
-                    }),
-                )
-            })
-            .child(
-                parts::icon_button(
-                    SharedString::from(format!("copy-file-{message_id}")),
-                    Icon::new(IconName::Copy).size(metrics.icon_small()),
-                    crate::tr!(Copy),
-                    metrics.icon_button(),
-                )
-                .disabled(is_downloading)
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    entity.update(cx, |app, cx| app.copy_current_message(&message_id, cx));
-                }),
-            )
-            .into_any_element()
-        }
-        None => row.into_any_element(),
-    }
+                .font_features(parts::tabular())
+                .text_size(metrics.text_micro())
+                .text_color(parts::subtle(cx))
+                .child(size)
+        }))
+}
+
+/// Whether a document is a PDF, by its name or by what the sender called it.
+pub(crate) fn is_pdf(media: &velo_core::MediaContent) -> bool {
+    pdf_document(media.file_name.as_deref().unwrap_or(""), &media.mime_type)
+        || media
+            .downloadable
+            .as_ref()
+            .is_some_and(|file| pdf_document("", &file.mime_type))
 }
 
 fn pdf_document(name: &str, mime: &str) -> bool {
@@ -1037,22 +816,11 @@ fn pdf_preview_detects_mime_or_final_extension() {
     assert!(!pdf_document("invoice", "application/pdfx"));
 }
 
-/// The uppercase extension, when the name has a short, plausible one.
-///
-/// Guards against a name whose "extension" is really part of the title
-/// (`Report v1.2 final`), which would otherwise fill the tile with noise.
-fn extension_of(name: &str) -> Option<String> {
-    let ext = name.rsplit_once('.')?.1;
-    let plausible =
-        !ext.is_empty() && ext.len() <= 4 && ext.chars().all(|c| c.is_ascii_alphanumeric());
-    plausible.then(|| ext.to_ascii_uppercase())
-}
-
 /// A file size a person can act on.
 ///
 /// `None` when the sender did not say, which is different from zero: a
 /// document of unknown size still downloads, it just cannot promise a cost.
-fn format_bytes(bytes: u64) -> Option<String> {
+pub(crate) fn format_bytes(bytes: u64) -> Option<String> {
     if bytes == 0 {
         return None;
     }
@@ -1071,13 +839,12 @@ fn format_bytes(bytes: u64) -> Option<String> {
     })
 }
 
-/// What a video row draws besides the media itself.
+/// The picture of a video bubble.
 ///
-/// Together because they are one answer: which of the three is drawn depends
-/// on the other two, and a fourth loose argument beside them is how this grew
-/// past what anyone reads at a call site.
+/// Together because they are one answer: which of the two is drawn depends on
+/// the other.
 struct VideoProps {
-    state: Option<VideoPlayerState>,
+    /// The first picture of a video that has been played.
     frame: Option<Arc<RenderImage>>,
     /// Decoded once by the app. See `MediaProps`.
     poster: Option<RetainedImage>,
@@ -1085,6 +852,11 @@ struct VideoProps {
     size: (f32, f32),
 }
 
+/// A video in the conversation: its picture and a play button.
+///
+/// It opens in the viewer and plays there, the way a photo opens. Playing in
+/// the bubble as well would be a second player to hand over to the first, in
+/// a box too small to watch.
 fn render_video_player(
     media_content: velo_core::MediaContent,
     message_id: String,
@@ -1094,102 +866,77 @@ fn render_video_player(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let VideoProps {
-        state: video_player_state,
-        frame: video_frame,
+        frame,
         poster,
         size: (display_w, display_h),
     } = video;
-    // Without its size the box is a guess, and filling a guess could cut away
-    // most of a clip while it plays.
-    let frame_fit = if media_content.width.is_some() && media_content.height.is_some() {
-        ObjectFit::Cover
-    } else {
-        ObjectFit::Contain
-    };
-
-    let button_id: SharedString = format!("video-{}", message_id).into();
-    let state = video_player_state.unwrap_or(VideoPlayerState::Idle);
-    let downloadable = media_content.downloadable.clone();
+    let button_id: SharedString = format!("video-{message_id}").into();
     let can_download = media_content.can_download();
     let can_play = can_download || (!media_content.data_is_preview && media_content.has_data());
     let pending = media_content.data_is_preview && can_download;
-    let is_playing = state.is_playing();
-    let is_paused = state.is_paused();
-    let is_loading = state.is_loading();
-    let is_error = state.is_error();
     let scrim = parts::scrim(cx);
-    let on_scrim = parts::on_scrim(cx);
     let metrics = cx.product().metrics;
+    let open = {
+        let id = message_id.clone();
+        move |window: &mut gpui::Window, cx: &mut App| {
+            cx.stop_propagation();
+            entity.update(cx, |app, cx| app.open_media_viewer(&id, window, cx));
+        }
+    };
+    let press = open.clone();
+
+    // A video carries its thumbnail only until its own file arrives:
+    // `adopt_full_bytes` then puts the MP4 in `data`, and the first picture
+    // decoded from it is the only one left to draw.
+    let picture = if let Some(cached) = poster {
+        // Decoded once. Rebuilding it from the bytes clones the whole buffer
+        // and hashes every byte of it to name the image, per repaint.
+        Some(img(if pending {
+            cached.preview_source(true)
+        } else {
+            cached.tile_source(false)
+        }))
+    } else if let Some(format) = still_image_format(&media_content) {
+        Some(render_image_from_bytes(
+            media_content.data,
+            format,
+            display_w,
+            display_h,
+            pending,
+        ))
+    } else {
+        frame.map(|frame| img(crate::video::video_image(frame)))
+    };
 
     rounded_corners(div(), corners)
+        .id(SharedString::from(format!("video-open-{message_id}")))
+        .debug_selector({
+            let id = message_id.clone();
+            move || format!("video-open-{id}")
+        })
         .relative()
         .w(px(display_w))
         .h(px(display_h))
         .overflow_hidden()
-        .child(
-            // Frame is a pre-decoded RGBA `RenderImage`; render with the
-            // standard `img()` element. GPU-side YUV surfaces (the old
-            // `surface()` path) are macOS-only upstream.
-            //
-            // The poster sits between the two frame arms rather than after
-            // them, because a video carries its poster only until its own
-            // file arrives: `adopt_full_bytes` then puts the MP4 in `data`,
-            // and a decoded frame is the only picture left to draw.
-            if let Some(frame) = video_frame.clone().filter(|_| is_playing || is_paused) {
-                render_video_frame(frame, display_w, display_h, frame_fit, corners, &message_id)
-            } else if let Some(cached) = poster {
-                // The poster, decoded once. Rebuilding it from the bytes
-                // clones the whole buffer and hashes every byte of it to name
-                // the image, per repaint.
-                div()
-                    .w_full()
-                    .h_full()
-                    .child(fill_picture(
-                        img(if pending {
-                            cached.preview_source(true)
-                        } else {
-                            cached.tile_source(false)
-                        }),
-                        (display_w, display_h),
-                        corners,
-                        &message_id,
-                    ))
-                    .into_any_element()
-            } else if let Some(format) = still_image_format(&media_content) {
-                div()
-                    .w_full()
-                    .h_full()
-                    .child(fill_picture(
-                        render_image_from_bytes(
-                            media_content.data,
-                            format,
-                            display_w,
-                            display_h,
-                            pending,
-                        ),
-                        (display_w, display_h),
-                        corners,
-                        &message_id,
-                    ))
-                    .into_any_element()
-            } else if let Some(frame) = video_frame {
-                render_video_frame(frame, display_w, display_h, frame_fit, corners, &message_id)
-            } else {
-                rounded_corners(div(), corners)
-                    .w_full()
-                    .h_full()
-                    .bg(cx.theme().list_active)
-                    .flex()
-                    .justify_center()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(crate::tr!(VideoText)),
-                    )
-                    .into_any_element()
-            },
-        )
+        .when(can_play, |el| {
+            el.cursor_pointer()
+                .on_click(move |_, window, cx| open(window, cx))
+        })
+        .child(match picture {
+            Some(picture) => div()
+                .size_full()
+                .child(fill_picture(
+                    picture,
+                    (display_w, display_h),
+                    corners,
+                    &message_id,
+                ))
+                .into_any_element(),
+            None => rounded_corners(div(), corners)
+                .size_full()
+                .bg(cx.theme().list_active)
+                .into_any_element(),
+        })
         .child(
             // Rounded like the picture: a clip is a rectangle, so a square
             // wash would show in the corners.
@@ -1201,74 +948,9 @@ fn render_video_player(
                 .items_center()
                 // The viewer's pair of tokens, not the theme's inks: this is
                 // a dark wash over a picture, so what goes on it is the ink
-                // for a scrim in *either* preset. Drawn with `foreground` it
-                // was near-black on near-black the moment the light preset
-                // existed — and the wash itself was a literal colour, which
-                // is the same mistake one layer down.
+                // for a scrim in *either* preset.
                 .bg(scrim.opacity(0.4))
-                .when(is_playing, |el| el.bg(scrim.opacity(0.)))
-                .child(if is_loading {
-                    div()
-                        .size(metrics.media_control())
-                        .rounded_full()
-                        .bg(scrim.opacity(0.55))
-                        .flex()
-                        .justify_center()
-                        .items_center()
-                        .child(
-                            if cx.reduce_motion()
-                                || !crate::motion::continuous(crate::motion::level())
-                            {
-                                Icon::new(IconName::LoaderCircle)
-                                    .size(metrics.icon())
-                                    .text_color(on_scrim)
-                                    .into_any_element()
-                            } else {
-                                gpui_component::spinner::Spinner::new()
-                                    .color(on_scrim)
-                                    .into_any_element()
-                            },
-                        )
-                        .into_any_element()
-                } else if is_error {
-                    // toggle_video's Error arm restarts the download; without
-                    // a handler a transient failure left the video stuck.
-                    //
-                    // A `Button`, like the play and pause it stands in for:
-                    // this is a command rather than a surface, and drawn as a
-                    // `div` there was no way to reach a failed video from the
-                    // keyboard at all.
-                    div()
-                        .size(metrics.media_control())
-                        .rounded_full()
-                        .bg(cx.theme().danger.opacity(0.65))
-                        .flex()
-                        .justify_center()
-                        .items_center()
-                        .child(
-                            Button::new(button_id)
-                                .icon(
-                                    Icon::new(IconName::Redo)
-                                        .text_color(on_scrim)
-                                        .size(metrics.icon_media()),
-                                )
-                                .ghost()
-                                .disabled(!can_play)
-                                .when(can_play, |button| button.cursor_pointer())
-                                .on_click({
-                                    let downloadable = downloadable.clone();
-                                    move |_, _window, cx| {
-                                        cx.stop_propagation();
-                                        let msg_id = message_id.clone();
-                                        let downloadable = downloadable.clone();
-                                        entity.update(cx, |app, cx| {
-                                            app.toggle_video(msg_id, downloadable, cx);
-                                        });
-                                    }
-                                }),
-                        )
-                        .into_any_element()
-                } else if !is_playing {
+                .child(
                     div()
                         .size(metrics.media_control())
                         .rounded_full()
@@ -1278,58 +960,20 @@ fn render_video_player(
                                 // A child, because a `Button` resizes its icon
                                 // to its own size step.
                                 .child(
-                                    Icon::default()
-                                        .path("icons/play.svg")
-                                        .text_color(on_scrim)
+                                    Icon::new(crate::components::ProductIcon::Play)
+                                        .text_color(parts::on_scrim(cx))
                                         .size(metrics.icon_media_large()),
                                 )
                                 .ghost()
                                 .size_full()
                                 .p_0()
                                 .rounded_full()
+                                .accessibility_label(crate::tr!(Play))
                                 .disabled(!can_play)
                                 .when(can_play, |button| button.cursor_pointer())
-                                .on_click({
-                                    let downloadable = downloadable.clone();
-                                    move |_, _window, cx| {
-                                        cx.stop_propagation();
-                                        let msg_id = message_id.clone();
-                                        let downloadable = downloadable.clone();
-                                        entity.update(cx, |app, cx| {
-                                            app.toggle_video(msg_id, downloadable, cx);
-                                        });
-                                    }
-                                }),
-                        )
-                        .into_any_element()
-                } else {
-                    Button::new(button_id)
-                        .icon(
-                            Icon::default()
-                                .path("icons/pause.svg")
-                                // The same ink as the controls it replaces:
-                                // this one sits over a *playing* frame rather
-                                // than the wash, which is exactly when a
-                                // fixed white is a guess about someone else's
-                                // video.
-                                .text_color(on_scrim.opacity(0.6))
-                                .size(metrics.icon_media_playing()),
-                        )
-                        .ghost()
-                        .cursor_pointer()
-                        .on_click({
-                            let downloadable = downloadable.clone();
-                            move |_, _window, cx| {
-                                cx.stop_propagation();
-                                let msg_id = message_id.clone();
-                                let downloadable = downloadable.clone();
-                                entity.update(cx, |app, cx| {
-                                    app.toggle_video(msg_id, downloadable, cx);
-                                });
-                            }
-                        })
-                        .into_any_element()
-                }),
+                                .on_click(move |_, window, cx| press(window, cx)),
+                        ),
+                ),
         )
 }
 
@@ -1341,7 +985,7 @@ mod tests {
     use gpui::{InteractiveElement as _, Styled as _};
     use velo_core::MediaContent;
 
-    use super::{StickerRenderKind, extension_of, format_bytes, sticker_render_kind};
+    use super::{StickerRenderKind, format_bytes, sticker_render_kind};
 
     fn webp_sticker(is_animated: bool) -> MediaContent {
         let mut bytes = Vec::new();
@@ -1428,15 +1072,13 @@ mod tests {
                         self.app.clone(),
                         super::MediaProps {
                             chat_jid: "synthetic-sticker-chat@chat.invalid".into(),
-                            video_player_state: None,
-                            video_frame: None,
+                            video_poster: None,
                             decoded_image: self.cached.clone(),
                             audio: None,
                             playback_speed: 1.0,
                             listened: None,
                             is_downloading: self.downloading,
                             is_preparing: false,
-                            saved_document_path: None,
                             sticker_size: self.canvas,
                             picture_size: (0.0, 0.0),
                             picture_corners: Default::default(),
@@ -1754,21 +1396,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_real_extension_becomes_the_tile_label() {
-        assert_eq!(extension_of("contrato.pdf").as_deref(), Some("PDF"));
-        assert_eq!(extension_of("planilha.XLSX").as_deref(), Some("XLSX"));
-    }
-
-    #[test]
-    fn a_dot_in_the_title_is_not_an_extension() {
-        // Otherwise the tile fills with "2 FINAL" instead of a document icon.
-        assert_eq!(extension_of("Report v1.2 final"), None);
-        assert_eq!(extension_of("backup.tar.gzipped"), None);
-        assert_eq!(extension_of("no-dot-at-all"), None);
-        assert_eq!(extension_of("trailing."), None);
     }
 
     #[test]

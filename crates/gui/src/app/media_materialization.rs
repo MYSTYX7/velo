@@ -36,6 +36,15 @@ struct Target {
 impl Target {
     fn reference(message: &ChatMessage) -> Option<(&String, bool)> {
         let media = message.media.as_ref()?;
+        // A document's page picture comes first: it is small, and it is what
+        // the tile shows.
+        if media.media_type == velo_core::MediaType::Document
+            && media.page_picture.is_none()
+            && !crate::labs::hidden_by_delete(message)
+            && let Some(key) = &media.preview_cache_key
+        {
+            return Some((key, true));
+        }
         if crate::labs::hidden_by_delete(message)
             || (!media.data.is_empty() && !media.data_is_preview)
         {
@@ -46,7 +55,8 @@ impl Target {
             .as_ref()
             .map(|key| (key, false))
             .or_else(|| {
-                media.data.is_empty().then_some(())?;
+                (media.data.is_empty() && media.media_type != velo_core::MediaType::Document)
+                    .then_some(())?;
                 media.preview_cache_key.as_ref().map(|key| (key, true))
             })
     }
@@ -119,15 +129,18 @@ impl Materialization {
         }
     }
 
-    fn start(&mut self) -> Option<(u64, Target, Arc<AtomicBool>)> {
+    /// What would be read now.
+    fn next(&self) -> Option<&Target> {
         if self.running.is_some() {
             return None;
         }
-        let target = self
-            .desired
+        self.desired
             .iter()
-            .find(|target| !self.failed.contains(target))?
-            .clone();
+            .find(|target| !self.failed.contains(target))
+    }
+
+    fn start(&mut self) -> Option<(u64, Target, Arc<AtomicBool>)> {
+        let target = self.next()?.clone();
         self.ticket = self.ticket.wrapping_add(1);
         let cancelled = Arc::new(AtomicBool::new(false));
         self.running = Some(Running {
@@ -178,7 +191,7 @@ impl WhatsAppApp {
 
     fn materialization_owner(&self, cx: &App) -> Option<Owner> {
         if self.showing_settings(cx)
-            || self.paste_preview_showing()
+            || self.picture_showing()
             || !matches!(
                 self.app_state,
                 AppState::Connected | AppState::Offline | AppState::OfflineLoggedOut { .. }
@@ -253,13 +266,29 @@ impl WhatsAppApp {
         ids: Vec<(usize, String)>,
         cx: &mut Context<Self>,
     ) {
-        let owner = self.materialization_owner(cx);
-        if owner != Some(Owner::Conversation(jid.clone())) {
+        let owner = Owner::Conversation(jid.clone());
+        if self.materialization_owner(cx).as_ref() != Some(&owner) {
             return;
         }
-        self.media_materialization.surface(owner.clone());
-        let targets = self
-            .chat_named(&jid)
+        let targets = self.visible_targets(&owner, &jid, &ids);
+        self.media_materialization.surface(Some(owner));
+        self.media_materialization.set_desired(targets);
+        self.pump_materialization(cx);
+    }
+
+    /// Whether [`Self::note_visible_media_at`] has something to do. Asked
+    /// first, because the list reports every frame it scrolls: an update of the
+    /// app, even one that changes nothing, has every row built again.
+    pub fn visible_media_is_news(&self, jid: &str, ids: &[(usize, String)], cx: &App) -> bool {
+        let owner = Owner::Conversation(jid.to_owned());
+        self.materialization_owner(cx).as_ref() == Some(&owner)
+            && (self.media_materialization.owner.as_ref() != Some(&owner)
+                || self.media_materialization.desired != self.visible_targets(&owner, jid, ids)
+                || self.media_materialization.next().is_some())
+    }
+
+    fn visible_targets(&self, owner: &Owner, jid: &str, ids: &[(usize, String)]) -> Vec<Target> {
+        self.chat_named(jid)
             .into_iter()
             .flat_map(|chat| {
                 ids.iter()
@@ -272,17 +301,8 @@ impl WhatsAppApp {
                             .or_else(|| chat.messages.iter().find(|m| &m.id == id))
                     })
             })
-            .filter_map(|message| {
-                Target::new(
-                    self,
-                    owner.clone().expect("conversation owner checked"),
-                    &jid,
-                    message,
-                )
-            })
-            .collect();
-        self.media_materialization.set_desired(targets);
-        self.pump_materialization(cx);
+            .filter_map(|message| Target::new(self, owner.clone(), jid, message))
+            .collect()
     }
 
     fn target_is_current(&self, target: &Target, cx: &App) -> bool {
@@ -360,7 +380,11 @@ impl WhatsAppApp {
                                 .expect("recipient checked immediately above");
                             if recipient.preview {
                                 media.preview_cache_key = None;
-                                media.data = Arc::clone(&bytes);
+                                if media.media_type == velo_core::MediaType::Document {
+                                    media.page_picture = Some(Arc::clone(&bytes));
+                                } else {
+                                    media.data = Arc::clone(&bytes);
+                                }
                             } else {
                                 media.cache_key = None;
                                 media.adopt_full_bytes(Arc::clone(&bytes));
@@ -388,6 +412,15 @@ impl WhatsAppApp {
                             app.invalidate_message_cache(&target.jid, cx);
                         }
                         app.sweep_retained_media_keeping(Some(&target.id), cx);
+                    } else if target.preview
+                        && target.expected.media_type == velo_core::MediaType::Document
+                        && let Some(media) = app
+                            .find_chat_mut(&target.jid)
+                            .and_then(|chat| chat.messages.iter_mut().find(|m| m.id == target.id))
+                            .and_then(|message| message.media.as_mut())
+                    {
+                        // Without its picture the file itself is still to be read.
+                        media.preview_cache_key = None;
                     }
                     // Opening Status is also the request to fetch full media.
                     // Resume its existing behavior after the cache-only attempt.
@@ -656,6 +689,29 @@ mod tests {
             });
         }
         assert!(cache.reads.load(Ordering::Relaxed) <= 7);
+    }
+
+    #[gpui::test]
+    fn a_scrolled_frame_with_nothing_new_in_sight_does_not_touch_the_app(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (app, cache) = setup(cx);
+        cache.fail.store(true, Ordering::Relaxed);
+        let jid = "peer@example.invalid";
+        let sees = |ids: &[&str], cx: &mut gpui::TestAppContext| {
+            let ids: Vec<_> = ids.iter().map(|id| (usize::MAX, (*id).into())).collect();
+            app.read_with(cx, |app, cx| app.visible_media_is_news(jid, &ids, cx))
+        };
+        assert!(!sees(&["m0"], cx), "the chat is not on screen");
+        app.update(cx, |app, _| app.visible_chat = Some(jid.into()));
+        assert!(sees(&["m0"], cx));
+        app.update(cx, |app, cx| {
+            app.note_visible_media(jid.into(), vec!["m0".into()], cx)
+        });
+        assert!(!sees(&["m0"], cx), "it is being read");
+        cx.executor().run_until_parked();
+        assert!(!sees(&["m0"], cx), "it could not be read");
+        assert!(sees(&[], cx), "it has left, and may be read again later");
     }
 
     #[gpui::test]

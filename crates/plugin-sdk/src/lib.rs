@@ -225,7 +225,8 @@ pub mod fields {
     /// `Event::at`.
     pub const MESSAGE_IDS: Field<128> = Field::new(abi::fields::MESSAGE_IDS);
 
-    /// A reaction's emoji. Empty when the reaction was removed.
+    /// A reaction's emoji, or `sticker` for one with a sticker. Empty when the
+    /// reaction was removed.
     pub const EMOJI: Field<32> = Field::new(abi::fields::EMOJI);
     /// Whether somebody is typing, rather than having stopped.
     pub const COMPOSING: Field<1> = Field::new(abi::fields::COMPOSING);
@@ -747,7 +748,7 @@ impl Reaction<'_> {
         self.0.text(fields::SENDER_JID)
     }
 
-    /// What they reacted with.
+    /// What they reacted with: an emoji, or `sticker` for one with a sticker.
     ///
     /// Empty when the reaction was *removed* — and, under the ABI's absence
     /// rule, also when the event carried no emoji at all. Those two are

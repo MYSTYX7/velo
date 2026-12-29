@@ -42,8 +42,8 @@ pub enum TimelineItem {
         /// Whether this message ends that run, which in a group is where the
         /// sender's picture goes.
         ends_run: bool,
-        /// Every photo this row draws, itself first, when several that were
-        /// sent together share it. Empty for a row that is one message.
+        /// Every photo or file this row draws, itself first, when several that
+        /// were sent together share it. Empty for a row that is one message.
         album: Arc<[usize]>,
         /// Whether its bubble meets the one above it or below it in the run.
         /// A sticker or an emoji without a bubble is in the run and meets
@@ -144,8 +144,8 @@ pub struct BubbleIds {
     /// Shared selection identity, built with the row cache rather than on each
     /// bubble repaint.
     pub selection_key: Arc<str>,
-    /// The three controls in the action bar beside it, which is built on
-    /// every frame whether or not the pointer is over the row: it is
+    /// The controls beside it. On a phone they are a bar with all three, built
+    /// on every frame whether or not the pointer is over the row: it is
     /// `invisible()` until a hover reveals it, not absent.
     pub react: SharedString,
     pub reply: SharedString,
@@ -270,7 +270,7 @@ impl MessageListCache {
             message_count: messages.len(),
             language: crate::i18n::Language::current(),
             is_group,
-            items: build_items(messages, typing.clone(), unread.as_ref()).into(),
+            items: build_items(messages, is_group, typing.clone(), unread.as_ref()).into(),
             typing,
             unread,
             ids: messages.iter().map(BubbleIds::of).collect(),
@@ -306,6 +306,21 @@ impl MessageListCache {
             && self.unread.as_ref() == unread
     }
 
+    /// Which line of its block of files the message at `position` is on.
+    pub fn file_line(&self, row: usize, position: usize) -> usize {
+        let is_page = self
+            .messages
+            .get(position)
+            .and_then(|message| message.media.as_ref())
+            .is_some_and(crate::components::message_bubble::files::is_page);
+        match self.items.get(row) {
+            Some(TimelineItem::Message { album, .. }) if is_page => {
+                album.iter().position(|ix| *ix == position).unwrap_or(0) / 2
+            }
+            _ => 0,
+        }
+    }
+
     /// The list row of the unread divider, when this opening has one.
     pub fn unread_divider_row(&self) -> Option<usize> {
         self.items
@@ -330,6 +345,7 @@ pub fn first_unread_id(messages: &[ChatMessage], mark: &UnreadMark) -> Option<St
 /// Weave dividers and the typing row into the message sequence.
 fn build_items(
     messages: &[ChatMessage],
+    is_group: bool,
     typing: Option<TypingSummary>,
     unread: Option<&UnreadMark>,
 ) -> Vec<TimelineItem> {
@@ -382,7 +398,8 @@ fn build_items(
             && let Some(TimelineItem::Message {
                 ix: first, album, ..
             }) = items.last_mut()
-            && joins_album(&messages[*first], message)
+            && (joins_album(&messages[*first], message)
+                || joins_files(&messages[*first], album.len(), previous, message))
         {
             let mut photos = if album.is_empty() {
                 vec![*first]
@@ -432,9 +449,39 @@ fn build_items(
     }
 
     if let Some(summary) = typing {
+        // What one person is writing goes on with the run of their last
+        // message, as the message it becomes will.
+        if let Some(TimelineItem::Message {
+            ix,
+            ends_run,
+            meets_below,
+            ..
+        }) = items.last_mut()
+            && goes_on(&messages[*ix], is_group, &summary, wacore::time::now_utc())
+        {
+            *ends_run = false;
+            *meets_below = !is_drawn_without_bubble(&messages[*ix]);
+        }
         items.push(TimelineItem::Typing(summary));
     }
     items
+}
+
+/// Whether what is being written `now` will follow `last` in one run: it is
+/// from the same person, with no new day between them.
+fn goes_on(
+    last: &ChatMessage,
+    is_group: bool,
+    typing: &TypingSummary,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    if last.is_from_me || last.system.is_some() || crosses_day(&last.timestamp, &now) {
+        return false;
+    }
+    match typing.typists.as_slice() {
+        [typist] if typing.total == 1 => !is_group || last.is_written_by(&typist.jid),
+        _ => false,
+    }
 }
 
 /// The albums whose photos are loaded, by the id of the message opening them.
@@ -479,6 +526,46 @@ fn joins_album(first: &ChatMessage, message: &ChatMessage) -> bool {
         && photo(message)
         && message.quoted.is_none()
         && message.content.is_empty()
+}
+
+/// How many files one block holds. A row is laid out as a whole, so a chat of
+/// nothing but files must not become a single row.
+const FILES_IN_A_BLOCK: usize = 10;
+
+/// How far apart two files may arrive and still be read as sent together.
+const FILES_TOGETHER: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
+
+/// Whether `message` is drawn in the block of files `first` starts, which holds
+/// `held` messages already (none is a block of one) and ends in `previous`.
+///
+/// WhatsApp has no album for files, so what makes a block is one person
+/// sending them close together with nothing in between.
+fn joins_files(
+    first: &ChatMessage,
+    held: usize,
+    previous: Option<&ChatMessage>,
+    message: &ChatMessage,
+) -> bool {
+    held < FILES_IN_A_BLOCK
+        && is_plain_file(first)
+        && is_plain_file(message)
+        && previous.is_some_and(|previous| {
+            (message.timestamp - previous.timestamp).abs() <= FILES_TOGETHER
+        })
+}
+
+/// A file with nothing of its own to say beside it.
+fn is_plain_file(message: &ChatMessage) -> bool {
+    !message.revoked
+        && !message.is_failed()
+        && message.quoted.is_none()
+        && message.business.is_none()
+        && message.system.is_none()
+        && message.content.is_empty()
+        && message
+            .media
+            .as_ref()
+            .is_some_and(crate::components::message_bubble::files::is_page)
 }
 
 #[cfg(test)]
@@ -533,14 +620,15 @@ mod tests {
                         quoted_sender_is_self: false,
                         starts_run: true,
                         picture_place: None,
+                        in_sight: Default::default(),
                         meets_above: false,
                         meets_below: false,
-                        video_player_state: None,
-                        video_frame: None,
+                        video_poster: None,
                         decoded_image: self.picture.clone(),
                         card_image: None,
                         link_picture: None,
                         album: None,
+                        files: Vec::new(),
                         audio: None,
                         playback_speed: 1.0,
                         is_downloading: false,
@@ -550,10 +638,13 @@ mod tests {
                         reaction_picker_full: false,
                         reaction_picker_query: String::new(),
                         reaction_picker_search: None,
+                        reaction_picker_stickers: None,
+                        posting_blocked: None,
                         pinned: false,
                         selecting: false,
                         selected: false,
                         reaction_faces,
+                        reaction_stickers: Default::default(),
                     };
                     render_message_bubble(props, self.app.clone(), layout, cx)
                 }))
@@ -593,6 +684,77 @@ mod tests {
         msg
     }
 
+    /// A file with nothing beside it, `minute` minutes into the day.
+    fn file(id: &str, minute: i64) -> ChatMessage {
+        let mut msg = message("a", false, at(3, 9) + chrono::Duration::minutes(minute));
+        msg.id = id.into();
+        msg.content.clear();
+        msg.media = Some(velo_core::MediaContent::document(
+            "application/pdf".into(),
+            Some(format!("{id}.pdf")),
+        ));
+        msg
+    }
+
+    fn files(count: usize) -> Vec<ChatMessage> {
+        (0..count)
+            .map(|n| file(&format!("F{n}"), n as i64))
+            .collect()
+    }
+
+    #[test]
+    fn files_sent_close_together_share_a_row() {
+        for count in [2, 3, 4, 7] {
+            assert_eq!(rows(&files(count)), vec![(0..count).collect::<Vec<_>>()]);
+        }
+        assert_eq!(rows(&files(1)), vec![vec![0]]);
+        // A row is laid out whole, so there is an end to a block.
+        let long = rows(&files(FILES_IN_A_BLOCK + 3));
+        assert_eq!(long.len(), 2);
+        assert_eq!(long[0].len(), FILES_IN_A_BLOCK);
+        assert_eq!(long[1].len(), 3);
+    }
+
+    #[test]
+    fn a_file_with_something_of_its_own_to_say_stands_alone() {
+        type Change = fn(&mut ChatMessage);
+        let changes: [Change; 6] = [
+            |m| m.content = "the last one".into(),
+            |m| {
+                m.quoted = Some(velo_core::QuotedMessage {
+                    message_id: "Q".into(),
+                    sender: "a".into(),
+                    sender_name: "a".into(),
+                    preview: "which?".into(),
+                    kind: None,
+                })
+            },
+            |m| m.revoked = true,
+            |m| m.is_from_me = true,
+            |m| m.timestamp += FILES_TOGETHER * 2,
+            |m| {
+                m.media = Some(velo_core::MediaContent::document(
+                    "audio/mpeg".into(),
+                    Some("song.mp3".into()),
+                ))
+            },
+        ];
+        for (n, change) in changes.into_iter().enumerate() {
+            let mut messages = files(3);
+            messages.truncate(2);
+            change(&mut messages[1]);
+            assert_eq!(rows(&messages), vec![vec![0], vec![1]], "{n}");
+        }
+        // Someone else's words end a block, and the next files begin another.
+        let mut messages = files(5);
+        messages[2] = message("b", false, messages[2].timestamp);
+        assert_eq!(rows(&messages), vec![vec![0, 1], vec![2], vec![3, 4]]);
+        // A photo is no file.
+        let mut mixed = files(2);
+        mixed[1] = photo("P", "SET", 1);
+        assert_eq!(rows(&mixed), vec![vec![0], vec![1]]);
+    }
+
     /// An album's header and `count` photos.
     fn album(count: usize) -> Vec<ChatMessage> {
         let mut header = message("a", false, at(3, 9));
@@ -607,7 +769,7 @@ mod tests {
 
     /// Which messages each row draws.
     fn rows(messages: &[ChatMessage]) -> Vec<Vec<usize>> {
-        build_items(messages, None, None)
+        build_items(messages, true, None, None)
             .iter()
             .filter_map(|item| match item {
                 TimelineItem::Message { ix, album, .. } if album.is_empty() => Some(vec![*ix]),
@@ -633,7 +795,7 @@ mod tests {
 
     #[test]
     fn an_album_row_starts_the_run_its_hidden_header_would_have() {
-        let items = build_items(&album(3), None, None);
+        let items = build_items(&album(3), true, None, None);
         assert!(matches!(
             items.last(),
             Some(TimelineItem::Message {
@@ -717,7 +879,7 @@ mod tests {
     /// already synchronized to one row.
     #[test]
     fn a_new_chat_with_somebody_typing_has_a_row_to_draw() {
-        let items = build_items(&[], Some(typing(&["Ana"])), None);
+        let items = build_items(&[], true, Some(typing(&["Ana"])), None);
         assert_eq!(kinds(&items), vec!["typing"]);
         assert!(
             !items.is_empty(),
@@ -836,7 +998,7 @@ mod tests {
 
     #[test]
     fn the_first_message_is_always_dated() {
-        let items = build_items(&[message("a", false, at(14, 9))], None, None);
+        let items = build_items(&[message("a", false, at(14, 9))], true, None, None);
         assert_eq!(kinds(&items), vec!["encryption", "divider", "message"]);
     }
 
@@ -848,7 +1010,7 @@ mod tests {
             message("a", false, at(15, 8)),
         ];
         assert_eq!(
-            kinds(&build_items(&messages, None, None)),
+            kinds(&build_items(&messages, true, None, None)),
             vec![
                 "encryption",
                 "divider",
@@ -867,7 +1029,7 @@ mod tests {
             message("a", false, at(14, 10)),
             message("b", false, at(14, 11)),
         ];
-        let items = build_items(&messages, None, None);
+        let items = build_items(&messages, true, None, None);
         let runs: Vec<bool> = items
             .iter()
             .filter_map(|item| match item {
@@ -894,7 +1056,7 @@ mod tests {
             message("a", false, at(14, 23)),
             message("a", false, at(15, 8)),
         ];
-        let items = build_items(&messages, None, None);
+        let items = build_items(&messages, true, None, None);
         let TimelineItem::Message { starts_run, .. } = items[4] else {
             panic!("expected a message after the second divider");
         };
@@ -907,7 +1069,7 @@ mod tests {
             message("a", false, at(14, 9)),
             message("a", true, at(14, 10)),
         ];
-        let items = build_items(&messages, None, None);
+        let items = build_items(&messages, true, None, None);
         let TimelineItem::Message { starts_run, .. } = items[3] else {
             panic!("expected a second message");
         };
@@ -916,7 +1078,7 @@ mod tests {
 
     /// `(starts_run, ends_run)` of every message row.
     fn runs(messages: &[ChatMessage]) -> Vec<(bool, bool)> {
-        build_items(messages, None, None)
+        build_items(messages, true, None, None)
             .iter()
             .filter_map(|item| match item {
                 TimelineItem::Message {
@@ -985,6 +1147,7 @@ mod tests {
                 said("Three", 12),
                 said("Four", 13),
             ],
+            true,
             None,
             None,
         );
@@ -1106,6 +1269,7 @@ mod tests {
         unread.is_read = false;
         let items = build_items(
             &[first, unread.clone()],
+            true,
             None,
             Some(&UnreadMark {
                 count: 1,
@@ -1132,11 +1296,44 @@ mod tests {
             total: 1,
             kind: velo_core::ComposingKind::Text,
         };
-        let items = build_items(&[message("a", false, at(14, 9))], Some(summary), None);
+        let items = build_items(&[message("a", false, at(14, 9))], true, Some(summary), None);
         assert_eq!(
             kinds(&items),
             vec!["encryption", "divider", "message", "typing"]
         );
+    }
+
+    #[test]
+    fn typing_goes_on_with_a_run_of_the_same_person() {
+        let goes = |sender: &str, from_me: bool, group: bool, names: &[&str]| {
+            let mut last = message("a", from_me, at(14, 9));
+            last.sender = sender.into();
+            goes_on(&last, group, &typing(names), at(14, 9))
+        };
+        assert!(goes("Ana:3@s.whatsapp.net", false, true, &["Ana"]));
+        assert!(!goes("Ben@s.whatsapp.net", false, true, &["Ana"]));
+        assert!(!goes("Ana@s.whatsapp.net", false, true, &["Ana", "Ben"]));
+        assert!(!goes("Me", true, false, &["Ana"]));
+        // Only one person can be writing there, whatever their address.
+        assert!(goes("123@lid", false, false, &["Ana"]));
+        // What they write today comes after a new heading.
+        let last = message("a", false, at(14, 9));
+        assert!(!goes_on(&last, false, &typing(&["Ana"]), at(16, 9)));
+
+        // The bubble above is drawn as one with more below it.
+        for (sent, joined) in [(wacore::time::now_utc(), true), (at(14, 9), false)] {
+            let last = message("a", false, sent);
+            let items = build_items(&[last], false, Some(typing(&["Ana"])), None);
+            let TimelineItem::Message {
+                ends_run,
+                meets_below,
+                ..
+            } = items[items.len() - 2]
+            else {
+                panic!("the message is above the typing row");
+            };
+            assert_eq!((ends_run, meets_below), (!joined, joined));
+        }
     }
 
     #[test]

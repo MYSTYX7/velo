@@ -656,6 +656,17 @@ pub(crate) fn merge_split_chat(
         .bind::<Integer, _>(device_id)
         .bind::<Text, _>(src)
         .execute(conn)?;
+    diesel::sql_query(
+        "UPDATE OR IGNORE reaction_stickers SET chat_jid = ? WHERE device_id = ? AND chat_jid = ?",
+    )
+    .bind::<Text, _>(dest)
+    .bind::<Integer, _>(device_id)
+    .bind::<Text, _>(src)
+    .execute(conn)?;
+    diesel::sql_query("DELETE FROM reaction_stickers WHERE device_id = ? AND chat_jid = ?")
+        .bind::<Integer, _>(device_id)
+        .bind::<Text, _>(src)
+        .execute(conn)?;
 
     // Receipts, unlike reactions, get no "keep the furthest state" pass: they
     // are keyed per state, so a side holding `read` and a side holding

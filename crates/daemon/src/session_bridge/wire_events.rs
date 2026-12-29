@@ -187,7 +187,7 @@ pub(crate) fn chat_message_to_dto(chat_jid: &str, msg: ChatMessage) -> MessageDt
         for sender in senders {
             reactions.push(velo_wire::dto::ReactionDto {
                 sender_jid: sender,
-                emoji: emoji.clone(),
+                emoji: velo_core::reaction_text(&emoji).to_owned(),
                 timestamp_ms: msg.timestamp.timestamp_millis(),
             });
         }
@@ -350,7 +350,10 @@ mod tests {
                 name: "Maria".into(),
                 unread: 2,
                 manually_unread: false,
+                unread_for_me: false,
                 last_message: None,
+                avatar_key: None,
+                newest: None,
                 pinned_at_ms: None,
                 pinned_messages: Vec::new(),
                 muted_until_ms: None,

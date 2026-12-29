@@ -53,6 +53,9 @@ pub(super) struct Frames<'a> {
     pictures: crate::video::LatestFrames,
     generation: Arc<Mutex<[u64; 2]>>,
     recover: crate::video::RecoverySink,
+    /// Whether this connection follows only the chat list: see
+    /// [`super::Session::attach_summaries`].
+    pub(super) summaries: bool,
 }
 
 impl<'a> Frames<'a> {
@@ -74,6 +77,7 @@ impl<'a> Frames<'a> {
             pictures: pictures.clone(),
             generation: Arc::new(Mutex::new([0; 2])),
             recover,
+            summaries: false,
         }
     }
 
@@ -160,6 +164,11 @@ impl<'a> Frames<'a> {
     #[allow(clippy::too_many_lines)]
     pub(super) fn apply(&mut self, message: DaemonMessage) -> ControlFlow<()> {
         match message {
+            DaemonMessage::Wrapped { id, result } => {
+                if let Some(Awaiting::Wrapped(tx)) = take_pending(self.pending, id) {
+                    let _ = tx.send(result);
+                }
+            }
             DaemonMessage::CallHistory { id, result } => {
                 if let Some(Awaiting::CallHistory(tx)) = take_pending(self.pending, id) {
                     let _ = tx.send(result);
@@ -244,6 +253,11 @@ impl<'a> Frames<'a> {
             // nothing to compare against.
             DaemonMessage::Hello { protocol, snapshot } if protocol == PROTOCOL_VERSION => {
                 self.applied = snapshot.version;
+                if self.summaries {
+                    return self.publish(FromDaemon::Summaries(
+                        snapshot.chats.iter().map(placeholder_chat).collect(),
+                    ));
+                }
                 self.follow_calls(&snapshot_calls(&snapshot));
                 for event in catch_up(&snapshot) {
                     self.publish(event)?;
@@ -385,7 +399,7 @@ impl<'a> Frames<'a> {
                 // For most requests this only releases the entry. For the few
                 // whose whole answer is that they were done, it is the answer.
                 match take_pending(self.pending, id) {
-                    Some(Awaiting::Mutation(tx)) => {
+                    Some(Awaiting::Mutation(tx) | Awaiting::StickerReaction { tell: tx, .. }) => {
                         let _ = tx.send(Ok(()));
                     }
                     Some(Awaiting::Acted(tx)) => {
@@ -448,7 +462,21 @@ impl<'a> Frames<'a> {
                 return ControlFlow::Break(());
             }
             DaemonMessage::ShowWindow => self.publish(FromDaemon::ShowWindow)?,
+            DaemonMessage::Navigate { destination } => {
+                self.publish(FromDaemon::Navigate(destination))?
+            }
             DaemonMessage::OpenChat { jid } => self.publish(FromDaemon::OpenChat(jid))?,
+            DaemonMessage::FocusAccount { account } => {
+                self.publish(FromDaemon::FocusAccount(account))?;
+            }
+            // Its version was settled by the account half, which is refused first.
+            DaemonMessage::ControlHello { accounts, .. } => {
+                self.publish(FromDaemon::Accounts(accounts))?;
+            }
+            DaemonMessage::AccountsChanged { snapshot }
+            | DaemonMessage::Accounts { snapshot, .. } => {
+                self.publish(FromDaemon::Accounts(snapshot))?;
+            }
             DaemonMessage::HideWindow => self.publish(FromDaemon::HideWindow)?,
             DaemonMessage::Quit => self.publish(FromDaemon::Quit)?,
             // The id the module claimed, which is the daemon's answer and not
@@ -508,6 +536,18 @@ impl<'a> Frames<'a> {
             // stays small, and a pattern cannot see through one — so the
             // three events this front end acts on share one arm and split
             // inside it.
+            DaemonMessage::Update { version, event } if self.summaries => {
+                self.applied = version;
+                match *event {
+                    DaemonEvent::ChatUpdated(summary) => {
+                        self.publish(FromDaemon::Summary(Box::new(placeholder_chat(&summary))))?
+                    }
+                    DaemonEvent::ChatRemoved { jid } => {
+                        self.publish(FromDaemon::SummaryGone(jid))?;
+                    }
+                    _ => {}
+                }
+            }
             DaemonMessage::Update { version, event } => match *event {
                 // The account, once the daemon knows it. A window attached
                 // during pairing had nothing in its snapshot to know it from.
@@ -675,6 +715,11 @@ pub(super) fn media_keys(message: &DaemonMessage, pending: &Pending) -> Vec<Stri
         if media.media_type == velo_core::MediaType::Video
             && crate::platform::video_decode_unavailable().is_some()
         {
+            return;
+        }
+        if media.media_type == velo_core::MediaType::Document {
+            into.extend(media.preview_cache_key.clone());
+            into.extend(media.cache_key.clone());
             return;
         }
         let Some(key) = media
@@ -911,6 +956,7 @@ fn placeholder_chat(summary: &ChatSummary) -> Chat {
     );
     chat.unread_count = summary.unread;
     chat.manually_unread = summary.manually_unread;
+    chat.unread_for_me = summary.unread_for_me;
     chat.pinned_messages.clone_from(&summary.pinned_messages);
     chat.pinned_at = summary
         .pinned_at_ms
@@ -923,6 +969,8 @@ fn placeholder_chat(summary: &ChatSummary) -> Chat {
         }
     });
     chat.group_hierarchy = summary.group_hierarchy.clone();
+    chat.avatar_cache_key.clone_from(&summary.avatar_key);
+    chat.newest.clone_from(&summary.newest);
     if let Some(preview) = &summary.last_message {
         chat.last_message = Some(preview.text.clone());
         chat.last_message_time = DateTime::from_timestamp_millis(preview.timestamp_ms);
@@ -1039,9 +1087,18 @@ fn fill_many<'a>(
 
 fn fill_with(
     media: &mut Option<MediaContent>,
-    read: impl FnOnce(&str) -> Result<Arc<Vec<u8>>, String>,
+    mut read: impl FnMut(&str) -> Result<Arc<Vec<u8>>, String>,
 ) {
     let Some(media) = media else { return };
+    // A document has two things to read: its page picture and its file.
+    if media.media_type == velo_core::MediaType::Document
+        && let Some(key) = media.preview_cache_key.take()
+    {
+        match read(&key) {
+            Ok(picture) => media.page_picture = Some(picture),
+            Err(e) => debug!("page picture {key} is not available: {e}"),
+        }
+    }
     let reference = media
         .cache_key
         .take()
@@ -1066,6 +1123,29 @@ mod tests {
     use super::*;
     use velo_core::CallState;
     use velo_ipc::StateVersion;
+
+    #[test]
+    fn a_page_picture_is_filled_beside_the_file() {
+        let read = |key: &str| match key {
+            "picture" => Ok(Arc::new(vec![1])),
+            "file" => Ok(Arc::new(vec![2, 2])),
+            _ => Err("missing".to_string()),
+        };
+        let mut media = MediaContent::document("application/pdf".into(), None);
+        media.preview_cache_key = Some("picture".into());
+        let mut only_picture = Some(media.clone());
+        fill_with(&mut only_picture, read);
+        let only_picture = only_picture.unwrap();
+        assert!(!only_picture.has_data(), "the picture is not the file");
+        assert_eq!(only_picture.page_picture, Some(Arc::new(vec![1])));
+
+        media.cache_key = Some("file".into());
+        let mut both = Some(media);
+        fill_with(&mut both, read);
+        let both = both.unwrap();
+        assert_eq!(both.data.as_slice(), [2, 2]);
+        assert_eq!(both.page_picture, Some(Arc::new(vec![1])));
+    }
 
     #[test]
     fn wire_preview_bytes_keep_their_mime_and_retry_flag_until_full_media_arrives() {
@@ -1983,6 +2063,9 @@ mod tests {
             name: name.to_string(),
             unread,
             manually_unread: false,
+            unread_for_me: false,
+            avatar_key: None,
+            newest: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,

@@ -42,6 +42,8 @@ pub fn render_chat_item(
 ) -> impl IntoElement + use<> {
     let metrics = *layout.metrics();
     let jid = row.jid.clone();
+    let elsewhere = row.is_elsewhere();
+    let whole = row.clone();
     let name: SharedString = row.name.clone().into();
     let has_unread = row.has_unread();
     let toggle_jid = row.jid.clone();
@@ -69,7 +71,10 @@ pub fn render_chat_item(
     };
 
     div()
-        .id(SharedString::from(format!("chat-{jid}")))
+        .id(match row.account.as_ref().filter(|_| elsewhere) {
+            Some(account) => SharedString::from(format!("chat-{}-{jid}", account.id.get())),
+            None => SharedString::from(format!("chat-{jid}")),
+        })
         .debug_selector(|| "chat-row".into())
         .w_full()
         .h(layout.chat_item_height())
@@ -96,7 +101,7 @@ pub fn render_chat_item(
                     if synthetic {
                         this.toggle_community(&jid, cx);
                     } else {
-                        this.select_chat(jid.clone(), ChatOpen::ToCompose, window, cx)
+                        this.open_row(&whole, ChatOpen::ToCompose, window, cx)
                     }
                 });
             }
@@ -131,10 +136,31 @@ pub fn render_chat_item(
             )
         })
         .child(
-            Avatar::new(row.jid.clone(), &row.name, layout.avatar_size())
-                .group(row.is_group)
-                .picture(row.avatar_key.clone(), media)
-                .on(ground),
+            div()
+                .relative()
+                .flex_shrink_0()
+                .child(
+                    Avatar::new(row.jid.clone(), &row.name, layout.avatar_size())
+                        .group(row.is_group)
+                        .picture(row.avatar_key.clone(), media)
+                        .on(ground),
+                )
+                // Whose chat it is, opposite the corner a group's mark takes.
+                .children(row.account.as_ref().map(|account| {
+                    div()
+                        .absolute()
+                        .left(-metrics.space_xs())
+                        .bottom(-metrics.space_xs())
+                        .rounded_full()
+                        .border_2()
+                        .border_color(ground)
+                        .bg(ground)
+                        .child(super::AccountFace::new(
+                            account,
+                            layout.avatar_size() * 0.42,
+                            cx,
+                        ))
+                })),
         )
         .child(
             parts::detail_stack()
@@ -149,6 +175,11 @@ pub fn render_chat_item(
         // WhatsApp's chat menu, in its order. Every item is reachable without
         // opening the chat, which is the point of having it on the row.
         .context_menu(move |menu, _window, _cx| {
+            // Every item acts through the shown account, which is not this
+            // chat's. Opening it makes it so.
+            if elsewhere {
+                return menu;
+            }
             let jid = menu_jid.clone();
             let menu = menu
                 .menu(
@@ -552,6 +583,7 @@ pub(super) fn icon_for(glyph: PreviewGlyph) -> ProductIcon {
         PreviewGlyph::Sticker => ProductIcon::Sticker,
         PreviewGlyph::VoiceCall => ProductIcon::Phone,
         PreviewGlyph::VideoCall => ProductIcon::Video,
+        PreviewGlyph::Poll => ProductIcon::AttachPoll,
     }
 }
 

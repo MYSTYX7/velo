@@ -5121,4 +5121,81 @@ mod tests {
         assert!(calls.camera_on("current"), "the newer camera keeps running");
         calls.take_camera("current").unwrap().stop().await;
     }
+
+    /// A group call whose roster empties while it still rings ends once.
+    ///
+    /// This is the shape of #41: the caller hung up on the phone, no
+    /// `<terminate>` reached this device, and the ring kept going. The roster
+    /// arm in `WhatsAppClient` asks `ring_abandoned`, then ends the call and
+    /// announces it. What this pins is the ordering the announcement depends
+    /// on: the offer must be gone from `pending` afterwards, and a second
+    /// roster update for the same call must claim no second ending -- two
+    /// `CallEnded` frames for one hangup is its own bug.
+    #[test]
+    fn a_ringing_group_call_that_empties_ends_exactly_once() {
+        let calls = CallRegistry::default();
+        let offer = group_offer(&[Some("connected"), Some("invited")]);
+        assert!(
+            calls.offer_in_epoch("GROUP".into(), offer, 0),
+            "the offer rings"
+        );
+
+        // Nobody left: this is the roster the phone's hangup produces.
+        let gone = roster(&[Some("left"), Some("left")]);
+        assert!(
+            calls.ring_abandoned(&gone),
+            "an emptied roster must end the ring, or the alert outlives the call"
+        );
+
+        calls.ended_remotely(&gone.call_id);
+        assert!(
+            calls.announce_ending(&gone.call_id),
+            "the ending has to reach the window, which is what stops the ring"
+        );
+        assert!(
+            !calls.announce_ending(&gone.call_id),
+            "a second roster update must not announce the same ending again"
+        );
+        assert!(
+            !calls.ring_abandoned(&gone),
+            "the offer is gone, so nothing is ringing to abandon"
+        );
+    }
+
+    /// Accepting a call that already ended files no live handle.
+    ///
+    /// #41's second half: pressing Accept on an ended call opened a call
+    /// screen stuck at 00:00, because the acceptance proceeded as if the call
+    /// were still up. `ended_meanwhile` is what the accept path consults
+    /// before it registers anything; this asserts the registry answers it and
+    /// that nothing is left registered afterwards.
+    #[test]
+    fn accepting_a_call_that_already_ended_files_nothing() {
+        let calls = CallRegistry::default();
+        let offer = group_offer(&[Some("connected")]);
+        assert!(calls.offer_in_epoch("GROUP".into(), offer, 0));
+
+        // The acceptance opens its devices with the offer in hand...
+        assert!(
+            calls.begin_accept("GROUP").is_some(),
+            "the offer is still ringing when the window accepts"
+        );
+        // ...and the caller hangs up in that window.
+        calls.ended_remotely("GROUP");
+
+        assert_eq!(
+            calls.ended_meanwhile("GROUP"),
+            Some(Ending::Remote),
+            "the acceptance must learn the call ended, not carry on"
+        );
+        assert!(
+            calls.live("GROUP").is_none(),
+            "an ended call leaves no live handle for the window to show"
+        );
+        assert_eq!(
+            calls.ended_meanwhile("GROUP"),
+            None,
+            "the ending is consumed, so a second read cannot act on it twice"
+        );
+    }
 }

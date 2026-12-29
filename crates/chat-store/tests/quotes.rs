@@ -135,7 +135,13 @@ async fn sticker_pack_reply_uses_current_parent_and_does_not_keep_revoked_snapsh
         .as_option()
         .unwrap();
     assert_eq!(context.stanza_id.as_deref(), Some("PACK-PARENT"));
-    assert!(!context.quoted_message.is_set());
+    let quoted = context.quoted_message.as_option().unwrap();
+    assert!(quoted.conversation.is_none());
+    assert_eq!(
+        quoted.protocol_message.as_option().unwrap().r#type,
+        Some(wa::message::protocol_message::Type::REVOKE),
+        "the quote says its original was deleted"
+    );
 }
 
 #[derive(QueryableByName)]

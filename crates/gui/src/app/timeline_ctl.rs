@@ -1,7 +1,18 @@
 //! Acting on a message: replying, retrying, reacting, jumping to a quote.
 
 use super::*;
-use crate::components::message_bubble::{POLL_FACES, PollFace, PollMarks};
+use crate::components::PickerMedia;
+use crate::components::message_bubble::POLL_FACES;
+use crate::session::StickerSource;
+
+/// The stickers the reaction picker offers.
+#[derive(Clone)]
+pub struct StickerPage {
+    /// Those in this account's chats, gathered as the page opened.
+    pub from_chats: std::rc::Rc<[PickerMedia]>,
+    /// The pack showing, or none for the ones in the chats.
+    pub shelf: Option<gpui::SharedString>,
+}
 
 /// [`Resend`] with the message let go of.
 ///
@@ -14,42 +25,13 @@ enum Retry {
     VoiceNote(Box<MediaContent>),
 }
 
-/// The ballot a tap on `option` asks for, or `None` when it asks for nothing.
-///
-/// `confirmed` is our vote as the poll holds it and `pending` the ballot asked
-/// for since. An option the two disagree on is still waiting for its answer,
-/// so tapping it asks for the same ballot again. Otherwise a tap adds the
-/// option or takes it off. A poll that allows one choice moves the vote; one
-/// that is at its limit takes no more.
-fn ballot_after_tap(
-    confirmed: &[u32],
-    pending: Option<&[u32]>,
-    option: u32,
-    limit: usize,
-) -> Option<Vec<u32>> {
-    let current = pending.unwrap_or(confirmed);
-    let chosen = current.contains(&option);
-    if chosen != confirmed.contains(&option) {
-        return Some(current.to_vec());
-    }
-    let mut ballot = current.to_vec();
-    if chosen {
-        ballot.retain(|held| *held != option);
-    } else if limit == 1 {
-        ballot = vec![option];
-    } else if ballot.len() < limit {
-        ballot.push(option);
-        ballot.sort_unstable();
-    } else {
-        return None;
-    }
-    Some(ballot)
-}
-
-/// The people whose pictures these messages' polls draw, each once.
-pub(super) fn drawn_poll_voters(messages: &[ChatMessage]) -> Vec<String> {
+/// The people whose pictures these messages' polls draw, each once. We are
+/// one of them wherever there is a poll: a tap puts our own face on it.
+pub(super) fn drawn_poll_voters(messages: &[ChatMessage], own: Vec<String>) -> Vec<String> {
     let mut voters: Vec<String> = Vec::new();
+    let mut any = false;
     for poll in messages.iter().filter_map(|message| message.poll.as_ref()) {
+        any = true;
         for option in 0..poll.options.len() as u32 {
             for vote in poll.voters(option).take(POLL_FACES) {
                 if !vote.from_me && !voters.contains(&vote.voter) {
@@ -57,6 +39,9 @@ pub(super) fn drawn_poll_voters(messages: &[ChatMessage]) -> Vec<String> {
                 }
             }
         }
+    }
+    if any {
+        voters.extend(own);
     }
     voters
 }
@@ -84,34 +69,54 @@ impl WhatsAppApp {
         // Timeline coordinates, not message coordinates: dividers and the
         // typing row are items too, so the two indices diverge.
         let cache = self.message_list_cache.borrow();
-        let item_ix = cache
-            .get(&chat.jid)
-            .and_then(|cache| cache.items.iter().position(|item| item.shows(position)));
+        let found = cache.get(&chat.jid).and_then(|cache| {
+            let row = cache.items.iter().position(|item| item.shows(position))?;
+            Some((row, cache.file_line(row, position)))
+        });
         drop(cache);
 
-        if let Some(item_ix) = item_ix {
+        if let Some((item_ix, line)) = found {
             self.message_list.scroll_to_reveal_item(item_ix);
+            // A long block of files may be taller than the view, and then its
+            // edge is not where this file is.
+            if line > 1 {
+                let metrics = cx.product().metrics;
+                let height = metrics.file_page_height() + metrics.space_xl() * 2.;
+                self.message_list.scroll_to(gpui::ListOffset {
+                    item_ix,
+                    offset_in_item: height * (line - 1) as f32,
+                });
+            }
             cx.notify();
         }
     }
 
-    /// Keep what the last layout of `jid`'s timeline said about its newest
-    /// message: whether it is out of view, which is when the button back to it
-    /// shows.
+    /// Whether the last layout of `jid`'s timeline said something new about its
+    /// newest message.
+    pub(crate) fn latest_changed(&self, jid: &str, away: bool) -> bool {
+        self.away_from_latest != away
+            // On its way to the unread divider, which is not yet laid out.
+            || (!away && !self.pending_unread_scroll && !self.has_seen_newest(jid))
+    }
+
+    /// Keep what that layout said: whether the newest message is out of view,
+    /// which is when the button back to it shows, and otherwise that the
+    /// reader has seen it.
     pub(crate) fn note_away_from_latest(&mut self, jid: &str, away: bool, cx: &mut Context<Self>) {
         // The reader may have opened another chat since that layout.
-        if self.away_from_latest == away || self.selected_chat.as_deref() != Some(jid) {
+        if self.selected_chat.as_deref() != Some(jid) || !self.latest_changed(jid, away) {
             return;
         }
-        self.away_from_latest = away;
         if !away {
-            self.for_me_waiting.clear();
-            self.jump_new_count = 0;
-            if let Some(chat) = self.find_chat(jid) {
-                self.latest_seen_messages = chat.messages.len();
-            }
+            self.note_newest_seen(jid);
         }
-        cx.notify();
+        if self.away_from_latest != away {
+            self.away_from_latest = away;
+            if !away {
+                self.for_me_waiting.clear();
+            }
+            cx.notify();
+        }
     }
 
     /// [`Self::jump_to_message`], and mark the message for a moment.
@@ -165,7 +170,7 @@ impl WhatsAppApp {
                 .map(str::to_owned)
                 .unwrap_or_else(|| chat.name.clone())
         };
-        let preview = message.content.clone();
+        let (preview, kind) = message.quoted_body();
 
         // `sender` is sent as the quote's participant, so it has to be a JID.
         // A message this window composed carries the literal `"Me"` — that is
@@ -187,10 +192,7 @@ impl WhatsAppApp {
             sender_name,
             sender_is_self: message.is_from_me,
             preview,
-            kind: message
-                .media
-                .as_ref()
-                .and_then(|media| velo_core::QuotedKind::of(&media.media_type)),
+            kind,
         };
 
         self.reply_to = Some(draft.clone());
@@ -274,139 +276,22 @@ impl WhatsAppApp {
         }
     }
 
-    /// Tap one option of a poll.
-    ///
-    /// A vote is sent as the whole ballot, so a tap works from what the poll
-    /// already holds: our vote as the daemon last reported it, whichever
-    /// device cast it, or the ballot this window has just asked for.
-    ///
-    /// Offline the daemon would refuse, so the tap is refused here where the
-    /// window can say why. The new ballot is drawn as requested, not as
-    /// voted, until the poll's votes come back saying it.
-    pub fn vote_poll(
-        &mut self,
-        chat_jid: &str,
-        message_id: &str,
-        option_index: u32,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.can_send() {
-            warn!("Cannot vote: this window is offline");
-            return;
-        }
-        let key = (chat_jid.to_string(), message_id.to_string());
-        let Some(ballot) = self
-            .find_chat(chat_jid)
-            .and_then(|chat| chat.messages.iter().find(|m| m.id == message_id))
-            .and_then(|message| message.poll.as_ref())
-            .and_then(|poll| {
-                ballot_after_tap(
-                    poll.own_choices(),
-                    self.pending_ballots.get(&key).map(Vec::as_slice),
-                    option_index,
-                    poll.choice_limit(),
-                )
-            })
-        else {
-            return;
-        };
-        if let Some(client) = self.client.as_ref() {
-            client.vote_poll(chat_jid, message_id, ballot.clone());
-            self.pending_ballots.insert(key, ballot);
-            self.invalidate_message_cache(chat_jid, cx);
-            cx.notify();
-        }
-    }
-
-    /// Let go of the ballots this chat's polls now hold as votes.
-    pub(super) fn settle_ballots(&mut self, chat_jid: &str) {
-        if self.pending_ballots.is_empty() {
-            return;
-        }
-        let Some(chat) = self.chats.iter().find(|chat| chat.jid == chat_jid) else {
-            return;
-        };
-        self.pending_ballots.retain(|(jid, id), ballot| {
-            jid != chat_jid
-                || !chat.messages.iter().any(|message| {
-                    message.id == *id
-                        && message
-                            .poll
-                            .as_ref()
-                            .is_some_and(|poll| poll.own_choices() == ballot.as_slice())
-                })
-        });
-    }
-
-    /// What a poll's bubble draws beyond the poll itself: the ballot still
-    /// waiting for an answer, and the faces on each option.
-    pub(crate) fn poll_marks(&self, chat_jid: &str, message: &ChatMessage) -> PollMarks {
-        let Some(poll) = &message.poll else {
-            return PollMarks::default();
-        };
-        PollMarks {
-            pending: self
-                .pending_ballots
-                .get(&(chat_jid.to_string(), message.id.clone()))
-                .cloned(),
-            faces: (0..poll.options.len() as u32)
-                .map(|option| {
-                    poll.voters(option)
-                        .take(POLL_FACES)
-                        .map(|vote| self.poll_face(vote))
-                        .collect()
-                })
-                .collect(),
-        }
-    }
-
-    /// Whose picture stands for a vote. Ours is under the account's own
-    /// address, whichever of the two has a chat with a picture.
-    pub(crate) fn poll_face(&self, vote: &velo_core::PollVote) -> PollFace {
-        let jid = if vote.from_me {
-            let own: Vec<String> = [self.account_lid.as_deref(), self.account_jid.as_deref()]
-                .into_iter()
-                .flatten()
-                .filter_map(|jid| jid.parse::<Jid>().ok())
-                .map(|jid| jid.to_non_ad_string())
-                .collect();
-            own.iter()
-                .find(|jid| self.find_chat(jid).is_some())
-                .or(own.first())
-                .cloned()
-                .unwrap_or_default()
-        } else {
-            vote.voter.clone()
-        };
-        PollFace {
-            picture: self.person_picture(&jid),
-            jid: jid.into(),
-        }
-    }
-
-    /// The emojis the quick-react strip offers, in the order it offers them.
-    ///
-    /// Fixed rather than the full emoji table: this is a reaction control,
-    /// not an emoji picker, and anything typed beyond these travels the
-    /// composer's own path. Kept here rather than in the bubble so the strip
-    /// and the context menu cannot disagree about what a tap sends.
-    pub const QUICK_REACTIONS: [&'static str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
-
     /// Open the quick-react strip under one message, or close it when it is
     /// already that message's.
     pub fn toggle_reaction_picker(&mut self, message_id: &str, cx: &mut Context<Self>) {
         let open = self.reaction_picker_for.as_deref() == Some(message_id);
         self.reaction_picker_for = (!open).then(|| message_id.to_string());
         self.reaction_picker_full = false;
-        // The strip moves every row below it, so the cached measurements the
-        // list laid out against are laid out against a timeline without it.
+        self.reaction_picker_stickers = None;
+        // On a phone the strip moves every row below it, so the cached
+        // measurements the list laid out against are of a timeline without it.
         if let Some(jid) = self.selected_chat_jid() {
             self.invalidate_message_cache(&jid, cx);
         }
         cx.notify();
     }
 
-    /// Put the reaction picker away, whether it is the six-emoji strip or the
+    /// Put the reaction picker away, whether it is the quick strip or the
     /// full grid.
     ///
     /// Returns whether anything was open, so Escape can spend the press on it
@@ -424,6 +309,7 @@ impl WhatsAppApp {
             .is_some_and(|search| search.read(cx).focus_handle(cx).is_focused(window));
         self.reaction_picker_for = None;
         self.reaction_picker_full = false;
+        self.reaction_picker_stickers = None;
         self.reaction_picker_query.clear();
         // Closing takes every row below back to the height it was measured
         // at, the mirror of what opening did.
@@ -440,15 +326,78 @@ impl WhatsAppApp {
     /// Send `emoji` as our reaction to `message_id`, or take ours back when
     /// it names the reaction already drawn as ours.
     ///
-    /// Painted optimistically: the row is updated before the daemon answers,
-    /// and the network echo arriving as `ReactionReceived` confirms it. Our
-    /// own sender is the LID first, which is the canonical form the echo
-    /// carries — stamping the phone number beside it would draw one person
-    /// as two until the next history load.
+    /// Drawn before the daemon answers, and taken back if it does not go out.
+    /// See [`super::own_reactions`].
     pub fn toggle_reaction(
         &mut self,
         message_id: &str,
         emoji: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A sticker's chip: the same sticker, from whoever gave it.
+        let sticker =
+            velo_core::is_sticker_reaction(emoji).then(|| StickerSource::Given(emoji.to_owned()));
+        self.give_reaction(message_id, emoji, sticker, window, cx);
+    }
+
+    /// React with a sticker from the picker, or take it back when it is the
+    /// one already given.
+    pub(crate) fn react_with_sticker(
+        &mut self,
+        message_id: &str,
+        picked: &PickerMedia,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use sha2::Digest as _;
+        let of_file = |bytes: Vec<u8>| {
+            let key = velo_core::sticker_reaction(&sha2::Sha256::digest(&bytes));
+            let picture = MediaContent::sticker(
+                Arc::new(bytes.clone()),
+                "image/webp".to_owned(),
+                false,
+                false,
+            );
+            (key, picture, StickerSource::Bytes(bytes))
+        };
+        let found = match &picked.builtin {
+            Some(name) => crate::components::sticker_packs::bytes(name).map(of_file),
+            None => self
+                .find_chat(&picked.chat_jid)
+                .and_then(|chat| chat.messages.iter().find(|m| m.id == picked.message_id))
+                .and_then(|message| message.media.clone())
+                .and_then(|mut picture| match &picture.downloadable {
+                    Some(file) if !file.file_sha256.is_empty() => {
+                        let key = velo_core::sticker_reaction(&file.file_sha256);
+                        if picture.data_is_preview {
+                            picture.data = Arc::default();
+                            picture.data_is_preview = false;
+                        }
+                        let source = StickerSource::Message {
+                            chat_jid: picked.chat_jid.clone(),
+                            message_id: picked.message_id.clone(),
+                        };
+                        Some((key, picture, source))
+                    }
+                    // Just sent from here: the file is all there is of it.
+                    _ => (!picture.data_is_preview && !picture.data.is_empty())
+                        .then(|| of_file(picture.data.to_vec())),
+                }),
+        };
+        let Some((key, picture, source)) = found else {
+            self.notify_user(crate::tr!(ReactionNotSent), notices::Tone::Problem, cx);
+            return;
+        };
+        self.reaction_stickers.remember(&key, &picture);
+        self.give_reaction(message_id, &key, Some(source), window, cx);
+    }
+
+    fn give_reaction(
+        &mut self,
+        message_id: &str,
+        emoji: &str,
+        sticker: Option<StickerSource>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -459,14 +408,10 @@ impl WhatsAppApp {
             warn!("Cannot react: this window is offline");
             return;
         }
-        let Some(own) = self
-            .account_lid
-            .clone()
-            .or_else(|| self.account_jid.clone())
-        else {
+        if self.own_addresses().is_empty() {
             warn!("Cannot react: the account identity is not known yet");
             return;
-        };
+        }
         let Some(chat) = self.selected_chat_data() else {
             return;
         };
@@ -475,32 +420,18 @@ impl WhatsAppApp {
         };
         // Lifted before sending, which needs `self` mutably.
         let chat_jid = chat.jid.clone();
-        let already_ours = message
-            .reactions
-            .get(emoji)
-            .is_some_and(|senders| senders.contains(&own));
-        let send = if already_ours {
-            String::new()
-        } else {
-            emoji.to_string()
-        };
-
-        // The account connection, not the control plane: a reaction touches
-        // the account, and the daemon refuses account requests anywhere
-        // else. `control()` is the process-wide connection beside it, which
-        // is why this sent nothing on a page until it moved here.
-        if let Some(session) = &self.client {
-            session.send_reaction(&chat_jid, message_id, &send);
-        }
-        if !already_ours {
+        let already_ours = self.own_reaction(message) == emoji;
+        let send = if already_ours { "" } else { emoji };
+        let by_emoji = sticker.is_none();
+        self.send_own_reaction(
+            chat_jid,
+            message_id.to_owned(),
+            send.to_owned(),
+            sticker.filter(|_| !already_ours),
+            cx,
+        );
+        if !already_ours && by_emoji {
             crate::components::emoji_grid::record(emoji);
-        }
-        // Optimistic, in the same form the echo will confirm: an empty send
-        // removes rather than adds, which is the one spelling
-        // `add_reaction` already gives a removal.
-        if let Some(chat) = self.find_chat_mut(&chat_jid) {
-            chat.add_reaction(message_id, send, own);
-            self.invalidate_message_cache(&chat_jid, cx);
         }
         // Picking from the full grid takes the grid away under the search
         // box that had the keyboard; hand the caret back to the composer
@@ -512,15 +443,17 @@ impl WhatsAppApp {
                 .is_some_and(|search| search.read(cx).focus_handle(cx).is_focused(window));
         self.reaction_picker_for = None;
         self.reaction_picker_full = false;
+        self.reaction_picker_stickers = None;
         if search_focused {
             self.focus_composer(window, cx);
         }
         cx.notify();
     }
 
-    /// Open the full emoji grid under one message: the "+" at the end of
-    /// the context menu's reaction pill. The menu is dismissed by the pill
-    /// itself, so the grid opens where the inline strip always has.
+    /// Open the full emoji grid under one message: the "+" at the end of the
+    /// quick strip and of the context menu's reaction pill. The menu is
+    /// dismissed by the pill itself, so the grid opens where the inline strip
+    /// always has.
     pub fn open_full_reaction_picker(
         &mut self,
         message_id: &str,
@@ -551,6 +484,7 @@ impl WhatsAppApp {
         self.reaction_picker_query.clear();
         self.reaction_picker_for = Some(message_id.to_string());
         self.reaction_picker_full = true;
+        self.reaction_picker_stickers = None;
         // The grid moves every row below it, for the same reason the strip
         // does: the cached measurements were laid out without it.
         if let Some(jid) = self.selected_chat_jid() {
@@ -559,41 +493,52 @@ impl WhatsAppApp {
         cx.notify();
     }
 
+    /// Turn the full picker to its stickers, or back to its emoji.
+    pub(crate) fn show_reaction_stickers(
+        &mut self,
+        stickers: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if stickers == self.reaction_picker_stickers.is_some() {
+            return;
+        }
+        self.reaction_picker_stickers = stickers.then(|| StickerPage {
+            from_chats: self
+                .picker_media()
+                .into_iter()
+                .filter(|item| item.sticker)
+                .collect(),
+            shelf: Some(crate::components::sticker_packs::PACKS[0].0.into()),
+        });
+        if let Some(search) = &self.reaction_picker_search {
+            search.update(cx, |state, cx| state.set_value("", window, cx));
+            window.focus(&search.read(cx).focus_handle(cx), cx);
+        }
+        self.reaction_picker_query.clear();
+        // The two pages are not of one height.
+        if let Some(jid) = self.selected_chat_jid() {
+            self.invalidate_message_cache(&jid, cx);
+        }
+        cx.notify();
+    }
+
+    /// Which stickers the page shows: a pack, or the ones in the chats.
+    pub(crate) fn show_reaction_sticker_shelf(
+        &mut self,
+        shelf: Option<gpui::SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(page) = &mut self.reaction_picker_stickers {
+            page.shelf = shelf;
+            cx.notify();
+        }
+    }
+
     /// Entry point reserved for the emoji and sticker picker.
     #[expect(dead_code, reason = "the picker UI is not built yet")]
     pub fn open_emoji_picker(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
         debug!("emoji and sticker picker is not implemented yet");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::ballot_after_tap;
-
-    #[test]
-    fn one_choice_moves_and_comes_off() {
-        assert_eq!(ballot_after_tap(&[], None, 1, 1), Some(vec![1]));
-        assert_eq!(ballot_after_tap(&[1], None, 2, 1), Some(vec![2]));
-        assert_eq!(ballot_after_tap(&[1], None, 1, 1), Some(vec![]));
-    }
-
-    #[test]
-    fn several_choices_add_up_to_the_limit() {
-        assert_eq!(ballot_after_tap(&[2], None, 0, 3), Some(vec![0, 2]));
-        assert_eq!(ballot_after_tap(&[0, 2], None, 1, 2), None);
-        assert_eq!(ballot_after_tap(&[0, 2], None, 0, 2), Some(vec![2]));
-    }
-
-    /// Two taps in a row are one ballot, although the first has no answer yet.
-    #[test]
-    fn a_tap_builds_on_the_ballot_still_waiting() {
-        assert_eq!(ballot_after_tap(&[], Some(&[0]), 1, 3), Some(vec![0, 1]));
-    }
-
-    #[test]
-    fn tapping_an_unanswered_option_asks_again() {
-        assert_eq!(ballot_after_tap(&[], Some(&[1]), 1, 1), Some(vec![1]));
-        assert_eq!(ballot_after_tap(&[1], Some(&[]), 1, 1), Some(vec![]));
     }
 }
 
@@ -726,6 +671,65 @@ mod jump_button_tests {
             scroll_to_row(&mut cx, &app, row);
             assert_eq!(cx.debug_bounds("jump-to-latest").is_some(), shown);
         }
+    }
+
+    fn count(cx: &mut gpui::VisualTestContext, app: &Entity<WhatsAppApp>) -> u32 {
+        cx.read(|cx| app.read(cx).jump_badge_count())
+    }
+
+    fn receive(cx: &mut gpui::VisualTestContext, app: &Entity<WhatsAppApp>, message: ChatMessage) {
+        app.update(cx, |app, cx| {
+            assert!(app.add_message_to_chat(JID, message, cx));
+            cx.notify();
+        });
+        settle(cx);
+    }
+
+    #[gpui::test]
+    fn older_messages_are_not_counted_as_new(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = open_chat(cx, 60, 0);
+        scroll_to_row(&mut cx, &app, 20);
+        app.update(&mut cx, |app, cx| {
+            let chat = Arc::make_mut(&mut app.chats[0]);
+            for i in 0..92 {
+                let mut older =
+                    ChatMessage::new_incoming(format!("older-{i}"), JID.into(), "Older".into());
+                older.is_read = true;
+                older.timestamp =
+                    chat.messages[0].timestamp - chrono::TimeDelta::seconds(1 + i as i64);
+                chat.messages.insert(0, older);
+            }
+            app.invalidate_message_cache(JID, cx);
+            cx.notify();
+        });
+        settle(&mut cx);
+        assert!(cx.debug_bounds("jump-to-latest").is_some());
+        assert!(cx.debug_bounds("jump-to-latest-count").is_none());
+
+        // Of what arrives now, only what others wrote is new.
+        let new = |id: &str| ChatMessage::new_incoming(id.into(), JID.into(), "New".into());
+        receive(&mut cx, &app, new("new-1"));
+        let own = ChatMessage::new_outgoing("own".into(), "From the phone".into());
+        receive(&mut cx, &app, own);
+        receive(&mut cx, &app, new("new-2"));
+        assert_eq!(count(&mut cx, &app), 2);
+    }
+
+    #[gpui::test]
+    fn what_was_read_at_the_foot_is_not_counted_again(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = open_chat(cx, 60, 40);
+        let new = |id: &str| ChatMessage::new_incoming(id.into(), JID.into(), "New".into());
+        receive(&mut cx, &app, new("while-above"));
+        assert_eq!(count(&mut cx, &app), 41);
+
+        app.update(&mut cx, |app, cx| app.jump_to_latest(cx));
+        settle(&mut cx);
+        receive(&mut cx, &app, new("while-at-the-foot"));
+        assert!(cx.debug_bounds("jump-to-latest").is_none());
+
+        scroll_to_row(&mut cx, &app, 20);
+        assert!(cx.debug_bounds("jump-to-latest").is_some());
+        assert_eq!(count(&mut cx, &app), 0);
     }
 
     /// Most of the rows on the way have never been measured.

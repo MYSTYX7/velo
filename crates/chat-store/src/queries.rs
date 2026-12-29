@@ -185,6 +185,77 @@ fn decode_tags(raw: &str) -> Vec<String> {
     })
 }
 
+/// The stickers these rows reacted with, by the emoji column that names them.
+fn reaction_stickers(
+    conn: &mut SqliteConnection,
+    device_id: i32,
+    chats: &[String],
+    rows: &[(String, String, String, i64)],
+) -> QueryResult<HashMap<String, Box<wa::Message>>> {
+    use crate::materialize::STICKER_REACTION;
+    use schema::reaction_stickers::dsl;
+    let ids: Vec<&str> = rows
+        .iter()
+        .filter_map(|(_, _, emoji, _)| emoji.strip_prefix(STICKER_REACTION))
+        .collect();
+    let mut stickers = HashMap::new();
+    for page in ids.chunks(BIND_CHUNK) {
+        let found: Vec<(String, Vec<u8>)> = dsl::reaction_stickers
+            .filter(
+                dsl::device_id
+                    .eq(device_id)
+                    .and(dsl::chat_jid.eq_any(chats))
+                    .and(dsl::sticker_id.eq_any(page)),
+            )
+            .select((dsl::sticker_id, dsl::proto))
+            .load(conn)?;
+        for (id, proto) in found {
+            if let Ok(message) = waproto::codec::message_decode(&proto) {
+                stickers.insert(format!("{STICKER_REACTION}{id}"), Box::new(message));
+            }
+        }
+    }
+    Ok(stickers)
+}
+
+/// The one address each reactor in these rows is counted under, by the
+/// address the row was filed with: the empty sentinel for this account, the
+/// phone number where it is known, and otherwise the address without its
+/// device.
+fn reactors(
+    conn: &mut SqliteConnection,
+    device_id: i32,
+    rows: &[(String, String, String, i64)],
+) -> QueryResult<HashMap<String, String>> {
+    let mut senders: Vec<String> = rows
+        .iter()
+        .map(|(_, sender, _, _)| sender.clone())
+        .filter(|sender| !sender.is_empty())
+        .collect();
+    senders.sort_unstable();
+    senders.dedup();
+    if senders.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let own = crate::store::message_identity::own_participant_jids(conn, device_id)?;
+    let aliases = crate::lid::chat_key_candidates_batch(conn, device_id, &senders)?;
+    Ok(aliases
+        .into_iter()
+        .map(|(sender, keys)| {
+            let person = if keys.iter().any(|key| own.contains(key)) {
+                String::new()
+            } else {
+                keys.iter()
+                    .find(|key| key.ends_with("@s.whatsapp.net"))
+                    .or(keys.first())
+                    .cloned()
+                    .unwrap_or_else(|| sender.clone())
+            };
+            (sender, person)
+        })
+        .collect())
+}
+
 /// Parse a stored JID column; empty (own history messages with no participant)
 /// maps to the default JID rather than an error.
 fn parse_jid(raw: &str) -> Jid {
@@ -1550,11 +1621,14 @@ fn hydrate_quotes(
             ) else {
                 continue;
             };
-            let Some(bytes) = parent.proto.as_deref() else {
-                continue;
-            };
-            let Ok(parent_msg) = decode_storage_proto(bytes, parent.codec) else {
-                continue;
+            let parent_msg = match parent.proto.as_deref() {
+                Some(bytes) => match decode_storage_proto(bytes, parent.codec) {
+                    Ok(message) => message,
+                    Err(_) => continue,
+                },
+                // Its words are gone for good, and the quote says so.
+                None if parent.revoked => crate::storage_proto::deleted_original(),
+                None => continue,
             };
             if let Some(message) = messages
                 .get_mut(need.idx)
@@ -1856,6 +1930,73 @@ impl ChatStore {
             })
             .await?;
         Ok(messages.into_iter().next())
+    }
+
+    /// The first message sent after `sent` that the phone knows too.
+    ///
+    /// The phone answers an on-demand request with what came before a
+    /// message, so this is what to name to be sent the one before it. Notices
+    /// and removals written here, and sends the server never took, are
+    /// messages the phone has never heard of.
+    pub async fn first_message_after(
+        &self,
+        chat: &Jid,
+        sent: DateTime<Utc>,
+    ) -> Result<Option<StoredMessage>> {
+        use schema::messages::dsl;
+        let device_id = self.device_id();
+        let chat = chat.to_string();
+        let sent_ms = sent.timestamp_millis();
+        let messages: Vec<StoredMessage> = self
+            .db()
+            .read(move |conn| {
+                let keys =
+                    crate::lid::chat_key_candidates(conn, device_id, &chat).map_err(db_err)?;
+                let rows: Vec<MessageRow> = dsl::messages
+                    .filter(dsl::device_id.eq(device_id).and(dsl::chat_jid.eq_any(keys)))
+                    .filter(dsl::timestamp_ms.gt(sent_ms))
+                    .filter(dsl::kind.ne("group_membership"))
+                    .filter(dsl::local_revoke_placeholder.eq(false))
+                    .filter(
+                        dsl::from_me
+                            .eq(false)
+                            .or(dsl::status.ge(MessageStatus::ServerAck as i32)),
+                    )
+                    .order((dsl::timestamp_ms.asc(), dsl::id.asc()))
+                    .limit(1)
+                    .load(conn)
+                    .map_err(db_err)?;
+                finalize_messages(conn, device_id, rows)
+            })
+            .await?;
+        Ok(messages.into_iter().next())
+    }
+
+    /// When this database began to keep the votes of polls.
+    ///
+    /// The migration that made room for them says so itself: the ledger
+    /// stamps every version it runs. A poll sent before that may have votes
+    /// nobody here has seen.
+    pub async fn poll_votes_kept_since(&self) -> Result<Option<DateTime<Utc>>> {
+        #[derive(diesel::QueryableByName)]
+        struct RunOn {
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            secs: i64,
+        }
+        let ran: Option<RunOn> = self
+            .db()
+            .read(move |conn| {
+                diesel::sql_query(
+                    "SELECT CAST(strftime('%s', run_on) AS INTEGER) AS secs \
+                     FROM __diesel_schema_migrations \
+                     WHERE version = '20261226000000' AND strftime('%s', run_on) IS NOT NULL",
+                )
+                .get_result(conn)
+                .optional()
+                .map_err(db_err)
+            })
+            .await?;
+        Ok(ran.and_then(|ran| DateTime::from_timestamp(ran.secs, 0)))
     }
 
     /// Whether this account already submitted the played receipt or learned it
@@ -2337,7 +2478,8 @@ impl ChatStore {
         }
         let device_id = self.device_id();
         let chat = chat.to_string();
-        let rows: Vec<(String, String, String, i64)> = self
+        type Rows = Vec<(String, String, String, i64)>;
+        let (rows, mut stickers): (Rows, HashMap<String, Box<wa::Message>>) = self
             .db()
             .read(move |conn| {
                 let keys =
@@ -2350,8 +2492,7 @@ impl ChatStore {
                                 dsl::device_id
                                     .eq(device_id)
                                     .and(dsl::chat_jid.eq_any(keys.clone()))
-                                    .and(dsl::msg_id.eq_any(page))
-                                    .and(dsl::emoji.ne("")),
+                                    .and(dsl::msg_id.eq_any(page)),
                             )
                             .select((dsl::msg_id, dsl::sender_jid, dsl::emoji, dsl::ts_ms))
                             .order(dsl::ts_ms.asc())
@@ -2359,22 +2500,34 @@ impl ChatStore {
                             .map_err(db_err)?,
                     );
                 }
-                Ok(rows)
+                let stickers = reaction_stickers(conn, device_id, &keys, &rows).map_err(db_err)?;
+                let people = reactors(conn, device_id, &rows).map_err(db_err)?;
+                let rows = rows
+                    .into_iter()
+                    .map(|(msg_id, sender, emoji, ts)| {
+                        let person = people.get(&sender).cloned().unwrap_or(sender);
+                        (msg_id, person, emoji, ts)
+                    })
+                    .collect();
+                Ok((rows, stickers))
             })
             .await?;
 
         // Grouped here rather than by the query, because the order that
         // matters is the one within a message — the newest reaction from a
         // sender wins — and a chunked read cannot express it across pages.
-        // Keyed by sender as well as by message, because the union covers
-        // both halves of a PN/LID pair: until a split is merged the same
-        // person's reaction can exist under either key, and one reactor would
-        // otherwise be drawn twice. The rule is the writer's own — the newest
-        // per sender wins.
+        // Keyed by person as well as by message: one reactor can hold a row
+        // under a phone number, a LID and, in older stores, a device of
+        // either. The rule is the writer's own, the newest per person wins,
+        // and a removal takes part in it before it is dropped. Leaving the
+        // removals out of the read brought back the reaction they took away
+        // whenever that one was filed under another of the same person's
+        // addresses.
         let mut by_message: HashMap<String, HashMap<String, (i64, ReactionEntry)>> = HashMap::new();
         for (msg_id, sender, emoji, ts) in rows {
             let entry = ReactionEntry {
                 sender_jid: parse_jid(&sender),
+                sticker: stickers.remove(&emoji),
                 emoji,
                 timestamp: ms_to_utc(ts).unwrap_or_default(),
             };
@@ -2392,11 +2545,15 @@ impl ChatStore {
         Ok(by_message
             .into_iter()
             .map(|(msg_id, senders)| {
-                let mut entries: Vec<ReactionEntry> =
-                    senders.into_values().map(|(_, entry)| entry).collect();
+                let mut entries: Vec<ReactionEntry> = senders
+                    .into_values()
+                    .map(|(_, entry)| entry)
+                    .filter(|entry| !entry.emoji.is_empty())
+                    .collect();
                 entries.sort_by_key(|entry| entry.timestamp);
                 (msg_id, entries)
             })
+            .filter(|(_, entries)| !entries.is_empty())
             .collect())
     }
 

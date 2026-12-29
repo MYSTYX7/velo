@@ -50,12 +50,13 @@
 | Attach menu (Document, Photos & videos, Camera, Audio, Contact, Poll, New sticker) | ✅ | Tried in the app |
 | Photo editing: rotate, crop, Standard / HD | ✅ | Unit tested; HD keeps up to 4096 px |
 | Camera photo | 🟡 | Uses the Settings camera preview; needs a webcam to try |
-| Polls (create, vote, change or take back a vote, see who voted) | 🟡 | Creating uses WhatsApp's own poll message; tried up to the composer. Votes are kept and counted from this version on; unit tested |
+| Polls (create, vote, change or take back a vote, see who voted) | 🟡 | Creating uses WhatsApp's own poll message; tried up to the composer. Votes are kept and counted; earlier ones are asked for from the phone, which is not tried yet; unit tested |
 | Contact cards | 🟡 | vCard with `waid`; unit tested |
 | Scheduled messages | 🟡 | Sent by the background service; survives restarts; no duplicates (removed once accepted) |
 | Recurring scheduled messages | ✅ | Daily, weekly, monthly; unit tested |
 | Message sounds on Linux and macOS | 🟡 | 1.5.1: Velo's own chime, volume and on/off in Settings; respects GNOME Do Not Disturb and the per-app Sound switch. Needs a check on real hardware |
 | Incoming calls ring on Linux and macOS | 🟡 | 1.5.1: same ringtone path as Windows. Needs a check on real hardware |
+| Start at sign-in on Windows | 🟡 | Starts the background service, or the window as well when chosen. Off when Task Manager switched it off, and repaired when Velo was moved; unit tested, needs a real sign-in |
 | Start at sign-in on Linux | 🟡 | 1.5.1: an autostart entry for the background service. macOS ⬜ |
 | Personal / Unread / Groups / Archived filters | ✅ | Favourites (synced) not yet ⬜ |
 | Text selection inside a message | ✅ | Existing rich-text selection |
@@ -70,6 +71,7 @@
 | Media hub (all chats): photos, videos, stickers | ✅ | Files → Media; search by chat |
 | Documents across all chats, by name | ✅ | Files → Files, from the search index |
 | Fullscreen viewer, zoom, keyboard navigation | ✅ | Existing viewer |
+| Videos and GIFs in the fullscreen viewer | ✅ | Seek, volume, full screen; Space or K plays, arrows seek, M mutes, Page Up and Page Down change item |
 | Save to Downloads, Save as, open, show in folder | ✅ | |
 | Batch selection and download | ⬜ | |
 | Native previews for DOCX / XLSX / PPTX | ⬜ | Opens in the system app instead |

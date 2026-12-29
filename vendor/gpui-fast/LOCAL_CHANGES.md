@@ -25,3 +25,11 @@ Knowing where the rows of a list were painted:
 vendor/gpui-fast-windows places each DirectWrite run where DirectWrite says.
 When upgrading, run the tests in bidi.rs and Velo's right-to-left tests on
 Windows, macOS and Linux.
+
+Smooth scrolling with the wheel:
+
+- src/fast/wheel_turn.rs has `WheelHandler`, a global that is asked what a
+  turn of the wheel does, and `ScrollTarget`, the list or element under the
+  pointer, which can be moved in later frames. src/elements/div.rs and
+  src/elements/list.rs offer a turn in lines to it before they move by it.
+  Without a handler nothing changes. The spring is Velo's own.

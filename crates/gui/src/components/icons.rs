@@ -39,6 +39,10 @@ pub enum ProductIcon {
     Sticker,
     Trash,
     Volume,
+    VolumeOff,
+    /// Full screen, and out of it again.
+    Maximize,
+    Minimize,
     Shield,
     Key,
     Lock,
@@ -70,6 +74,8 @@ pub enum ProductIcon {
     AttachSticker,
     RotateCw,
     Crop,
+    /// Opening a picture at its large size.
+    Expand,
     Download,
     CalendarClock,
     Import,
@@ -89,7 +95,7 @@ pub enum ProductIcon {
 
 impl ProductIcon {
     /// Every icon, so a test can prove each one actually loads.
-    pub const ALL: [Self; 58] = [
+    pub const ALL: [Self; 62] = [
         Self::Phone,
         Self::PhoneOff,
         Self::Video,
@@ -114,6 +120,9 @@ impl ProductIcon {
         Self::Sticker,
         Self::Trash,
         Self::Volume,
+        Self::VolumeOff,
+        Self::Maximize,
+        Self::Minimize,
         Self::Shield,
         Self::Key,
         Self::Lock,
@@ -138,6 +147,7 @@ impl ProductIcon {
         Self::AttachSticker,
         Self::RotateCw,
         Self::Crop,
+        Self::Expand,
         Self::Download,
         Self::CalendarClock,
         Self::Import,
@@ -177,6 +187,9 @@ impl ProductIcon {
             Self::Sticker => "icons/sticker.svg",
             Self::Trash => "icons/trash.svg",
             Self::Volume => "icons/volume.svg",
+            Self::VolumeOff => "icons/volume-off.svg",
+            Self::Maximize => "icons/maximize.svg",
+            Self::Minimize => "icons/minimize.svg",
             Self::Shield => "icons/shield.svg",
             Self::Key => "icons/key.svg",
             Self::Lock => "icons/lock.svg",
@@ -201,6 +214,7 @@ impl ProductIcon {
             Self::AttachSticker => "icons/attach-sticker.svg",
             Self::RotateCw => "icons/rotate-cw.svg",
             Self::Crop => "icons/crop.svg",
+            Self::Expand => "icons/expand.svg",
             Self::Download => "icons/download.svg",
             Self::CalendarClock => "icons/calendar-clock.svg",
             Self::Import => "icons/import.svg",

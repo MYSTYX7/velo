@@ -7,15 +7,17 @@ use super::*;
 use gpui::AppContext as _;
 use velo_core::MediaType;
 
-type DocumentScope = (String, String, String);
+pub(crate) type DocumentScope = (String, String, String);
 
 /// How many downloads may run before an automatic one has to wait.
 const MAX_AUTO_DOWNLOADS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DestinationForFile {
+pub(super) enum DestinationForFile {
     Cache,
     PreviewPdf,
+    /// The system's own program for it, as soon as it is here.
+    Open,
     Downloads,
     QuietDownloads,
     /// [`Self::Cache`] for a file nobody asked for by hand: a failure is
@@ -1021,7 +1023,7 @@ impl WhatsAppApp {
                     say(
                         &entity,
                         cx,
-                        what_went_wrong(crate::tr!(CouldNotDownloadThatAudio), &e),
+                        download_notice(crate::tr!(CouldNotDownloadThatAudio), &e),
                     );
                     let _ = entity.update(cx, |app, cx| {
                         app.finish_download(&msg_id);
@@ -1143,7 +1145,7 @@ impl WhatsAppApp {
                     }
                     Err(e) => {
                         error!("Failed to download image: {}", e);
-                        failed = Some(what_went_wrong(crate::tr!(CouldNotDownloadThatImage), &e));
+                        failed = Some(download_notice(crate::tr!(CouldNotDownloadThatImage), &e));
                     }
                 }
                 cx.notify();
@@ -1756,7 +1758,7 @@ impl WhatsAppApp {
                     };
                     outcome
                 }
-                Err(e) => Err(what_went_wrong(crate::tr!(CouldNotDownloadThatFile), &e)),
+                Err(e) => Err(download_notice(crate::tr!(CouldNotDownloadThatFile), &e)),
             };
             let _ = entity.update(cx, |app, cx| {
                 if !app.document_transfers.finish(&scope, id, result.is_err())
@@ -1802,7 +1804,7 @@ impl WhatsAppApp {
                                     );
                                 }
                             }
-                            DestinationForFile::PreviewPdf => {
+                            DestinationForFile::PreviewPdf | DestinationForFile::Open => {
                                 // A late response may populate the cache, but must not
                                 // open a private document over a different conversation.
                                 if app.selected_chat.as_ref() == Some(&scope.1)
@@ -1815,7 +1817,11 @@ impl WhatsAppApp {
                                         })
                                     })
                                 {
-                                    crate::platform::pdf::preview(&path, cx);
+                                    if destination == DestinationForFile::Open {
+                                        file_tiles::show_file(&path, cx);
+                                    } else {
+                                        crate::platform::pdf::preview(&path, cx);
+                                    }
                                 }
                             }
                             DestinationForFile::Cache | DestinationForFile::QuietCache => {}
@@ -1840,26 +1846,6 @@ impl WhatsAppApp {
             });
         })
         .detach();
-    }
-
-    /// Download into the cache for opening without exporting another copy.
-    pub fn download_document(
-        &mut self,
-        message_id: String,
-        file_name: String,
-        downloadable: DownloadableMedia,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(scope) = self.document_scope(&message_id) else {
-            return;
-        };
-        self.fetch_document(
-            scope,
-            file_name,
-            downloadable,
-            DestinationForFile::Cache,
-            cx,
-        );
     }
 
     fn fetch_document(
@@ -1946,6 +1932,31 @@ impl WhatsAppApp {
             .collect()
     }
 
+    /// One download as a tile shows it: running with `bytes` of it here, or
+    /// with none failed.
+    #[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
+    pub(super) fn review_file_transfer(
+        &mut self,
+        jid: &str,
+        id: &str,
+        total: u64,
+        bytes: Option<u64>,
+        cx: &mut App,
+    ) {
+        let key = document_scope_key(&self.account_scope(), jid, id);
+        let (attempt, _) = self
+            .document_transfers
+            .begin(&key, DestinationForFile::Downloads)
+            .unwrap();
+        let Some(bytes) = bytes else {
+            self.document_transfers.finish(&key, attempt, true);
+            return;
+        };
+        let (meter, progress) = super::transfer_meter::Meter::subscribe(total, cx);
+        self.document_transfers.rows.get_mut(&key).unwrap().progress = Some(meter);
+        let _ = progress.send((1, bytes));
+    }
+
     #[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
     pub(super) fn review_transfers(&mut self, cx: &mut App) {
         for i in 0..3 {
@@ -1984,7 +1995,9 @@ impl WhatsAppApp {
                 if labs.is_hidden(&key.1)
                     || (matches!(
                         row.destination,
-                        DestinationForFile::Clipboard | DestinationForFile::PreviewPdf
+                        DestinationForFile::Clipboard
+                            | DestinationForFile::PreviewPdf
+                            | DestinationForFile::Open
                     ) && self.selected_chat.as_ref() != Some(&key.1))
                 {
                     return None;
@@ -2029,6 +2042,62 @@ impl WhatsAppApp {
                 )
             })
             .collect()
+    }
+
+    /// Drop one attempt, and with `again` begin a new one to the same end.
+    pub(super) fn change_download(
+        &mut self,
+        key: &DocumentScope,
+        attempt: u64,
+        again: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let current = document_scope_key(&self.account_scope(), &key.1, &key.2);
+        if self.document_transfers.key(&current) != *key {
+            return;
+        }
+        let destination = self.document_transfers.dismiss(key, attempt);
+        self.pump_auto_downloads(cx);
+        if again && let Some(destination) = destination {
+            self.save_media_for_chat(&key.1, &key.2, destination, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn download_on_tile(
+        &self,
+        jid: &str,
+        message_id: &str,
+        cx: &App,
+    ) -> Option<file_tiles::FileTransfer> {
+        use file_tiles::{FileTransfer, TransferHandle, TransferStage};
+        if self.document_transfers.rows.is_empty() {
+            return None;
+        }
+        let key = self.document_transfers.key(&document_scope_key(
+            &self.account_scope(),
+            jid,
+            message_id,
+        ));
+        let row = self.document_transfers.rows.get(&key)?;
+        let (stage, label) = match row.phase {
+            FilePhase::Fetching => (TransferStage::Running, crate::tr!(Downloading)),
+            FilePhase::Saving => (TransferStage::Running, crate::tr!(Saving)),
+            FilePhase::Paused => (TransferStage::Paused, "Save paused"),
+            FilePhase::Failed => (TransferStage::Failed, crate::tr!(DownloadFailed)),
+        };
+        let parts = row
+            .progress
+            .as_ref()
+            .and_then(|meter| meter.read(cx).parts());
+        Some(FileTransfer {
+            stage,
+            label,
+            ring: parts.as_ref().map(|parts| parts.ring.clone()),
+            amount: parts.map(|parts| parts.amount),
+            handle: (row.phase != FilePhase::Saving)
+                .then_some(TransferHandle::Download(key, row.id)),
+        })
     }
 
     /// Each surface renders the same commands, scoped to the original
@@ -2080,22 +2149,7 @@ impl WhatsAppApp {
             .tab_stop(true)
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                entity.update(cx, |app, cx| {
-                    if app.document_transfers.key(&document_scope_key(
-                        &app.account_scope(),
-                        &key.1,
-                        &key.2,
-                    )) != key
-                    {
-                        return;
-                    }
-                    let destination = app.document_transfers.dismiss(&key, id);
-                    app.pump_auto_downloads(cx);
-                    if retry && let Some(destination) = destination {
-                        app.save_media_for_chat(&key.1, &key.2, destination, cx);
-                    }
-                    cx.notify();
-                })
+                entity.update(cx, |app, cx| app.change_download(&key, id, retry, cx))
             })
         };
         let metrics = cx.product().metrics;
@@ -2177,24 +2231,6 @@ impl WhatsAppApp {
             crate::platform::pdf::preview(&path, cx);
         } else {
             self.save_media_for(message_id, DestinationForFile::PreviewPdf, cx);
-        }
-    }
-
-    /// Open the exact file produced by the save operation, if it still exists.
-    pub fn open_saved_document(&mut self, message_id: &str, cx: &mut Context<Self>) {
-        let Some(path) = self.saved_document_path(message_id) else {
-            return;
-        };
-        if path.is_file() {
-            crate::platform::pdf::open(&path, cx);
-        } else if let Some(scope) = self.document_scope(message_id) {
-            self.saved_documents.remove(&scope);
-            cx.notify();
-            self.notify_user(
-                crate::tr!(ThatFileIsNoLongerInDownloadsSaveItAgainToOpenIt),
-                crate::app::notices::Tone::Problem,
-                cx,
-            );
         }
     }
 
@@ -2374,14 +2410,14 @@ impl WhatsAppApp {
 
     /// Put a picture already in hand into the download cache.
     ///
-    /// Distinct from `download_document`, which fetches first: by the time
+    /// Distinct from a download, which fetches first: by the time
     /// the viewer can show a picture its bytes are local, and re-fetching
     /// them to save them would cost a round trip for nothing.
     pub(super) fn copy_media_file(&mut self, id: &str, cx: &mut Context<Self>) {
         self.save_media_for(id, DestinationForFile::Clipboard, cx);
     }
 
-    fn save_media_for(
+    pub(super) fn save_media_for(
         &mut self,
         message_id: &str,
         destination: DestinationForFile,
@@ -2474,6 +2510,10 @@ impl WhatsAppApp {
     /// Get the video player state for a message (if any)
     pub fn video_player_state(&self, message_id: &str) -> Option<VideoPlayerState> {
         self.video_players.get(message_id).map(|p| p.state())
+    }
+    /// The small first picture of a video that has been played.
+    pub fn video_poster(&self, message_id: &str) -> Option<Arc<gpui::RenderImage>> {
+        self.video_players.get(message_id).and_then(|p| p.poster())
     }
     /// Get current video frame for a message (if playing).
     /// Returns an `Arc<RenderImage>` — YUV→RGBA was already converted when
@@ -2609,29 +2649,42 @@ impl WhatsAppApp {
     /// The picture a location or a link preview carried, kept between frames
     /// for the reason [`Self::get_decoded_image`] gives.
     pub fn card_image(&self, message: &ChatMessage) -> Option<RetainedImage> {
-        /// Each is a few kilobytes, so the count is the whole bound.
-        const MAX_CARD_IMAGES: usize = 64;
         let bytes = message
             .location
             .as_ref()
             .map(|place| &place.thumbnail)
             .or_else(|| message.link_preview.as_ref().map(|link| &link.thumbnail))
             .filter(|bytes| !bytes.is_empty())?;
+        self.held_card_image(&message.id, bytes, |_| true)
+    }
+
+    /// The picture made from `bytes` once, where `usable` says they are one.
+    pub(super) fn held_card_image(
+        &self,
+        id: &str,
+        bytes: &Arc<Vec<u8>>,
+        usable: impl FnOnce(&[u8]) -> bool,
+    ) -> Option<RetainedImage> {
+        /// Each is a few kilobytes, so the count is the whole bound.
+        const MAX_CARD_IMAGES: usize = 64;
         let mut cache = self.card_images.borrow_mut();
-        if let Some((seen, image)) = cache.get(&message.id)
+        if let Some((seen, image)) = cache.get(id)
             && (Arc::ptr_eq(seen, bytes) || seen == bytes)
         {
             return Some(image.clone());
+        }
+        if !usable(bytes) {
+            return None;
         }
         let image = RetainedImage::new(Image::from_bytes(
             gpui::ImageFormat::Jpeg,
             bytes.as_ref().clone(),
         ));
-        cache.shift_remove(&message.id);
+        cache.shift_remove(id);
         if cache.len() >= MAX_CARD_IMAGES {
             cache.shift_remove_index(0);
         }
-        cache.insert(message.id.clone(), (Arc::clone(bytes), image.clone()));
+        cache.insert(id.to_owned(), (Arc::clone(bytes), image.clone()));
         Some(image)
     }
 
@@ -2750,7 +2803,7 @@ impl WhatsAppApp {
         // under a transient user activation, and the first play of a video
         // downloads and demuxes the attachment before any sound starts, so
         // the click that authorised it has long expired by the time
-        // `play_samples` calls `resume`. What that looks like is a video that
+        // `play_track` calls `resume`. What that looks like is a video that
         // plays with no sound at all. Free where a sound card needs no
         // permission, and harmless on the paths that turn out not to need it.
         self.audio_player.unlock();
@@ -2783,62 +2836,22 @@ impl WhatsAppApp {
                 }
                 self.pending_media_request = Some(message_id.clone());
 
-                let (needs_audio, audio_data) =
-                    if let Some(player) = self.video_players.get_mut(&message_id) {
-                        let resume_pos = player.current_time();
-                        let needs = player.play();
-                        let data = if needs {
-                            // A refcount, not the track: `samples` is shared.
-                            player
-                                .get_audio()
-                                .map(|a| (a.samples.clone(), 0, a.sample_rate))
-                        } else if !owns_audio {
-                            // Another media's start stole the paused sink, so a
-                            // plain resume() would leave this video silent;
-                            // re-feed its audio from the pause position
-                            // (samples are mono, so offset is seconds * rate).
-                            player.get_audio().map(|a| {
-                                let offset = ((resume_pos.as_secs_f64() * a.sample_rate as f64)
-                                    as usize)
-                                    .min(a.samples.len());
-                                // Where to start, rather than a copy of
-                                // everything from there on.
-                                (a.samples.clone(), offset, a.sample_rate)
-                            })
-                        } else {
-                            None
-                        };
-                        (needs, data)
-                    } else {
-                        return;
-                    };
+                let Some(player) = self.video_players.get_mut(&message_id) else {
+                    return;
+                };
+                let needs_audio = player.play();
 
                 self.active_media = ActiveMedia::Video {
                     message_id: message_id.clone(),
                 };
                 self.start_video_update_task(cx);
 
-                if let Some((samples, from, sample_rate)) = audio_data {
-                    info!(
-                        "Playing video audio: {} samples at {} Hz",
-                        samples.len() - from,
-                        sample_rate
-                    );
-                    if let Err(e) = self
-                        .audio_player
-                        .play_samples(&samples[from..], sample_rate)
-                    {
-                        warn!("Failed to play video audio: {}", e);
-                    } else {
-                        // Ownership only on success: recording it for a dead
-                        // sink would turn every later resume into a silent
-                        // no-op resume().
-                        self.audio = AudioHolder::VideoTrack {
-                            message_id: message_id.clone(),
-                        };
-                    }
-                } else if !needs_audio && self.audio.message_id() == Some(message_id.as_str()) {
-                    // Only resume if audio belongs to this video
+                // Another media's start stole the paused sink, or the sound
+                // ran out before the picture: a plain resume() would leave
+                // this video silent.
+                if needs_audio || !owns_audio || self.audio_player.is_finished() {
+                    self.start_video_sound(&message_id, cx);
+                } else {
                     self.audio_player.resume();
                 }
             }
@@ -2881,7 +2894,7 @@ impl WhatsAppApp {
         })
     }
 
-    fn video_media(&self, message_id: &str) -> Option<&velo_core::MediaContent> {
+    pub(super) fn video_media(&self, message_id: &str) -> Option<&velo_core::MediaContent> {
         let selected = self.selected_chat.as_deref().and_then(|jid| {
             self.find_chat(jid).and_then(|chat| {
                 chat.messages
@@ -2922,6 +2935,9 @@ impl WhatsAppApp {
 
         let local = self.local_video_bytes(&message_id);
         let cache_key = self.video_cache_key(&message_id);
+        let gif = self
+            .video_media(&message_id)
+            .is_some_and(|media| media.is_animated);
         let cache = self.media_cache();
         if local.is_none() && cache_key.is_none() && downloadable.is_none() {
             warn!("Cannot play video: no local bytes and nothing to download");
@@ -2969,13 +2985,18 @@ impl WhatsAppApp {
         // Create or get player and set to downloading
         let player = self.video_players.entry(message_id.clone()).or_default();
         let preparation = player.set_downloading();
+        player.set_looping(gif);
 
         let msg_id = message_id.clone();
-        let download_rx = downloadable.and_then(|downloadable| {
-            self.client
-                .as_ref()
-                .map(|client| client.download_downloadable_media(downloadable))
-        });
+        let download_rx = downloadable
+            .filter(|_| local.is_none())
+            .zip(self.client.as_ref())
+            .map(|(downloadable, client)| {
+                let (meter, progress) =
+                    super::transfer_meter::Meter::subscribe(downloadable.file_length, cx);
+                self.viewer_video.meter = Some(meter);
+                client.download_with_progress(downloadable, Some(progress))
+            });
 
         // Spawn a GPUI task to reuse local bytes or await the download.
         cx.spawn(async move |entity: WeakEntity<Self>, cx| {
@@ -3044,7 +3065,23 @@ impl WhatsAppApp {
                         return;
                     }
 
-                    let decode_result = crate::video::build_decoder(cx, data).await;
+                    let mut decode_result = crate::video::build_decoder(cx, data).await;
+                    let audio = decode_result
+                        .as_mut()
+                        .ok()
+                        .and_then(|decoder| decoder.take_audio())
+                        .filter(|_| !gif);
+                    // Still in the background: a long track is converted for
+                    // the speaker before the window hears about it.
+                    let track = match audio.clone() {
+                        Some(audio) => {
+                            cx.background_spawn(async move {
+                                AudioPlayer::prepare_track(&audio.samples, audio.sample_rate).ok()
+                            })
+                            .await
+                        }
+                        None => None,
+                    };
 
                     // Update only the opening that requested this preparation.
                     let _ = entity.update(cx, |app, cx| {
@@ -3056,22 +3093,20 @@ impl WhatsAppApp {
                             return;
                         }
                         match decode_result {
-                            Ok(mut decoder) => {
+                            Ok(decoder) => {
                                 info!(
                                     "Video decoded: {} frames, {:.1}s",
                                     decoder.frame_count(),
                                     decoder.duration().as_secs_f64()
                                 );
 
-                                // Extract audio before loading decoder into player
-                                let audio = decoder.take_audio();
-
                                 if let Some(player) = app.video_players.get_mut(&msg_id) {
                                     player.load(decoder);
 
                                     // Store audio in player for replay capability
-                                    if let Some(ref audio_data) = audio {
-                                        player.set_audio(audio_data.clone());
+                                    if let Some(audio) = audio {
+                                        player.set_audio(audio);
+                                        player.set_track(track);
                                     }
                                     // Don't call play() here - let the first frame render first
                                     // so GPUI can decode the WebP image before playback starts
@@ -3084,7 +3119,6 @@ impl WhatsAppApp {
 
                                 // Schedule play() for the next frame to allow GPUI to decode the image
                                 let msg_id_for_play = msg_id.clone();
-                                let audio_for_play = audio;
                                 cx.spawn(async move |entity: WeakEntity<Self>, cx| {
                                     // Wait one frame (~16ms at 60fps) for GPUI to decode the first frame
                                     crate::platform::sleep(std::time::Duration::from_millis(16))
@@ -3106,22 +3140,8 @@ impl WhatsAppApp {
                                             };
                                             app.start_video_update_task(cx);
 
-                                            if needs_audio && let Some(audio) = audio_for_play {
-                                                info!(
-                                                    "Playing video audio: {} samples at {} Hz",
-                                                    audio.samples.len(),
-                                                    audio.sample_rate
-                                                );
-                                                if let Err(e) = app
-                                                    .audio_player
-                                                    .play_samples(&audio.samples, audio.sample_rate)
-                                                {
-                                                    warn!("Failed to play video audio: {}", e);
-                                                } else {
-                                                    app.audio = AudioHolder::VideoTrack {
-                                                        message_id: msg_id_for_play.clone(),
-                                                    };
-                                                }
+                                            if needs_audio {
+                                                app.start_video_sound(&msg_id_for_play, cx);
                                             }
                                         }
                                         cx.notify();
@@ -3147,7 +3167,7 @@ impl WhatsAppApp {
                             .get_mut(&msg_id)
                             .filter(|player| player.owns_preparation(&preparation))
                         {
-                            player.set_error(what_went_wrong(
+                            player.set_error(download_notice(
                                 crate::tr!(CouldNotDownloadThatVideo),
                                 &e,
                             ));
@@ -3216,6 +3236,33 @@ pub(super) fn document_state_matches(
 ) -> bool {
     current_generation == expected_generation
         && (current_account == expected_account || expected_account == "|")
+}
+
+// A daemon diagnostic can contain library debug output, paths or URLs.
+// Never interpolate it, even for older daemons or unexpected failures.
+fn download_notice(what: &str, failure: &crate::session::Failure) -> String {
+    let advice = match failure.detail.as_str() {
+        "media_offline" | "Client not available" => crate::tr!(MediaOffline),
+        _ if failure.retryable => crate::tr!(MediaTryAgain),
+        _ => crate::tr!(MediaStorage),
+    };
+    format!("{what}. {advice}")
+}
+
+#[test]
+fn media_notice_never_echoes_internal_errors() {
+    use crate::session::Failure;
+    let reason =
+        Failure::worth_retrying("MediaFailure { iq_kind: Some(not_connected), private_url }");
+    assert_eq!(
+        download_notice("Photo", &reason),
+        format!("Photo. {}", crate::tr!(MediaTryAgain))
+    );
+    assert!(
+        download_notice("Photo", &Failure::worth_retrying("media_offline"))
+            .contains(crate::tr!(MediaOffline))
+    );
+    assert!(!download_notice("File", &Failure::permanent("private_path")).contains("private_path"));
 }
 
 /// Put a failure in front of the person who asked for it.

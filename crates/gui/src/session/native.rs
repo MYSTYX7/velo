@@ -67,6 +67,34 @@ pub(super) fn connect_control() -> std::io::Result<(Session, Events)> {
         pictures,
         recover,
         hangup,
+        false,
+        &mut session,
+    )?;
+    Ok((session, events))
+}
+
+/// One account's chat list, for [`Session::attach_summaries`].
+pub(super) fn connect_summaries(
+    account: velo_core::AccountId,
+) -> std::io::Result<(Session, Events)> {
+    let (reader, writer) = connect_or_start()?.split()?;
+    let hangup = reader.hangup()?;
+    let attach::Attached {
+        mut session,
+        events,
+        sink,
+        pending,
+        pictures,
+        recover,
+    } = attach::begin_summaries(Link::over_stream(writer), Arc::new(Directory), account)?;
+    start_reader(
+        reader,
+        sink,
+        pending,
+        pictures,
+        recover,
+        hangup,
+        true,
         &mut session,
     )?;
     Ok((session, events))
@@ -118,6 +146,7 @@ fn connect_over_account(
         pictures,
         recover,
         hangup,
+        false,
         &mut session,
     )?;
 
@@ -145,6 +174,7 @@ fn start_reader(
     pictures: crate::video::LatestFrames,
     recover: crate::video::RecoverySink,
     hangup: velo_ipc::Hangup,
+    summaries: bool,
     session: &mut Session,
 ) -> std::io::Result<()> {
     let (alive, until_gone) = std::sync::mpsc::channel::<()>();
@@ -155,7 +185,7 @@ fn start_reader(
         .name("velo-ipc".to_string())
         .spawn(move || {
             let _alive = alive;
-            read_frames(reader, &sink, &pending, &pictures, recover);
+            read_frames(reader, &sink, &pending, &pictures, recover, summaries);
         })?;
 
     session.ends_with(Teardown::new(move || {
@@ -196,9 +226,11 @@ fn read_frames(
     pending: &Pending,
     pictures: &crate::video::LatestFrames,
     recover: crate::video::RecoverySink,
+    summaries: bool,
 ) {
     let cache = Directory;
     let mut frames = Frames::new(events, pending, &cache, pictures, recover);
+    frames.summaries = summaries;
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         read_loop(stream, &mut frames);
     }))

@@ -68,6 +68,8 @@ pub(crate) struct StateInner {
     /// the window.
     placed_from: Option<(usize, Pixels)>,
     pub(crate) items: SumTree<ListItem>,
+    /// Counts what moved the list other than the steps of a [`crate::ScrollTarget`].
+    pub(crate) jumps: usize,
     pub(crate) scroll_anchor: Option<ScrollAnchor>,
     alignment: ListAlignment,
     overdraw: Pixels,
@@ -324,6 +326,7 @@ impl ListState {
             placed_from: None,
             items: SumTree::default(),
             scroll_anchor: None,
+            jumps: 0,
             alignment,
             overdraw,
             scroll_handler: None,
@@ -364,6 +367,7 @@ impl ListState {
         let old_count = {
             let state = &mut *self.0.borrow_mut();
             crate::fast::dependencies::StateVersion::bump(&state.version);
+            state.jumps += 1;
             state.reset = true;
             state.measuring_behavior.reset();
             state.set_scroll_anchor(None);
@@ -573,6 +577,7 @@ impl ListState {
 
         let current_offset = self.logical_scroll_top();
         let state = &mut *self.0.borrow_mut();
+        state.jumps += 1;
         crate::fast::dependencies::StateVersion::bump(&state.version);
 
         if distance < px(0.) {
@@ -606,6 +611,7 @@ impl ListState {
     /// growing (e.g. during streaming).
     pub fn scroll_to_end(&self) {
         let state = &mut *self.0.borrow_mut();
+        state.jumps += 1;
         crate::fast::layers::lists::note_scrolled_to_end(state);
         let item_count = state.items.summary().count;
         state.set_scroll_anchor(Some(ListOffset {
@@ -681,6 +687,7 @@ impl ListState {
     /// Scroll the list to the given offset
     pub fn scroll_to(&self, mut scroll_top: ListOffset) {
         let state = &mut *self.0.borrow_mut();
+        state.jumps += 1;
         let scroll_start = crate::fast::dependencies::ListScrollStart::of(state);
         let item_count = state.items.summary().count;
         if scroll_top.item_ix >= item_count {
@@ -699,6 +706,7 @@ impl ListState {
     /// Scroll the list to the given item, such that the item is fully visible.
     pub fn scroll_to_reveal_item(&self, ix: usize) {
         let state = &mut *self.0.borrow_mut();
+        state.jumps += 1;
         crate::fast::dependencies::StateVersion::bump(&state.version);
 
         let mut scroll_top = state.logical_scroll_top();
@@ -981,6 +989,56 @@ impl StateInner {
 
         crate::fast::layers::invalidate::note_list_scrolled(window, &self.version, current_view);
         cx.notify(current_view);
+    }
+
+    /// Where the view is over all rows, the farthest it can be, and its top.
+    fn place(&self) -> (Pixels, Pixels, ListOffset) {
+        let height = self
+            .last_layout_bounds
+            .map_or(px(0.), |bounds| bounds.size.height);
+        let padding = self.last_padding.unwrap_or_default();
+        let max =
+            (self.items.summary().height + padding.top + padding.bottom - height).max(px(0.));
+        let top = self.logical_scroll_top();
+        (self.scroll_top(&top).min(max).max(px(0.)), max, top)
+    }
+
+    /// How far the list can go towards its first and its last row, infinitely
+    /// where rows were not measured yet.
+    pub(crate) fn room(&self) -> (Pixels, Pixels) {
+        if self.reset {
+            return Default::default();
+        }
+        let (at, max, top) = self.place();
+        let mut cursor = self.items.cursor::<Count>(());
+        let above: ListItemSummary = cursor.summary(&Count(top.item_ix), Bias::Right);
+        let below: ListItemSummary =
+            cursor.summary(&Count(self.items.summary().count), Bias::Right);
+        let known = |rows: ListItemSummary, room: Pixels| {
+            if rows.has_unknown_height {
+                px(f32::INFINITY)
+            } else {
+                room
+            }
+        };
+        (known(above, at), known(below, max - at))
+    }
+
+    /// Moves the list by a step of a [`crate::ScrollTarget`].
+    pub(crate) fn step(
+        &mut self,
+        by: Point<Pixels>,
+        view: EntityId,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(bounds) = self.last_layout_bounds else {
+            return;
+        };
+        let (at, _, top) = self.place();
+        // At rest its top is past the last row, which is no place to count from.
+        let by = point(by.x, by.y + self.scroll_top(&top) - at);
+        self.scroll(&top, bounds.size.height, by, view, window, cx);
     }
 
     pub(crate) fn logical_scroll_top(&self) -> ListOffset {
@@ -1509,6 +1567,7 @@ impl StateInner {
     // Scrollbar support
 
     fn set_offset_from_scrollbar(&mut self, point: Point<Pixels>) {
+        self.jumps += 1;
         let Some(bounds) = self.last_layout_bounds else {
             return;
         };
@@ -1747,6 +1806,14 @@ impl Element for List {
         let mut accumulated_scroll_delta = ScrollDelta::default();
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
+                if let ScrollDelta::Lines(lines) = event.delta {
+                    let target = || crate::ScrollTarget::list(&list_state, current_view);
+                    let lines = point(0., lines.y);
+                    if crate::fast::wheel_turn::offered(lines, event, target, window, cx) {
+                        return;
+                    }
+                }
+                list_state.0.borrow_mut().jumps += 1;
                 accumulated_scroll_delta = accumulated_scroll_delta.coalesce(event.delta);
                 let pixel_delta = accumulated_scroll_delta.pixel_delta(px(20.));
                 list_state.0.borrow_mut().scroll(

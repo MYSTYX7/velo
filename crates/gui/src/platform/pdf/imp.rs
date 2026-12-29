@@ -131,6 +131,17 @@ struct Reader {
     scroll: ScrollHandle,
     drag: Option<Point<Pixels>>,
 }
+
+/// Keeps the number of the page right until the wheel's glide is over.
+fn follow(reader: gpui::WeakEntity<Reader>, window: &Window) {
+    window.on_next_frame(move |window, cx| {
+        let open = reader.update(cx, |reader, cx| reader.scrolled(cx)).is_ok();
+        if open && crate::glide::is_under_way(window) {
+            follow(reader, window);
+        }
+    });
+}
+
 impl Reader {
     fn new(source: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find in PDF"));
@@ -576,10 +587,7 @@ impl Render for Reader {
                 cx.listener(|this, _, _, _| this.drag = None),
             )
             .on_scroll(cx.listener(|_, _, window, cx| {
-                let weak = cx.weak_entity();
-                window.on_next_frame(move |_, cx| {
-                    let _ = weak.update(cx, |reader, cx| reader.scrolled(cx));
-                });
+                follow(cx.weak_entity(), window);
             }))
             .child(strip);
         div()

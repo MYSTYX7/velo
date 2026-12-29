@@ -76,6 +76,19 @@ impl Search {
         }
     }
 
+    /// Whether [`Self::refresh_hints`] has something to do.
+    pub(super) fn hints_are_stale(&self, destination: Destination) -> bool {
+        self.language != crate::i18n::Language::current()
+            || (self.list_input.is_some() && self.list_hint != Self::list_hint_for(destination))
+    }
+
+    fn list_hint_for(destination: Destination) -> &'static str {
+        match destination {
+            Destination::Channels => crate::tr!(SearchChannels),
+            _ => crate::tr!(SearchChats),
+        }
+    }
+
     /// Keep what the fields say in step with the language and the list shown.
     pub(super) fn refresh_hints(
         &mut self,
@@ -83,10 +96,7 @@ impl Search {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let hint = match destination {
-            Destination::Channels => crate::tr!(SearchChannels),
-            _ => crate::tr!(SearchChats),
-        };
+        let hint = Self::list_hint_for(destination);
         if let Some(input) = self.list_input.as_ref().filter(|_| self.list_hint != hint) {
             self.list_hint = hint;
             input.update(cx, |input, cx| input.set_placeholder(hint, window, cx));

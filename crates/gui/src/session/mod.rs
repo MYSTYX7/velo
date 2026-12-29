@@ -95,8 +95,8 @@ use velo_ipc::{CallAction, ClientRequest, Link, PageCursor, Request, RequestId};
 use portable_atomic::AtomicU64;
 use tokio::sync::oneshot;
 use velo_ipc::{
-    Download, EditMessage, LoadChats, LoadMessages, MarkRead, MarkStatusWatched, RevokeMessage,
-    SendAudio, SendMedia, SendReaction, SendText, Typing, VotePoll,
+    Download, EditMessage, LoadChats, LoadMessages, MarkRead, MarkStatusWatched, ReactionSticker,
+    RevokeMessage, SendAudio, SendMedia, SendReaction, SendText, Typing, VotePoll,
 };
 
 pub use self::sink::Events;
@@ -123,6 +123,8 @@ pub struct Attachment {
     pub mime_type: String,
     pub file_name: String,
     pub caption: Option<String>,
+    /// Whom that line tags.
+    pub mentions: velo_core::OutgoingMentions,
 }
 
 /// What the reader hands the front end.
@@ -150,11 +152,17 @@ pub enum FromDaemon {
     /// Who this device is linked as, at the moment this client attached.
     Account(Option<velo_ipc::AccountIdentity>),
     /// A profile picture is ready in the daemon media cache.
-    Avatar { jid: String, key: String },
+    Avatar {
+        jid: String,
+        key: String,
+    },
     /// A local cache read completed. It cannot change the selected picture.
     AvatarLoaded,
     /// An avatar resolution, download, or materialization failed.
-    AvatarFailed { jid: String, retryable: bool },
+    AvatarFailed {
+        jid: String,
+        retryable: bool,
+    },
     /// Every plugin the daemon has loaded, and what each wants drawn.
     ///
     /// State, and whole every time: a plugin published its interface when it
@@ -168,6 +176,19 @@ pub enum FromDaemon {
     OpenLink(String),
     /// A notification for this chat was clicked.
     OpenChat(String),
+    /// An account's whole chat list, as rows without messages. This and the
+    /// two below come only from [`Session::attach_summaries`].
+    Summaries(Vec<Chat>),
+    /// One of those rows changed, or is new.
+    Summary(Box<Chat>),
+    /// One of them is gone.
+    SummaryGone(String),
+    /// Every account on this computer, whenever one changes. Only the control
+    /// connection says this.
+    Accounts(velo_ipc::AccountsSnapshot),
+    /// A notification for another account was clicked: show that one.
+    FocusAccount(AccountId),
+    Navigate(velo_ipc::TrayDestination),
     /// Somebody asked for the front end to go away — the tray's Hide, or
     /// its icon clicked while this window is up.
     HideWindow,
@@ -209,7 +230,9 @@ pub enum FromDaemon {
     /// window that keeps the request in flight forever is one that never asks
     /// again, and the line under the name is worth another attempt the next
     /// time the conversation is opened.
-    MembersLost { jid: String },
+    MembersLost {
+        jid: String,
+    },
     /// A page that never arrived, so whoever is waiting can stop waiting.
     ///
     /// Named by what was asked for rather than carrying an error: a timeline
@@ -314,6 +337,20 @@ impl From<&velo_ipc::ProtocolError> for Failure {
 /// an event per block when a window is minimized or busy.
 pub(crate) type ByteSender = tokio::sync::watch::Sender<(u32, u64)>;
 
+/// Where the sticker to react with is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StickerSource {
+    /// A file of this side's.
+    Bytes(Vec<u8>),
+    /// One in a chat.
+    Message {
+        chat_jid: String,
+        message_id: String,
+    },
+    /// One somebody already gave the same message, by its reaction key.
+    Given(String),
+}
+
 /// What to do when a request comes back, by the id it was sent under.
 ///
 /// The daemon answers everything under the id it was asked with, so this is
@@ -324,12 +361,19 @@ enum Awaiting {
     Account(oneshot::Sender<Result<velo_core::AccountId, String>>),
     /// A message mutation whose result must reach the action that opened it.
     Mutation(oneshot::Sender<Result<(), Failure>>),
+    /// The same for a reaction with a sticker of this side's, which carries
+    /// what it staged for the reason a send does.
+    StickerReaction {
+        tell: oneshot::Sender<Result<(), Failure>>,
+        staged: String,
+    },
     Download(
         oneshot::Sender<Result<std::sync::Arc<Vec<u8>>, Failure>>,
         Option<ByteSender>,
     ),
     /// What this account occupies on disk, for the Storage pane.
     Storage(oneshot::Sender<StorageUsage>),
+    Wrapped(oneshot::Sender<Result<Box<velo_core::Wrapped>, String>>),
     CallHistory(oneshot::Sender<Result<Vec<velo_core::CallHistoryEntry>, String>>),
     SearchResults(oneshot::Sender<Result<Vec<(String, velo_core::ChatMessage)>, String>>),
     ChatActed(oneshot::Sender<Result<(), String>>),
@@ -418,9 +462,11 @@ impl Awaiting {
         match self {
             Self::Account(tx) => tx.is_closed(),
             Self::Mutation(tx) => tx.is_closed(),
+            Self::StickerReaction { tell, .. } => tell.is_closed(),
             Self::Download(tx, _) => tx.is_closed(),
             Self::Storage(tx) => tx.is_closed(),
             Self::CallDevices(tx) => tx.is_closed(),
+            Self::Wrapped(tx) => tx.is_closed(),
             Self::CallHistory(tx) => tx.is_closed(),
             Self::SearchResults(tx) => tx.is_closed(),
             Self::ChatActed(tx) => tx.is_closed(),
@@ -468,6 +514,9 @@ impl Awaiting {
         let detail = failure.detail.as_str();
         match self {
             Self::Account(tx) => {
+                let _ = tx.send(Err(detail.to_string()));
+            }
+            Self::Wrapped(tx) => {
                 let _ = tx.send(Err(detail.to_string()));
             }
             Self::CallHistory(tx) => {
@@ -522,7 +571,7 @@ impl Awaiting {
             Self::CallDevices(tx) => {
                 let _ = tx.send(Err(detail.to_string()));
             }
-            Self::Mutation(tx) => {
+            Self::Mutation(tx) | Self::StickerReaction { tell: tx, .. } => {
                 let _ = tx.send(Err(failure.clone()));
             }
             // The only caller that reads more than the sentence: whether
@@ -608,7 +657,7 @@ impl Awaiting {
     fn staged_key(&self) -> Option<&str> {
         match self {
             Self::Send { staged, .. } => staged.as_deref(),
-            Self::Installed { staged, .. } => Some(staged),
+            Self::Installed { staged, .. } | Self::StickerReaction { staged, .. } => Some(staged),
             _ => None,
         }
     }
@@ -941,6 +990,9 @@ impl Drop for Session {
 }
 
 impl Session {
+    /// Whether [`Self::attach_summaries`] can work here at all.
+    pub const SUMMARIES: bool = cfg!(not(target_family = "wasm"));
+
     /// Attach to the daemon, however this front end reaches one.
     ///
     /// Returns the events it will publish. The daemon reloads history for a
@@ -1040,6 +1092,33 @@ impl Session {
         {
             let _ = cx;
             Self::connect(account).await
+        }
+    }
+
+    /// Follow an account's chat list and nothing else.
+    ///
+    /// For a list that shows several accounts at once: no messages, no calls,
+    /// and not counted as a window, so the daemon goes on notifying for the
+    /// account exactly as it does while nobody is looking at it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::connect`], and always in a page, whose daemon holds one
+    /// account.
+    pub async fn attach_summaries(
+        account: velo_core::AccountId,
+        cx: &mut gpui::AsyncApp,
+    ) -> std::io::Result<(Self, Events)> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            use gpui::AppContext as _;
+            cx.background_spawn(async move { native::connect_summaries(account) })
+                .await
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (account, cx);
+            Err(std::io::ErrorKind::Unsupported.into())
         }
     }
 
@@ -1299,6 +1378,7 @@ impl SessionHandle {
             mime_type,
             file_name,
             caption,
+            mentions,
         } = file;
         let request = |upload, local_id| {
             ClientRequest::SendMedia(Box::new(SendMedia {
@@ -1308,6 +1388,7 @@ impl SessionHandle {
                 mime_type,
                 file_name,
                 caption,
+                mentions,
                 local_id: Some(local_id),
                 quoted,
             }))
@@ -1433,6 +1514,19 @@ impl SessionHandle {
             local_id,
             staged: Some(upload.clone()),
         });
+        self.stage_and_deliver(id, &upload, payload, progress, what, request);
+    }
+
+    /// Stage a payload and write the frame naming it once it has landed.
+    fn stage_and_deliver(
+        &self,
+        id: RequestId,
+        upload: &str,
+        payload: Vec<u8>,
+        progress: Option<ByteSender>,
+        what: &'static str,
+        request: ClientRequest,
+    ) {
         // Claimed before the upload begins, so anything sent while it runs
         // queues behind it rather than overtaking it on the wire, and so
         // that a second payload claims the place *after* this one whichever
@@ -1447,7 +1541,7 @@ impl SessionHandle {
         // with it. One clone rather than five, and no picture: see [`Conn`].
         let conn = self.conn.clone();
         self.conn.media.stage_observed(
-            &upload,
+            upload,
             payload,
             progress,
             Box::new(move |staged| match staged {
@@ -1537,16 +1631,70 @@ impl SessionHandle {
 
     /// React to a message, or remove our reaction with an empty emoji.
     ///
-    /// Fire-and-forget like typing, not tracked like a send: there is no
-    /// bubble drawn ahead of it to rename or fail, and the network echo
-    /// arriving as `ReactionReceived` is the confirmation. The optimistic
-    /// row the timeline paints is reverted only by the next history load.
-    pub fn send_reaction(&self, chat_jid: &str, message_id: &str, emoji: &str) {
-        self.tell(ClientRequest::SendReaction(Box::new(SendReaction {
-            chat_jid: chat_jid.to_string(),
-            message_id: message_id.to_string(),
-            emoji: emoji.to_string(),
-        })));
+    /// The window draws its own reaction ahead of this, so the answer is what
+    /// says whether that may stay: refusals and a lost connection come back
+    /// as a [`Failure`].
+    pub fn send_reaction(
+        &self,
+        chat_jid: &str,
+        message_id: &str,
+        emoji: &str,
+    ) -> oneshot::Receiver<Result<(), Failure>> {
+        let (tx, rx) = oneshot::channel();
+        self.ask(
+            ClientRequest::SendReaction(Box::new(SendReaction {
+                chat_jid: chat_jid.to_string(),
+                message_id: message_id.to_string(),
+                emoji: emoji.to_string(),
+                sticker: None,
+            })),
+            Awaiting::Mutation(tx),
+        );
+        rx
+    }
+
+    /// React with a sticker, answered as [`Self::send_reaction`] is. `name`
+    /// is unique to this request: a sticker given as bytes is staged under it.
+    pub fn send_sticker_reaction(
+        &self,
+        chat_jid: &str,
+        message_id: &str,
+        sticker: StickerSource,
+        name: &str,
+    ) -> oneshot::Receiver<Result<(), Failure>> {
+        let (tx, rx) = oneshot::channel();
+        let request = |sticker| {
+            ClientRequest::SendReaction(Box::new(SendReaction {
+                chat_jid: chat_jid.to_string(),
+                message_id: message_id.to_string(),
+                emoji: String::new(),
+                sticker: Some(sticker),
+            }))
+        };
+        let sticker = match sticker {
+            StickerSource::Message {
+                chat_jid,
+                message_id,
+            } => ReactionSticker::Message {
+                chat_jid,
+                message_id,
+            },
+            StickerSource::Given(key) => ReactionSticker::Reaction { key },
+            StickerSource::Bytes(bytes) => {
+                let upload = velo_ipc::account_staged_key(self.conn.account, &sanitize(name));
+                let request = request(ReactionSticker::Upload {
+                    upload: upload.clone(),
+                });
+                let id = self.reserve(Awaiting::StickerReaction {
+                    tell: tx,
+                    staged: upload.clone(),
+                });
+                self.stage_and_deliver(id, &upload, bytes, None, "that sticker", request);
+                return rx;
+            }
+        };
+        self.ask(request(sticker), Awaiting::Mutation(tx));
+        rx
     }
 
     /// Star or unstar a message. Fire-and-forget like a reaction: the
@@ -1594,18 +1742,42 @@ impl SessionHandle {
         }));
     }
 
-    /// Vote on a poll by option index.
-    ///
-    /// Fire-and-forget like typing: there is no bubble to rename on refusal,
-    /// and the daemon answers a vote it cannot cast with a log line. The
-    /// caller names the chat because a bubble does not know which
-    /// conversation it is drawn in.
-    pub fn vote_poll(&self, chat_jid: &str, poll_id: &str, selected_option_indices: Vec<u32>) {
-        self.tell(ClientRequest::VotePoll(VotePoll {
-            chat_jid: chat_jid.to_string(),
-            poll_id: poll_id.to_string(),
-            selected_option_indices,
-        }));
+    /// Vote on a poll by option index. Answered once the vote has been sent,
+    /// or was not.
+    pub fn vote_poll(
+        &self,
+        chat_jid: &str,
+        poll_id: &str,
+        selected_option_indices: Vec<u32>,
+    ) -> oneshot::Receiver<Result<(), Failure>> {
+        let (tx, rx) = oneshot::channel();
+        self.ask(
+            ClientRequest::VotePoll(VotePoll {
+                chat_jid: chat_jid.to_string(),
+                poll_id: poll_id.to_string(),
+                selected_option_indices,
+            }),
+            Awaiting::Mutation(tx),
+        );
+        rx
+    }
+
+    /// Have the votes a poll had before this device could see them fetched.
+    /// Fails when some may still be missing.
+    pub fn complete_poll_votes(
+        &self,
+        chat_jid: &str,
+        poll_id: &str,
+    ) -> oneshot::Receiver<Result<(), Failure>> {
+        let (tx, rx) = oneshot::channel();
+        self.ask(
+            ClientRequest::CompletePollVotes(velo_ipc::PollRef {
+                chat_jid: chat_jid.to_string(),
+                poll_id: poll_id.to_string(),
+            }),
+            Awaiting::Mutation(tx),
+        );
+        rx
     }
 
     /// Send a poll to `jid`. Accepted when the daemon takes it; the poll
@@ -1970,6 +2142,41 @@ impl SessionHandle {
         self.tell(ClientRequest::ForgetSession);
     }
 
+    /// Make room for one more account, answering with its id once it can be
+    /// attached to and paired.
+    pub fn create_account(&self) -> oneshot::Receiver<Result<velo_core::AccountId, String>> {
+        let (tx, rx) = oneshot::channel();
+        self.ask(ClientRequest::CreateAccount, Awaiting::Account(tx));
+        rx
+    }
+
+    /// Delete an account and everything it holds on this computer.
+    pub fn remove_account(
+        &self,
+        account: velo_core::AccountId,
+    ) -> oneshot::Receiver<Result<(), Failure>> {
+        let (tx, rx) = oneshot::channel();
+        self.ask(
+            ClientRequest::RemoveAccount { account },
+            Awaiting::Mutation(tx),
+        );
+        rx
+    }
+
+    /// Name an account on this computer; `None` restores its WhatsApp name.
+    pub fn rename_account(
+        &self,
+        account: velo_core::AccountId,
+        label: Option<String>,
+    ) -> oneshot::Receiver<Result<(), Failure>> {
+        let (tx, rx) = oneshot::channel();
+        self.ask(
+            ClientRequest::RenameAccount { account, label },
+            Awaiting::Mutation(tx),
+        );
+        rx
+    }
+
     pub fn relink_account(
         &self,
         account: velo_core::AccountId,
@@ -1978,6 +2185,19 @@ impl SessionHandle {
         self.ask(
             ClientRequest::RelinkAccount { account },
             Awaiting::Account(tx),
+        );
+        rx
+    }
+
+    pub fn wrapped(
+        &self,
+        year: i32,
+        hidden: Vec<String>,
+    ) -> oneshot::Receiver<Result<Box<velo_core::Wrapped>, String>> {
+        let (tx, rx) = oneshot::channel();
+        self.ask(
+            ClientRequest::LoadWrapped { year, hidden },
+            Awaiting::Wrapped(tx),
         );
         rx
     }
@@ -2853,6 +3073,14 @@ mod tests {
             }
             .staged_key(),
             Some("u-local.1")
+        );
+        assert_eq!(
+            Awaiting::StickerReaction {
+                tell: oneshot::channel().0,
+                staged: "u-local.2".into(),
+            }
+            .staged_key(),
+            Some("u-local.2")
         );
         assert_eq!(
             Awaiting::StatusView {

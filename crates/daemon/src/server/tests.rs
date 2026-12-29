@@ -770,6 +770,7 @@ async fn a_picked_file_reaches_the_session_as_it_was_described() {
         mime_type: "image/jpeg".into(),
         file_name: "praia.jpg".into(),
         caption: Some("olha isso".into()),
+        mentions: Default::default(),
         local_id: Some("local-1".into()),
         quoted: Some(velo_core::QuotedMessage {
             message_id: "3EB0A".into(),
@@ -828,6 +829,12 @@ async fn gui_edit_and_delete_reach_the_session_without_an_early_ack() {
             message_id: "DELETE-EVERYONE-1".into(),
             for_everyone: true,
         }),
+        ClientRequest::SendReaction(Box::new(velo_ipc::SendReaction {
+            chat_jid: "a@s.whatsapp.net".into(),
+            message_id: "REACT-1".into(),
+            emoji: "👍".into(),
+            sticker: None,
+        })),
     ] {
         let (commands, taken) = bridge(CommandOutcome::Accepted);
         let answer = handle_request(
@@ -857,6 +864,10 @@ async fn gui_edit_and_delete_reach_the_session_without_an_early_ack() {
                     request.for_everyone,
                     request.message_id == "DELETE-EVERYONE-1"
                 );
+            }
+            Action::SendReaction { id, request, .. } => {
+                assert_eq!(id, Some(42));
+                assert_eq!(request.message_id, "REACT-1");
             }
             action => panic!("unexpected action: {action:?}"),
         }

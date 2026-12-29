@@ -268,6 +268,7 @@ impl WhatsAppApp {
                 self.app_state = AppState::Connected;
                 self.avatar_manager.on_connected();
                 self.link_pictures.reconnected();
+                self.earlier_votes.new_connection();
                 if let Some(client) = self.client.as_ref() {
                     client.set_online(self.window_focused);
                 }
@@ -277,6 +278,7 @@ impl WhatsAppApp {
                 if let Some(jid) = self.selected_chat.clone() {
                     self.request_group_members(&jid);
                 }
+                self.refresh_scheduled(cx);
                 cx.notify();
             }
             UiEvent::LoggedOut(message) => {
@@ -458,8 +460,10 @@ impl WhatsAppApp {
                 message_id,
                 sender,
                 emoji,
+                sticker,
             } => {
-                self.handle_reaction_received(chat_jid, message_id, sender, emoji, cx);
+                let sticker = sticker.map(|sticker| *sticker);
+                self.handle_reaction_received(chat_jid, message_id, sender, emoji, sticker, cx);
                 cx.notify();
             }
             UiEvent::PollVotesChanged {

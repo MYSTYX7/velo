@@ -245,6 +245,16 @@ impl ResponsiveLayout {
             .clamp(minimum, maximum)
     }
 
+    /// The list's width in rems once its edge is dragged to `width`: the one
+    /// this window can draw, so a pointer that went on past the limit is not
+    /// remembered as a wish for more.
+    pub fn dragged_sidebar_rem(self, width: Pixels) -> f32 {
+        let rem = self.metrics.rem_size();
+        let show_details = self.show_details;
+        let drawn = self.with_panes(Some(f32::from(width) / rem), show_details);
+        f32::from(drawn.sidebar_width()) / rem
+    }
+
     pub fn rail_width(&self) -> Pixels {
         if self.is_mobile() {
             Pixels::ZERO
@@ -334,9 +344,14 @@ impl ResponsiveLayout {
         f32::from(upper.min(self.picture_room()))
     }
 
-    /// The hover actions beside a bubble, counting the largest strip of them.
+    /// The hover actions beside a bubble: the icons, or on a phone the largest
+    /// strip of buttons.
     fn hover_actions_width(&self) -> Pixels {
-        self.metrics.icon_button() * 3.0 + self.metrics.space_xxs() * 2.0
+        if self.is_mobile() {
+            self.metrics.icon_button() * 3.0 + self.metrics.space_xxs() * 2.0
+        } else {
+            crate::components::message_bubble::gutter_width(self.metrics)
+        }
     }
 
     /// The widest picture whose bubble fits its row. Words wrap when a narrow
@@ -525,6 +540,27 @@ mod sticker_tests {
     }
 
     #[test]
+    fn a_narrow_window_limits_the_list_but_not_the_width_it_was_given() {
+        let metrics = Metrics::default();
+        let at = |width: f32, wish| {
+            ResponsiveLayout::new(size(px(width), px(850.0)), MobilePanel::Chat, metrics)
+                .with_panes(Some(wish), false)
+        };
+        let wide = at(1600.0, 20.0);
+        let wish = wide.dragged_sidebar_rem(px(500.0));
+        assert_eq!(at(1600.0, wish).sidebar_width(), px(500.0));
+        assert!(at(740.0, wish).sidebar_width() < px(500.0));
+        assert_eq!(at(1600.0, wish).sidebar_width(), px(500.0));
+
+        // Dragged past either end, it is the width on screen that counts.
+        for beyond in [-300.0, 3000.0] {
+            let wish = at(900.0, 20.0).dragged_sidebar_rem(px(beyond));
+            let shown = at(900.0, wish).sidebar_width();
+            assert!((f32::from(shown) / metrics.rem_size() - wish).abs() < 0.001);
+        }
+    }
+
+    #[test]
     fn a_bubble_beside_an_avatar_stays_inside_the_gutter() {
         let metrics = Metrics::default();
         for width in [320., 400., 700., 900., 960., 1400.] {
@@ -618,8 +654,7 @@ mod sticker_tests {
                                 + f32::from(
                                     metrics.bubble_padding_x() * 2.0
                                         + layout.conversation_padding() * 2.0
-                                        + metrics.icon_button() * 3.0
-                                        + metrics.space_xxs() * 2.0
+                                        + layout.hover_actions_width()
                                         + metrics.space_md(),
                                 )
                                 <= layout.chat_area_width() + 0.001

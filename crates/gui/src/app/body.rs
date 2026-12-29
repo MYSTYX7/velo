@@ -52,9 +52,29 @@ impl Render for Body {
                 app.visible_chat = None;
                 app.keyboard_surfaces = KeyboardSurfaces::default();
                 let entity = cx.entity();
-                match &app.app_state {
-                    AppState::Loading => render_loading_view(cx).into_any_element(),
-                    AppState::Connecting => render_connecting_view(cx).into_any_element(),
+                // The screens with no side rail. Not the plain loading one:
+                // it is what a switch itself shows for a moment.
+                let doorless = matches!(
+                    app.app_state,
+                    AppState::WaitingForPairing { .. }
+                        | AppState::Error(_)
+                        | AppState::Refused { .. }
+                        | AppState::LoggedOut { .. }
+                ) || (!app.arriving()
+                    && matches!(app.app_state, AppState::Connecting | AppState::Syncing));
+                let others = if doorless {
+                    app.switchable_accounts()
+                } else {
+                    Vec::new()
+                };
+                let switcher = entity.clone();
+                let screen = match &app.app_state {
+                    AppState::Loading if !app.arriving() => {
+                        render_loading_view(cx).into_any_element()
+                    }
+                    AppState::Connecting if !app.arriving() => {
+                        render_connecting_view(cx).into_any_element()
+                    }
                     AppState::WaitingForPairing { qr_code, pair_code } => render_pairing_view(
                         qr_code.as_ref(),
                         pair_code.clone(),
@@ -62,8 +82,15 @@ impl Render for Body {
                         cx,
                     )
                     .into_any_element(),
-                    AppState::Syncing => render_syncing_view(cx).into_any_element(),
-                    AppState::Connected | AppState::Offline | AppState::OfflineLoggedOut { .. }
+                    AppState::Syncing if !app.arriving() => {
+                        render_syncing_view(cx).into_any_element()
+                    }
+                    AppState::Loading
+                    | AppState::Connecting
+                    | AppState::Syncing
+                    | AppState::Connected
+                    | AppState::Offline
+                    | AppState::OfflineLoggedOut { .. }
                         if app.showing_settings(cx) =>
                     {
                         if gpui_base::TextSelection::has_selection(window, cx) {
@@ -77,7 +104,12 @@ impl Render for Body {
                         )
                         .into_any_element()
                     }
-                    AppState::Connected | AppState::Offline | AppState::OfflineLoggedOut { .. } => {
+                    AppState::Loading
+                    | AppState::Connecting
+                    | AppState::Syncing
+                    | AppState::Connected
+                    | AppState::Offline
+                    | AppState::OfflineLoggedOut { .. } => {
                         if let Some(view) = app.call_history_view.clone().filter(|_| app.calls_open)
                         {
                             app.note_visible_conversation(None, window, cx);
@@ -156,7 +188,19 @@ impl Render for Body {
                     AppState::LoggedOut { message } => {
                         render_logged_out_view(message, entity, cx).into_any_element()
                     }
+                };
+                if others.is_empty() {
+                    return screen;
                 }
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(div().flex_1().min_h_0().child(screen))
+                    .child(crate::components::render_other_accounts(
+                        others, switcher, cx,
+                    ))
+                    .into_any_element()
             })
             .unwrap_or_else(|_| div().into_any_element())
     }
@@ -166,7 +210,7 @@ impl Render for Body {
 pub(super) mod tests {
     use super::*;
 
-    fn setup() -> (
+    pub(in crate::app) fn setup() -> (
         gpui::HeadlessAppContext,
         gpui::WindowHandle<gpui_component::Root>,
         Entity<WhatsAppApp>,
@@ -653,15 +697,6 @@ pub(super) mod tests {
             .unwrap();
     }
 
-    fn one_pixel_png() -> Vec<u8> {
-        vec![
-            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
-            8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207,
-            192, 240, 31, 0, 3, 3, 1, 0, 24, 251, 3, 253, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96,
-            130,
-        ]
-    }
-
     #[cfg(not(target_family = "wasm"))]
     #[gpui::test]
     fn localized_settings_controls_stay_inside_the_viewport(cx: &mut gpui::TestAppContext) {
@@ -868,6 +903,36 @@ pub(super) mod tests {
         visual.update(|window, cx| window.draw(cx).clear(cx));
     }
 
+    /// A poll says its question in the bar above the message box and in the
+    /// quote that is sent, not an empty line.
+    #[gpui::test]
+    fn a_reply_to_a_poll_quotes_its_question(cx: &mut gpui::TestAppContext) {
+        let (mut visual, app) = connected_app_fixture(cx);
+        visual.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                let mut poll =
+                    velo_core::ChatMessage::new_outgoing("own-poll".into(), String::new());
+                poll.poll = Some(velo_core::PollContent {
+                    question: "Which day?".into(),
+                    options: vec!["Saturday".into(), "Sunday".into()],
+                    selectable_count: 1,
+                    votes: Vec::new(),
+                });
+                app.find_chat_mut("peer@example.invalid")
+                    .unwrap()
+                    .messages
+                    .push(poll);
+                app.begin_reply("own-poll", window, cx);
+                let quote: velo_core::QuotedMessage = app.reply_to.clone().unwrap().into();
+                assert_eq!(quote.preview, "Which day?");
+                assert_eq!(quote.kind, Some(velo_core::QuotedKind::Poll));
+                cx.notify();
+            });
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
     pub(crate) fn connected_app_fixture(
         cx: &mut gpui::TestAppContext,
     ) -> (gpui::VisualTestContext, Entity<WhatsAppApp>) {
@@ -895,8 +960,8 @@ pub(super) mod tests {
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
             app.update(cx, |app, cx| {
-                // Beside the app the way production does, so the modal can
-                // build its caption field.
+                // Beside the app the way production does, for what
+                // needs it outside an event.
                 app.set_modal_window(window.window_handle());
                 app.select_chat(
                     "peer@example.invalid".into(),
@@ -1303,25 +1368,13 @@ pub(super) mod tests {
         });
     }
 
-    fn paste_preview_fixture(
-        cx: &mut gpui::TestAppContext,
-    ) -> (gpui::VisualTestContext, Entity<WhatsAppApp>) {
-        use gpui::{ClipboardItem, Image, ImageFormat};
-
-        let (mut cx, app) = connected_app_fixture(cx);
-        cx.write_to_clipboard(ClipboardItem::new_image(&Image {
-            format: ImageFormat::Png,
-            bytes: one_pixel_png(),
-            id: 0,
-        }));
-        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-            "cmd-v"
-        } else {
-            "ctrl-v"
-        });
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        (cx, app)
+    fn one_pixel_png() -> Vec<u8> {
+        vec![
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+            8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207,
+            192, 240, 31, 0, 3, 3, 1, 0, 24, 251, 3, 253, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96,
+            130,
+        ]
     }
 
     fn start_outgoing_call(
@@ -1350,183 +1403,6 @@ pub(super) mod tests {
         cx.debug_bounds("call-cancel")
             .expect("the outgoing call must render its Cancel control")
             .center()
-    }
-
-    #[gpui::test]
-    fn pasted_image_waits_in_a_visible_preview(cx: &mut gpui::TestAppContext) {
-        let (mut cx, app) = paste_preview_fixture(cx);
-
-        cx.read(|cx| {
-            let app = app.read(cx);
-            assert!(
-                app.attachment_attempts.is_empty(),
-                "opening the preview must not call the attachment send boundary"
-            );
-            assert_eq!(app.keyboard_owner, Some(KeyboardOwner::PastePreview));
-            assert!(
-                app.paste_preview
-                    .as_ref()
-                    .is_some_and(|preview| preview.chat_was_visible),
-                "the preview must remember that its destination was visible before the modal"
-            );
-            assert!(
-                app.visible_chat.is_none(),
-                "a conversation covered by the modal must not count as visible"
-            );
-        });
-        cx.update(|window, cx| {
-            let app = app.read(cx);
-            let caption = app
-                .paste_preview
-                .as_ref()
-                .and_then(|preview| preview.caption.as_ref())
-                .expect("caption input");
-            assert!(caption.read(cx).focus_handle(cx).is_focused(window));
-        });
-        assert!(
-            cx.debug_bounds("paste-preview").is_some(),
-            "the pasted image must open a rendered preview"
-        );
-        assert!(
-            cx.debug_bounds("paste-preview-image").is_some(),
-            "the pasted image itself must be rendered in the preview"
-        );
-    }
-
-    #[gpui::test]
-    fn send_button_confirms_once_and_closes_preview(cx: &mut gpui::TestAppContext) {
-        let (mut cx, app) = paste_preview_fixture(cx);
-        let send = cx
-            .debug_bounds("paste-preview-send")
-            .expect("preview must render a Send control");
-        cx.simulate_click(send.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.read(|cx| {
-            let app = app.read(cx);
-            assert_eq!(app.attachment_attempts.len(), 1);
-            assert_eq!(app.attachment_attempts[0].0.file_name, "pasted.png");
-            assert_eq!(app.attachment_attempts[0].0.mime_type, "image/png");
-            assert_eq!(app.attachment_attempts[0].0.bytes, one_pixel_png());
-            assert!(app.paste_preview.is_none());
-        });
-        cx.simulate_click(send.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
-        cx.read(|cx| assert_eq!(app.read(cx).attachment_attempts.len(), 1));
-    }
-
-    #[gpui::test]
-    fn cancel_button_discards_preview_without_sending(cx: &mut gpui::TestAppContext) {
-        let (mut cx, app) = paste_preview_fixture(cx);
-        let cancel = cx
-            .debug_bounds("paste-preview-cancel")
-            .expect("preview must render a Cancel control");
-        cx.simulate_click(cancel.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.read(|cx| {
-            assert!(app.read(cx).attachment_attempts.is_empty());
-            assert!(app.read(cx).paste_preview.is_none());
-        });
-    }
-
-    #[gpui::test]
-    fn paste_preview_background_does_not_activate_overlapping_call_control(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let (mut cx, app) = connected_app_fixture(cx);
-        cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1100.)));
-        cx.run_until_parked();
-        start_outgoing_call(&mut cx, &app, "test-call-before-preview");
-        let baseline_point = outgoing_call_cancel_point(&mut cx);
-        cx.simulate_click(baseline_point, gpui::Modifiers::default());
-        cx.run_until_parked();
-        cx.read(|cx| assert!(app.read(cx).call_state(cx).stage().is_none()));
-
-        start_outgoing_call(&mut cx, &app, "test-call-under-preview");
-        let call_cancel_point = outgoing_call_cancel_point(&mut cx);
-
-        cx.update(|_window, cx| {
-            app.update(cx, |app, cx| {
-                assert!(app.open_confirmation(
-                    "peer@example.invalid".into(),
-                    None,
-                    crate::platform::picker::Chosen {
-                        files: vec![crate::platform::picker::Picked::automatic(
-                            "pasted.png".into(),
-                            "image/png".into(),
-                            one_pixel_png(),
-                        )],
-                        refused: Vec::new(),
-                    },
-                    cx,
-                ));
-            });
-        });
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-
-        cx.read(|cx| {
-            let app = app.read(cx);
-            assert!(app.call_state(cx).stage().is_some());
-            assert!(app.paste_preview.is_some());
-            assert!(
-                !app.keyboard_surfaces.call_card,
-                "a confirmation modal must temporarily hide the interactive call card"
-            );
-            assert_eq!(app.keyboard_owner, Some(KeyboardOwner::PastePreview));
-        });
-        let preview = cx
-            .debug_bounds("paste-preview")
-            .expect("the modal preview must cover the window");
-        assert!(
-            preview.contains(&call_cancel_point),
-            "the modal covers the previously verified call control point"
-        );
-
-        cx.simulate_click(call_cancel_point, gpui::Modifiers::default());
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-
-        cx.read(|cx| {
-            let app = app.read(cx);
-            assert!(
-                app.paste_preview.is_some(),
-                "background click keeps preview open"
-            );
-            assert!(
-                app.call_state(cx).stage().is_some(),
-                "the overlapping call control must not receive the modal click"
-            );
-            assert!(
-                !app.keyboard_surfaces.call_card,
-                "the card stays suppressed while the modal is open"
-            );
-        });
-
-        let cancel = cx
-            .debug_bounds("paste-preview-cancel")
-            .expect("cancel control");
-        cx.simulate_click(cancel.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.read(|cx| {
-            let app = app.read(cx);
-            assert!(app.paste_preview.is_none());
-            assert!(app.call_state(cx).stage().is_some());
-            assert_eq!(
-                app.keyboard_owner,
-                Some(KeyboardOwner::RingingCall("test-call-under-preview".into()))
-            );
-            assert!(
-                app.keyboard_surfaces.call_card,
-                "the card returns after close"
-            );
-        });
-
-        cx.simulate_click(call_cancel_point, gpui::Modifiers::default());
-        cx.run_until_parked();
-        cx.read(|cx| assert!(app.read(cx).call_state(cx).stage().is_none()));
     }
 
     #[gpui::test]
@@ -1606,367 +1482,112 @@ pub(super) mod tests {
         cx.read(|cx| assert!(app.read(cx).call_state(cx).stage().is_none()));
     }
 
+    /// A click in the conversation, then the whole keyboard.
+    #[cfg(not(target_family = "wasm"))]
     #[gpui::test]
-    fn escape_cancels_preview_without_sending_and_restores_composer(cx: &mut gpui::TestAppContext) {
-        let (mut cx, app) = paste_preview_fixture(cx);
+    fn a_video_opens_large_and_answers_the_keyboard(cx: &mut gpui::TestAppContext) {
+        use crate::video::VideoPlayerState;
+        use std::time::Duration;
+        cx.executor().allow_parking();
+        let (mut cx, app) = connected_app_fixture(cx);
+        cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1100.)));
+        cx.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                for id in ["clip-one", "clip-two"] {
+                    let mut clip = ChatMessage::new_incoming(
+                        id.into(),
+                        "peer@example.invalid".into(),
+                        String::new(),
+                    );
+                    let mut media = velo_core::MediaContent::video(
+                        std::sync::Arc::new(crate::video::synthetic_clip(2000)),
+                        Some(1),
+                    );
+                    media.data_is_preview = false;
+                    clip.media = Some(media.with_size(Some(320), Some(240)));
+                    Arc::make_mut(&mut app.chats[0]).messages.push(clip);
+                }
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let bubble = cx.debug_bounds("video-open-clip-two").expect("a bubble");
+        // Beside the play button: the whole picture opens it.
+        cx.simulate_click(
+            bubble.origin + gpui::point(gpui::px(12.), gpui::px(12.)),
+            gpui::Modifiers::default(),
+        );
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            app.read_with(cx, |app, cx| {
+                let id = app.media_viewer(cx).and_then(|viewer| viewer.current_id());
+                (
+                    id.unwrap_or_default().to_owned(),
+                    app.viewer_video_props().expect("a video is shown"),
+                )
+            })
+        };
+        let plays = |cx: &mut gpui::VisualTestContext, id: &str| {
+            for _ in 0..500 {
+                cx.run_until_parked();
+                let (current, video) = shown(cx);
+                assert_eq!(current, id);
+                if video.state == VideoPlayerState::Playing {
+                    cx.update(|window, cx| window.draw(cx).clear(cx));
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("{id} never played");
+        };
+        plays(&mut cx, "clip-two");
+        assert!(cx.debug_bounds("viewer-video-controls").is_some());
+
+        cx.simulate_keystrokes("space");
+        let (_, video) = shown(&mut cx);
+        assert_eq!(video.state, VideoPlayerState::Paused);
+        let start = video.position;
+        cx.simulate_keystrokes("right");
+        let (id, video) = shown(&mut cx);
+        assert_eq!(id, "clip-two", "an arrow seeks");
+        let moved = video.position - start;
+        assert!((4.9..5.1).contains(&moved.as_secs_f32()), "{moved:?}");
+        cx.simulate_keystrokes("left");
+        assert!(shown(&mut cx).1.position < start + Duration::from_millis(100));
+
+        cx.simulate_keystrokes("m");
+        assert!(shown(&mut cx).1.muted);
+        cx.simulate_keystrokes("m");
+        assert!(!shown(&mut cx).1.muted);
+
+        cx.simulate_keystrokes("k");
+        assert_eq!(shown(&mut cx).1.state, VideoPlayerState::Playing);
+        cx.simulate_keystrokes("k");
+        assert_eq!(shown(&mut cx).1.state, VideoPlayerState::Paused);
+
+        cx.simulate_keystrokes("pageup");
+        plays(&mut cx, "clip-one");
+        cx.simulate_keystrokes("pagedown");
+        plays(&mut cx, "clip-two");
+
+        // On the bar, three quarters along.
+        let bar = cx.debug_bounds("viewer-bar-Position").expect("a bar");
+        cx.simulate_click(
+            gpui::point(bar.left() + bar.size.width * 0.75, bar.center().y),
+            gpui::Modifiers::default(),
+        );
+        let video = shown(&mut cx).1;
+        let part = video.position.as_secs_f32() / video.duration.unwrap().as_secs_f32();
+        assert!((0.74..0.95).contains(&part), "{part}");
 
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-
         cx.read(|cx| {
             let app = app.read(cx);
-            assert!(app.paste_preview.is_none());
-            assert!(app.attachment_attempts.is_empty());
-            assert_eq!(app.keyboard_owner, Some(KeyboardOwner::Composer));
-        });
-        cx.update(|window, cx| {
-            let app = app.read(cx);
-            let composer = app.input_area.as_ref().unwrap().read(cx).focus_handle(cx);
-            assert!(composer.is_focused(window));
+            assert!(app.media_viewer(cx).is_none());
+            assert!(app.viewer_video_props().is_none());
         });
     }
-
-    #[gpui::test]
-    fn preview_modal_renders_a_caption_box(cx: &mut gpui::TestAppContext) {
-        let (mut cx, _app) = paste_preview_fixture(cx);
-        assert!(
-            cx.debug_bounds("paste-preview-caption").is_some(),
-            "the confirmation modal must offer a caption box"
-        );
-    }
-
-    #[gpui::test]
-    fn keyboard_paste_focuses_caption_and_enter_confirms(cx: &mut gpui::TestAppContext) {
-        let (mut cx, app) = paste_preview_fixture(cx);
-        cx.simulate_keystrokes("look");
-        cx.read(|cx| {
-            let app = app.read(cx);
-            let caption = app
-                .paste_preview
-                .as_ref()
-                .and_then(|preview| preview.caption.as_ref())
-                .expect("caption input");
-            assert_eq!(caption.read(cx).value(), "look");
-        });
-        cx.simulate_keystrokes("enter");
-        cx.run_until_parked();
-        cx.read(|cx| {
-            let app = app.read(cx);
-            assert!(app.paste_preview.is_none());
-            assert_eq!(app.attachment_attempts.len(), 1);
-            assert_eq!(app.attachment_attempts[0].1.as_deref(), Some("look"));
-        });
-    }
-
-    #[gpui::test]
-    fn caption_typed_in_modal_is_sent_with_the_image(cx: &mut gpui::TestAppContext) {
-        let (mut cx, app) = paste_preview_fixture(cx);
-        cx.update(|window, cx| {
-            let caption = app
-                .read(cx)
-                .paste_preview
-                .as_ref()
-                .expect("preview open")
-                .caption
-                .clone()
-                .expect("caption box built");
-            caption.update(cx, |caption, cx| {
-                caption.set_value("olha a foto", window, cx);
-            });
-        });
-        let send = cx
-            .debug_bounds("paste-preview-send")
-            .expect("preview must render a Send control");
-        cx.simulate_click(send.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
-        cx.read(|cx| {
-            let app = app.read(cx);
-            assert_eq!(app.attachment_attempts.len(), 1);
-            // The caption travels with the send, the way the protocol's own
-            // does — the echo bubble it would land in is drawn from the same
-            // value (see `send_attachment`).
-            assert_eq!(app.attachment_attempts[0].1.as_deref(), Some("olha a foto"));
-        });
-    }
-
-    #[gpui::test]
-    fn dropped_file_waits_in_preview_instead_of_sending(cx: &mut gpui::TestAppContext) {
-        let (mut cx, app) = connected_app_fixture(cx);
-        let path =
-            std::env::temp_dir().join(format!("velo-modal-drop-{}-foto.png", std::process::id()));
-        std::fs::write(&path, one_pixel_png()).expect("write test file");
-        cx.update(|_window, cx| {
-            app.update(cx, |app, cx| app.drop_paths(vec![path.clone()], cx));
-        });
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.read(|cx| {
-            let app = app.read(cx);
-            assert!(
-                app.attachment_attempts.is_empty(),
-                "a drop must not send before confirmation"
-            );
-            assert!(
-                app.paste_preview.is_some(),
-                "a drop must open the confirmation modal"
-            );
-        });
-        assert!(
-            cx.debug_bounds("paste-preview").is_some(),
-            "the dropped file must open a rendered preview"
-        );
-        let send = cx
-            .debug_bounds("paste-preview-send")
-            .expect("preview must render a Send control");
-        cx.simulate_click(send.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
-        cx.read(|cx| {
-            assert_eq!(
-                app.read(cx).attachment_attempts.len(),
-                1,
-                "confirming the preview sends the dropped file"
-            );
-        });
-        std::fs::remove_file(path).expect("remove test file");
-    }
-
-    #[gpui::test]
-    fn paperclip_selection_waits_for_caption_and_confirmation(cx: &mut gpui::TestAppContext) {
-        let (mut cx, app) = connected_app_fixture(cx);
-        // The window is already borrowed, as it would be inside a click handler.
-        cx.update(|_window, cx| {
-            app.update(cx, |app, cx| {
-                let (jid, reply, epoch) = app.prepare_incoming_files(cx).expect("chat visible");
-                app.finish_attaching(
-                    jid,
-                    reply,
-                    epoch,
-                    Ok(crate::platform::picker::Chosen {
-                        files: vec![crate::platform::picker::Picked::automatic(
-                            "clipe.mp4".to_owned(),
-                            "video/mp4".to_owned(),
-                            b"clip".to_vec(),
-                        )],
-                        refused: Vec::new(),
-                    }),
-                    cx,
-                );
-                assert!(app.attachment_attempts.is_empty());
-                assert!(app.paste_preview.is_some());
-            });
-        });
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.update(|window, cx| {
-            let app = app.read(cx);
-            let caption = app
-                .paste_preview
-                .as_ref()
-                .unwrap()
-                .caption
-                .as_ref()
-                .unwrap();
-            assert!(
-                caption.read(cx).focus_handle(cx).is_focused(window),
-                "caption must own focus"
-            );
-        });
-        cx.simulate_keystrokes("myclip");
-        cx.simulate_keystrokes("enter");
-        cx.run_until_parked();
-        cx.read(|cx| {
-            let app = app.read(cx);
-            assert!(app.paste_preview.is_none());
-            assert_eq!(app.attachment_attempts.len(), 1);
-            assert_eq!(app.attachment_attempts[0].0.mime_type, "video/mp4");
-            assert_eq!(app.attachment_attempts[0].1.as_deref(), Some("myclip"));
-        });
-    }
-
-    #[gpui::test]
-    fn dropped_video_confirms_as_a_file_without_an_image_preview(cx: &mut gpui::TestAppContext) {
-        let (mut cx, app) = connected_app_fixture(cx);
-        let path =
-            std::env::temp_dir().join(format!("velo-modal-drop-{}-clipe.mp4", std::process::id()));
-        std::fs::write(&path, b"not really a video").expect("write test file");
-        cx.update(|_window, cx| {
-            app.update(cx, |app, cx| app.drop_paths(vec![path.clone()], cx));
-        });
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        std::fs::remove_file(path).expect("remove test file");
-        cx.read(|cx| {
-            let app = app.read(cx);
-            assert!(app.attachment_attempts.is_empty());
-            let preview = app.paste_preview.as_ref().expect("preview open");
-            assert_eq!(preview.files.len(), 1);
-            assert_eq!(preview.files[0].file.mime_type, "video/mp4");
-            assert!(
-                preview.files[0].image.is_none(),
-                "a video has no poster frame this side can draw"
-            );
-        });
-        assert!(cx.debug_bounds("paste-preview").is_some());
-        assert!(
-            cx.debug_bounds("paste-preview-image").is_none(),
-            "a video must not draw the picture preview"
-        );
-    }
-
-    #[gpui::test]
-    fn second_paste_while_preview_open_is_dropped(cx: &mut gpui::TestAppContext) {
-        use gpui::{ClipboardItem, Image, ImageFormat};
-
-        let (mut cx, app) = paste_preview_fixture(cx);
-        cx.write_to_clipboard(ClipboardItem::new_image(&Image {
-            format: ImageFormat::Png,
-            bytes: one_pixel_png(),
-            id: 0,
-        }));
-        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-            "cmd-v"
-        } else {
-            "ctrl-v"
-        });
-        cx.run_until_parked();
-        cx.read(|cx| {
-            assert_eq!(
-                app.read(cx)
-                    .paste_preview
-                    .as_ref()
-                    .map(|preview| preview.files.len()),
-                Some(1),
-                "a paste while the modal is open must not queue a second preview"
-            );
-        });
-    }
-
-    #[gpui::test]
-    fn hidden_chat_does_not_accept_files(cx: &mut gpui::TestAppContext) {
-        let (mut cx, app) = connected_app_fixture(cx);
-        cx.update(|_window, cx| {
-            app.update(cx, |app, cx| {
-                let (_, _, epoch) = app.prepare_incoming_files(cx).expect("visible chat");
-                assert!(app.incoming_files_busy());
-                // Two fast pastes cannot start two reads before either
-                // finishes: both would hold the entire selection budget.
-                assert!(app.prepare_incoming_files(cx).is_none());
-                assert!(app.finish_incoming_file_read(epoch));
-                // A phone's chat list or a fullscreen viewer keeps the
-                // selected chat but replaces the composer entirely.
-                app.visible_chat = None;
-                assert!(app.prepare_incoming_files(cx).is_none());
-            });
-        });
-    }
-
-    #[gpui::test]
-    fn a_read_finishing_after_chat_navigation_does_not_open_a_modal(cx: &mut gpui::TestAppContext) {
-        let (mut cx, app) = connected_app_fixture(cx);
-        cx.update(|_window, cx| {
-            app.update(cx, |app, cx| {
-                let (jid, reply, epoch) = app.prepare_incoming_files(cx).expect("visible chat");
-                app.visible_chat = None;
-                assert!(app.finish_incoming_file_read(epoch));
-                app.offer_dropped_files(
-                    jid,
-                    reply,
-                    crate::platform::picker::Chosen {
-                        files: vec![crate::platform::picker::Picked::automatic(
-                            "clipe.mp4".to_owned(),
-                            "video/mp4".to_owned(),
-                            b"clip".to_vec(),
-                        )],
-                        refused: Vec::new(),
-                    },
-                    cx,
-                );
-                assert!(app.paste_preview.is_none());
-            });
-        });
-    }
-
-    #[gpui::test]
-    fn files_read_for_an_old_account_cannot_open_a_new_preview(cx: &mut gpui::TestAppContext) {
-        let (mut cx, app) = connected_app_fixture(cx);
-        cx.update(|_window, cx| {
-            app.update(cx, |app, cx| {
-                let (_, _, epoch) = app.prepare_incoming_files(cx).expect("chat visible");
-                app.incoming_file_epoch = app.incoming_file_epoch.wrapping_add(1);
-                app.incoming_file_reading = false;
-                assert!(!app.finish_incoming_file_read(epoch));
-            });
-        });
-    }
-
-    #[gpui::test]
-    fn attachment_batch_removes_one_and_consumes_caption_once(cx: &mut gpui::TestAppContext) {
-        let (mut cx, app) = connected_app_fixture(cx);
-        cx.update(|_, cx| {
-            app.update(cx, |app, cx| {
-                let (jid, reply, epoch) = app.prepare_incoming_files(cx).unwrap();
-                let files = ["a.txt", "b.txt", "c.txt"]
-                    .into_iter()
-                    .map(|name| {
-                        crate::platform::picker::Picked::automatic(
-                            name.to_owned(),
-                            "text/plain".into(),
-                            vec![1],
-                        )
-                    })
-                    .collect();
-                app.finish_attaching(
-                    jid,
-                    reply,
-                    epoch,
-                    Ok(crate::platform::picker::Chosen {
-                        files,
-                        refused: vec![],
-                    }),
-                    cx,
-                );
-                app.remove_preview_file(0, cx);
-            })
-        });
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.simulate_keystrokes("caption");
-        app.update(&mut cx, |app, cx| {
-            app.confirm_paste_preview(cx);
-            app.confirm_paste_preview(cx);
-            assert!(app.paste_preview.is_none());
-            assert_eq!(app.attachment_attempts.len(), 2);
-            assert_eq!(app.attachment_attempts[0].0.file_name, "b.txt");
-            assert_eq!(app.attachment_attempts[0].1.as_deref(), Some("caption"));
-            assert!(app.attachment_attempts[1].1.is_none());
-            assert!(!app.incoming_files_busy());
-        });
-    }
-
-    #[gpui::test]
-    fn confirm_while_offline_keeps_the_preview_waiting(cx: &mut gpui::TestAppContext) {
-        let (mut cx, app) = paste_preview_fixture(cx);
-        cx.update(|_window, cx| {
-            app.update(cx, |app, cx| {
-                // The connection dropped with the modal open: the rendered
-                // Send button is disabled there, and the keyboard path must
-                // not bypass it — neither sending through a lingering session
-                // nor discarding the files.
-                app.app_state = AppState::Offline;
-                app.confirm_paste_preview(cx);
-            });
-        });
-        cx.read(|cx| {
-            let app = app.read(cx);
-            assert!(app.attachment_attempts.is_empty());
-            assert!(
-                app.paste_preview.is_some(),
-                "losing the connection must not consume the preview"
-            );
-        });
-    }
-
     #[test]
     fn body_invalidates_for_controllers_theme_resize_and_focus() {
         let (mut cx, window, app) = setup();

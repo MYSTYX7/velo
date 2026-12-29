@@ -448,28 +448,27 @@ async fn votes_follow_a_merged_chat() {
     );
 }
 
-/// A history sync brings votes the phone has already opened, folded onto the
-/// poll they belong to.
-#[tokio::test]
-async fn history_brings_the_votes_the_phone_holds() {
-    let (_store, chat_store) = test_store().await;
-    let update = |participant: Option<&str>, from_me: bool, option: &str, at_ms: i64| {
-        let mut constructed: wa::PollUpdate = Default::default();
-        constructed.poll_update_message_key = MessageField::some({
-            let mut constructed: wa::MessageKey = Default::default();
-            constructed.remote_jid = Some(GROUP.into());
-            constructed.from_me = Some(from_me);
-            constructed.participant = participant.map(Into::into);
-            constructed
-        });
-        constructed.vote = MessageField::some({
-            let mut constructed: wa::message::PollVoteMessage = Default::default();
-            constructed.selected_options = vec![hash(option).to_vec()];
-            constructed
-        });
-        constructed.sender_timestamp_ms = Some(at_ms);
+/// One vote as the phone folds it onto the poll it hands over.
+fn opened_vote(voter: Option<&str>, option: &str, at_ms: i64) -> wa::PollUpdate {
+    let mut constructed: wa::PollUpdate = Default::default();
+    constructed.poll_update_message_key = MessageField::some({
+        let mut constructed: wa::MessageKey = Default::default();
+        constructed.remote_jid = Some(GROUP.into());
+        constructed.from_me = Some(voter == Some(OWN));
+        constructed.participant = voter.filter(|voter| *voter != OWN).map(Into::into);
         constructed
-    };
+    });
+    constructed.vote = MessageField::some({
+        let mut constructed: wa::message::PollVoteMessage = Default::default();
+        constructed.selected_options = vec![hash(option).to_vec()];
+        constructed
+    });
+    constructed.sender_timestamp_ms = Some(at_ms);
+    constructed
+}
+
+/// The group's poll in a history sync, with the votes the phone holds.
+fn poll_from_the_phone(votes: Vec<wa::PollUpdate>) -> Event {
     let mut poll: wa::WebMessageInfo = Default::default();
     poll.key = MessageField::some({
         let mut constructed: wa::MessageKey = Default::default();
@@ -481,12 +480,7 @@ async fn history_brings_the_votes_the_phone_holds() {
     });
     poll.message = MessageField::some(poll_message());
     poll.message_timestamp = Some(1_700_000_000);
-    poll.poll_updates = vec![
-        update(Some(KAI), false, "Rice", 1_000),
-        update(None, true, "Soup", 2_000),
-        // Nobody is named, so nobody is counted.
-        update(None, false, "Bread", 3_000),
-    ];
+    poll.poll_updates = votes;
     let mut conversation: wa::Conversation = Default::default();
     conversation.id = GROUP.to_string();
     conversation.messages = vec![{
@@ -497,13 +491,113 @@ async fn history_brings_the_votes_the_phone_holds() {
     let mut history: wa::HistorySync = Default::default();
     history.sync_type = wa::history_sync::HistorySyncType::RECENT;
     history.conversations = vec![conversation];
+    history_sync_event(history)
+}
 
-    feed(&chat_store, [history_sync_event(history)]).await;
+/// A history sync brings votes the phone has already opened, folded onto the
+/// poll they belong to.
+#[tokio::test]
+async fn history_brings_the_votes_the_phone_holds() {
+    let (_store, chat_store) = test_store().await;
+    let history = poll_from_the_phone(vec![
+        opened_vote(Some(KAI), "Rice", 1_000),
+        opened_vote(Some(OWN), "Soup", 2_000),
+        // Nobody is named, so nobody is counted.
+        opened_vote(None, "Bread", 3_000),
+    ]);
+    feed(&chat_store, [history]).await;
     assert_eq!(
         votes(&chat_store, GROUP).await,
         [
             (jid(KAI), vec![hash("Rice")]),
             (Jid::default(), vec![hash("Soup")]),
         ]
+    );
+}
+
+/// The poll was stored long before its votes were asked for: they are kept
+/// all the same, and a ballot cast here since then stands.
+#[tokio::test]
+async fn votes_asked_for_later_join_a_stored_poll() {
+    let (_store, chat_store) = test_store().await;
+    feed(
+        &chat_store,
+        [
+            message_event(
+                poll_message(),
+                incoming_info(GROUP, PEER, "POLL", 1_700_000_000),
+            ),
+            poll_from_the_phone(vec![opened_vote(Some(OWN), "Bread", 5_000)]),
+            poll_from_the_phone(vec![
+                opened_vote(Some(KAI), "Rice", 1_000),
+                opened_vote(Some(OWN), "Soup", 2_000),
+            ]),
+        ],
+    )
+    .await;
+    assert_eq!(
+        votes(&chat_store, GROUP).await,
+        [
+            (jid(KAI), vec![hash("Rice")]),
+            (Jid::default(), vec![hash("Bread")]),
+        ]
+    );
+}
+
+/// What a request to the phone names: the message after the poll, never one
+/// that only exists here.
+#[tokio::test]
+async fn the_message_after_a_poll_is_one_the_phone_knows() {
+    let (_store, chat_store) = test_store().await;
+    let group = jid(GROUP);
+    let poll_sent = ts(1_700_000_000);
+    feed(
+        &chat_store,
+        [message_event(
+            poll_message(),
+            incoming_info(GROUP, PEER, "POLL", 1_700_000_000),
+        )],
+    )
+    .await;
+    // Still on its way out, so nobody else has it.
+    chat_store
+        .record_outgoing(
+            &group,
+            "UNSENT",
+            &wa::Message::text("wait"),
+            ts(1_700_000_010),
+        )
+        .unwrap();
+    chat_store.flush().await.unwrap();
+    let after = chat_store.first_message_after(&group, poll_sent).await;
+    assert!(after.unwrap().is_none());
+
+    feed(
+        &chat_store,
+        [
+            message_event(
+                wa::Message::text("later"),
+                incoming_info(GROUP, KAI, "LATER", 1_700_000_030),
+            ),
+            message_event(
+                wa::Message::text("next"),
+                incoming_info(GROUP, KAI, "NEXT", 1_700_000_020),
+            ),
+        ],
+    )
+    .await;
+    let after = chat_store.first_message_after(&group, poll_sent).await;
+    assert_eq!(after.unwrap().unwrap().id, "NEXT");
+}
+
+/// The database knows when it began to keep votes.
+#[tokio::test]
+async fn a_new_database_keeps_votes_from_the_start() {
+    let (_store, chat_store) = test_store().await;
+    let since = chat_store.poll_votes_kept_since().await.unwrap().unwrap();
+    let age = wacore::time::now_utc() - since;
+    assert!(
+        age.num_seconds().abs() < 600,
+        "stamped when it was made: {age}"
     );
 }

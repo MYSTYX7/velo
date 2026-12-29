@@ -14,10 +14,11 @@ use gpui_component::{Icon, IconName};
 use crate::app::{Destination, MessageListCache, OfflineRecovery, WhatsAppApp};
 use crate::components::{
     ChatListProps, EmptyState, InputAreaView, PluginContext, ProductIcon, StatusListProps,
-    StatusSelection, StatusViewProps, ViewerProps, parts, plugin_ui, render_call_card,
-    render_chat_backdrop, render_chat_header, render_chat_list, render_conversation_search,
-    render_media_viewer, render_message_list, render_nav_rail, render_status_list,
-    render_status_view,
+    StatusSelection, StatusViewProps, ViewerProps, ViewerThumbnail, WaitingFiles, parts, plugin_ui,
+    render_call_card, render_chat_backdrop, render_chat_header, render_chat_list,
+    render_conversation_search, render_media_viewer, render_message_list, render_nav_rail,
+    render_picture_view, render_status_list, render_status_view, render_waiting_files,
+    waiting_height,
 };
 use crate::responsive::ResponsiveLayout;
 use crate::theme::{Metrics, material};
@@ -38,6 +39,8 @@ pub fn render_connected_view(
     window: &mut Window,
     cx: &mut Context<WhatsAppApp>,
 ) -> impl IntoElement + use<> {
+    app.refresh_wrapped(cx);
+    let wrapped = app.wrapped.open();
     app.ensure_file_drop(cx);
     app.ensure_input_area(window, cx);
     app.ensure_chat_search_input(window, cx);
@@ -115,8 +118,10 @@ pub fn render_connected_view(
     // this side knows what that is: left to its own defaults it used the
     // desktop height and icon size on a phone.
     if let Some(input) = &input_area {
+        app.tell_message_box(cx);
         input.update(cx, |view, cx| {
             view.set_layout(layout.input_area_height(), layout.min_touch_target(), cx);
+            view.set_waiting(app.arriving());
         });
     }
     // What this frame draws as the conversation, which is what decides
@@ -128,7 +133,7 @@ pub fn render_connected_view(
     let visible = (app.destination().has_conversations()
         && layout.show_chat_area()
         && !compact_details
-        && !app.paste_preview_showing()
+        && !app.picture_showing()
         && app.media_viewer(cx).is_none())
     .then(|| selected_jid.clone())
     .flatten();
@@ -144,6 +149,8 @@ pub fn render_connected_view(
     let chat_list_cache = app.get_chat_list_cache(cx);
     let list_selected_jid = app.chat_list_selection_jid(&chat_list_cache);
     let list_props = ChatListProps {
+        rows: app.chat_list_rows().clone(),
+        wrapped_year: app.wrapped_year(),
         cache: chat_list_cache,
         destination: app.destination(),
         loading: app.chat_list_loading(cx),
@@ -184,7 +191,7 @@ pub fn render_connected_view(
         .cloned();
     let message_cache = open_chat
         .as_ref()
-        .map(|jid| app.get_message_list_cache(jid, typing.clone(), layout, cx));
+        .map(|jid| app.get_message_list_cache(jid, typing.clone(), layout));
     // A search hit picked before its chat's messages had loaded: the cache
     // just built is what the jump scrolls through, so this is the first
     // moment it can land.
@@ -228,7 +235,6 @@ pub fn render_connected_view(
         let preview = (image.is_none() && media.data_is_preview && !media.data.is_empty())
             .then(|| app.get_decoded_image(&message.id, media, cx))
             .flatten();
-        let frame = app.video_current_frame(&message.id);
         let author = if message.is_from_me {
             SharedString::from(crate::tr!(You))
         } else {
@@ -242,6 +248,7 @@ pub fn render_connected_view(
                 viewer,
                 ViewerProps {
                     immersive: app.viewer_focus_mode.is_some(),
+                    video: app.viewer_video_props(),
                     thumbnails: if app.viewer_focus_mode.is_none() && viewer.can_step() {
                         let start = viewer
                             .current
@@ -262,23 +269,30 @@ pub fn render_connected_view(
                                 if msg.revoked || crate::labs::hidden_by_delete(msg) {
                                     continue;
                                 }
-                                let source = msg
-                                    .media
-                                    .as_ref()
-                                    .filter(|m| {
-                                        !m.data.is_empty()
-                                            && m.media_type == velo_core::MediaType::Image
+                                let Some(media) = msg.media.as_ref() else {
+                                    continue;
+                                };
+                                let is_video = media.media_type == velo_core::MediaType::Video;
+                                // A video that has been fetched holds its file
+                                // where the thumbnail was.
+                                let picture = if is_video && !media.has_still_image() {
+                                    app.video_poster(&msg.id).map(crate::video::video_image)
+                                } else if media.data.is_empty() {
+                                    None
+                                } else {
+                                    app.get_decoded_image(&msg.id, media, cx).map(|image| {
+                                        if media.data_is_preview {
+                                            image.preview_source(true)
+                                        } else {
+                                            image.tile_source(true)
+                                        }
                                     })
-                                    .and_then(|m| {
-                                        app.get_decoded_image(&msg.id, m, cx).map(|image| {
-                                            if m.data_is_preview {
-                                                image.preview_source(true)
-                                            } else {
-                                                image.tile_source(true)
-                                            }
-                                        })
-                                    });
-                                strip.push((msg.id.clone(), source));
+                                };
+                                strip.push(ViewerThumbnail {
+                                    id: msg.id.clone(),
+                                    picture,
+                                    is_video,
+                                });
                             }
                         }
                         strip
@@ -288,7 +302,6 @@ pub fn render_connected_view(
                     message,
                     image,
                     preview,
-                    frame,
                     is_loading,
                     author,
                 },
@@ -392,7 +405,10 @@ pub fn render_connected_view(
             && !compact_details
             && !is_offline,
         viewer: viewer.is_some(),
-        paste_preview: false,
+        crop: destination.has_conversations()
+            && layout.show_chat_area()
+            && !compact_details
+            && app.picture_view().is_some_and(|view| view.crop.is_some()),
         message_edit: false,
         message_delete: false,
         // The card floats above this view rather than inside it, so the root
@@ -413,6 +429,8 @@ pub fn render_connected_view(
     // Why the message box would only fail here, when the daemon has said.
     let composer_access = composer_access(open_chat.as_deref(), members);
     // The two panes, whichever destination they belong to.
+    let show_list = layout.show_sidebar() && (!wrapped || !layout.is_mobile());
+    let show_main = wrapped || (layout.show_chat_area() && !compact_details);
     let panes = div()
         .flex()
         .flex_1()
@@ -422,7 +440,7 @@ pub fn render_connected_view(
             !crate::theme::material::native_enabled(cx) && !liquid_glass::active(cx),
             |el| el.bg(material::ground(material::Area::Lists, cx, cx.theme().sidebar)),
         )
-        .when(layout.show_sidebar(), |el| {
+        .when(show_list, |el| {
             let sidebar = match status_list {
                 Some(props) => {
                     render_status_list(props, entity.clone(), layout, cx).into_any_element()
@@ -460,6 +478,7 @@ pub fn render_connected_view(
                     .when(!layout.is_mobile(), |sidebar| {
                         let drag_entity = entity.clone();
                         let reset_entity = entity.clone();
+                        let dragged_entity = entity.clone();
                         sidebar
                             .on_drag_move(
                                 move |event: &DragMoveEvent<ResizeSidebar>, window, cx| {
@@ -468,9 +487,7 @@ pub fn render_connected_view(
                                         if !layout.is_mobile() {
                                             let width =
                                                 event.event.position.x - layout.rail_width();
-                                            let wanted = Some(
-                                                f32::from(width) / layout.metrics().rem_size(),
-                                            );
+                                            let wanted = Some(layout.dragged_sidebar_rem(width));
                                             if app.sidebar_preference_rem != wanted {
                                                 app.sidebar_preference_rem = wanted;
                                                 cx.notify();
@@ -489,10 +506,21 @@ pub fn render_connected_view(
                                             .child(div().flex_none().w(crate::theme::ActiveProductTheme::product(cx).metrics.space_xxs()).h(gpui::relative(0.10)).rounded_full().bg(accent).opacity(if active {1.} else {0.}).group_hover("handle",|s|s.opacity(0.7)))
                                             .into_any_element())
                                     }))
-                                    .on_drag(ResizeSidebar, |_, _, _, cx| cx.new(|_| ResizeSidebar))
+                                    .on_drag(ResizeSidebar, move |_, _, _, cx| {
+                                        // Let go of when the drag ends, however it ends.
+                                        let drag = cx.new(|_| ResizeSidebar);
+                                        let app = dragged_entity.clone();
+                                        cx.observe_release(&drag, move |_, cx| {
+                                            let width = app.read(cx).sidebar_preference_rem;
+                                            crate::theme::remember_chat_list_width(width, cx);
+                                        })
+                                        .detach();
+                                        drag
+                                    })
                                     .on_double_click(move |_, _, cx| {
                                         reset_entity.update(cx, |app, cx| {
                                             app.sidebar_preference_rem = None;
+                                            crate::theme::remember_chat_list_width(None, cx);
                                             cx.notify();
                                         });
                                     }),
@@ -500,9 +528,13 @@ pub fn render_connected_view(
                     }),
             )
         })
-        .when(layout.show_chat_area() && !compact_details, |el| {
-            if destination == Destination::Status {
+        .when(show_main, |el| {
+            if wrapped {
+                el.child(app.wrapped.viewer(entity.clone()))
+            } else if destination == Destination::Status {
                 el.child(render_status_view(status_view, entity.clone(), layout, cx))
+            } else if let Some(picture) = app.picture_view_props() {
+                el.child(render_picture_view(picture, &entity, layout, cx))
             } else {
                 el.child(render_chat_area(
                     ChatAreaProps {
@@ -517,7 +549,9 @@ pub fn render_connected_view(
                             .map(|info| info.subscriber_count),
                         search_bar,
                         input_area,
-                        can_send,
+                        waiting: app.waiting_here(),
+                        // Not greyed for the moment a switch takes.
+                        can_send: can_send || app.arriving(),
                         composer_access,
                         offline_recovery,
                         is_own_number,
@@ -666,6 +700,11 @@ pub fn render_rail(
             app.unread_destination_count(Destination::Communities),
         ],
         app.account_summary(),
+        app.switchable_accounts(),
+        app.can_show_all_accounts()
+            .then(|| app.showing_all_accounts()),
+        (!cfg!(target_family = "wasm") && !app.account_rows().is_empty())
+            .then(|| app.adding_account()),
         &app.update,
         entity,
         layout,
@@ -740,6 +779,8 @@ struct ChatAreaProps<'a> {
     channel_subscribers: Option<u64>,
     search_bar: Option<gpui::AnyElement>,
     input_area: Option<Entity<InputAreaView>>,
+    /// Files waiting to be sent from here.
+    waiting: Option<&'a WaitingFiles>,
     /// How many messages are scheduled here, and when the next one goes.
     scheduled: Option<(usize, i64)>,
     /// Whether anything can be sent from here at all.
@@ -813,6 +854,7 @@ fn render_chat_area(
         channel_subscribers,
         search_bar,
         input_area,
+        waiting,
         can_send,
         composer_access,
         offline_recovery,
@@ -826,6 +868,9 @@ fn render_chat_area(
         scheduled,
     } = props;
     let metrics = *layout.metrics();
+    let awaiting = selected_chat
+        .as_ref()
+        .is_some_and(|chat| chat.messages.is_empty() && chat.newest.is_some());
     let base = if layout.is_mobile() {
         div().w_full()
     } else {
@@ -890,6 +935,12 @@ fn render_chat_area(
                 } else {
                     gpui::Pixels::default()
                 };
+                // The conversation goes on behind the waiting files as well.
+                let box_overlap = overlap;
+                let waiting_height = waiting.map_or(gpui::Pixels::ZERO, |waiting| {
+                    waiting_height(waiting, can_send, layout)
+                });
+                let overlap = overlap + waiting_height;
                 el.child(if chosen_messages > 0 {
                     crate::app::message_actions::render_selection_header(
                         entity.clone(),
@@ -901,7 +952,12 @@ fn render_chat_area(
                 } else {
                     render_chat_header(
                         chat,
-                        typing,
+                        crate::components::typing_for_header(
+                            typing,
+                            availability,
+                            chat.is_group,
+                            away_from_latest,
+                        ),
                         availability,
                         members,
                         channel_subscribers,
@@ -967,7 +1023,7 @@ fn render_chat_area(
                         .flex()
                         .flex_col()
                         .when_some(message_cache.as_ref(), |el, cache| {
-                            el.child(render_chat_backdrop(cache.items.is_empty(), cx))
+                            el.child(render_chat_backdrop(cache.items.is_empty() && !awaiting, cx))
                         })
                         .children(message_cache.map(|cache| {
                             // Keep row state scoped to this chat, but paint the cached
@@ -988,6 +1044,7 @@ fn render_chat_area(
                                     SharedString::from(chat.jid.clone()),
                                     is_group,
                                     is_own_number,
+                                    awaiting,
                                     layout,
                                     overlap,
                                     cx,
@@ -1067,6 +1124,15 @@ fn render_chat_area(
                                     ))
                                 })
                         }))
+                        .children(waiting.map(|waiting| {
+                            div()
+                                .flex_shrink_0()
+                                .mt(-overlap)
+                                .mb(box_overlap)
+                                .child(render_waiting_files(
+                                    waiting, can_send, &entity, layout, cx,
+                                ))
+                        }))
                         .map(|el| {
                             if let Some(recovery) = offline_recovery {
                                 el.child(render_offline_strip(entity.clone(), recovery, metrics, cx))
@@ -1103,7 +1169,7 @@ fn render_chat_area(
                                                     .flex_shrink_0()
                                                     .mx(metrics.space_md())
                                                     .mb(metrics.space_sm())
-                                                    .mt(-overlap)
+                                                    .mt(-box_overlap)
                                                     .child(input)
                                                     .into_any_element()
                                             } else {

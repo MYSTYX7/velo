@@ -234,6 +234,33 @@ mod tests {
     }
 
     #[test]
+    fn a_document_keeps_its_page_picture_whatever_happens_to_the_file() {
+        let mut media = MediaContent::document("application/pdf".into(), Some("a.pdf".into()))
+            .with_page_picture(Some(vec![1, 2, 3]))
+            .with_download(fetchable_photo(1).downloadable);
+        let picture = media.page_picture.clone();
+        assert_eq!(media.release(), 0, "the picture is not counted as the file");
+        media.adopt_full_bytes(Arc::new(vec![9; 50]));
+        assert_eq!(media.release(), 50);
+        assert!(!media.has_data());
+        assert_eq!(media.page_picture, picture);
+
+        // A reload that brings only the name of the picture keeps the picture.
+        let mut chat = Chat::new("1@s.whatsapp.net".into());
+        let mut message = ChatMessage::new_incoming("D".into(), "a@lid".into(), String::new());
+        message.media = Some(media.clone());
+        chat.insert_history_message(message.clone());
+        let mut named = media;
+        named.page_picture = None;
+        named.preview_cache_key = Some("d-preview-x".into());
+        message.media = Some(named);
+        chat.insert_history_message(message);
+        let kept = chat.messages[0].media.as_ref().unwrap();
+        assert_eq!(kept.page_picture, picture);
+        assert!(kept.preview_cache_key.is_none());
+    }
+
+    #[test]
     fn a_conversation_holds_no_more_media_than_its_budget() {
         let mut chat = chat_of_photos(100, 1024 * 1024);
         assert_eq!(resident(&chat), 100 * 1024 * 1024);

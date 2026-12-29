@@ -186,6 +186,7 @@ impl WhatsAppApp {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
+        self.wrapped.close();
         // Choosing a destination leaves Calls and Files, including the one
         // already underneath them: clicking Status from Calls opened over
         // Status used to do nothing at all.

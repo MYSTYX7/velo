@@ -21,6 +21,7 @@ use super::accent::Accent;
 use super::doodle::{DoodleSize, UnknownDoodleSizeError};
 use super::metrics::Density;
 use super::palette::{Palette, Preset, Rgb};
+use super::quick_reactions;
 use super::window_material::{SeeThrough, WindowMaterial};
 
 /// Base font size in logical pixels, which `Root` turns into the window's
@@ -71,6 +72,10 @@ pub struct ThemeFile {
     /// `small`, `medium` or `large`: the drawings of a doodle wallpaper.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub doodle_size: Option<String>,
+    /// The emoji offered first when reacting, in order. Omitted means the
+    /// usual six.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quick_reactions: Option<Vec<String>>,
     /// `off`, `minimal`, `balanced` or `expressive`.
     pub motion: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -84,6 +89,10 @@ pub struct ThemeFile {
     pub see_through: Option<String>,
     /// `compact` (icons) or `expanded` (icons and labels).
     pub rail: Option<String>,
+    /// How wide the chat list was dragged, in rems, so it follows the font
+    /// size like everything else. Absent for the usual width.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_list_width: Option<f32>,
     pub favourites: Vec<String>,
     pub recent: Vec<String>,
     /// Follow the system's light/dark appearance with the two presets below.
@@ -96,6 +105,10 @@ pub struct ThemeFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dark_theme: Option<String>,
 }
+
+/// The widths in rems that can be a chat list's at all. The window narrows
+/// this further each time it is drawn.
+const CHAT_LIST_WIDTHS: std::ops::RangeInclusive<f32> = 1.0..=200.0;
 
 /// The defaults for the two follow-system slots.
 pub const DEFAULT_LIGHT_THEME: Preset = Preset::ClassicLight;
@@ -115,12 +128,16 @@ pub struct ThemeSettings {
     pub language: crate::i18n::Language,
     pub wallpaper: super::wallpaper::Wallpaper,
     pub doodle_size: DoodleSize,
+    pub quick_reactions: Vec<&'static str>,
     pub motion: crate::motion::MotionLevel,
     pub reduce_transparency: bool,
     pub window_material: WindowMaterial,
     pub see_through: SeeThrough,
     /// The side rail shows labels beside its icons.
     pub rail_expanded: bool,
+    /// The width the chat list was dragged to, in rems. What is drawn also
+    /// depends on the room there is; see `ResponsiveLayout::sidebar_width`.
+    pub chat_list_width: Option<f32>,
     pub favourites: Vec<Preset>,
     pub recent: Vec<Preset>,
     /// `preset` and `palette` are the manual choice; while this is on, the
@@ -146,11 +163,13 @@ impl Default for ThemeSettings {
             language: crate::i18n::Language::default(),
             wallpaper: super::wallpaper::Wallpaper::default(),
             doodle_size: DoodleSize::default(),
+            quick_reactions: quick_reactions::USUAL.to_vec(),
             motion: crate::motion::MotionLevel::default(),
             reduce_transparency: false,
             window_material: WindowMaterial::default(),
             see_through: SeeThrough::default(),
             rail_expanded: false,
+            chat_list_width: None,
             favourites: Vec::new(),
             recent: Vec::new(),
             follow_system: false,
@@ -315,6 +334,9 @@ impl ThemeSettings {
             }),
         };
 
+        let quick_reactions =
+            quick_reactions::resolve(file.quick_reactions.as_deref(), &mut problems);
+
         let motion = match file.motion.as_deref() {
             None => crate::motion::MotionLevel::default(),
             Some(name) => crate::motion::MotionLevel::parse(name).unwrap_or_else(|| {
@@ -332,6 +354,18 @@ impl ThemeSettings {
                 false
             }
         };
+
+        let chat_list_width = file.chat_list_width.filter(|width| {
+            let usable = CHAT_LIST_WIDTHS.contains(width);
+            if !usable {
+                problems.push(format!(
+                    "chat_list_width {width} is outside {}–{}; using the usual width",
+                    CHAT_LIST_WIDTHS.start(),
+                    CHAT_LIST_WIDTHS.end()
+                ));
+            }
+            usable
+        });
 
         let window_material = choice(file.window_material.as_deref(), &mut problems);
         let see_through = choice(file.see_through.as_deref(), &mut problems);
@@ -368,11 +402,13 @@ impl ThemeSettings {
                 .unwrap_or_default(),
             wallpaper,
             doodle_size,
+            quick_reactions,
             motion,
             reduce_transparency: file.reduce_transparency.unwrap_or_default(),
             window_material,
             see_through,
             rail_expanded,
+            chat_list_width,
             favourites: known_presets(&file.favourites, Preset::ALL.len()),
             recent: known_presets(&file.recent, 5),
             follow_system: file.follow_system.unwrap_or_default(),
@@ -464,6 +500,12 @@ impl ThemeSettings {
             // Older readers reject a document with a key they do not know.
             doodle_size: (self.doodle_size != DoodleSize::default())
                 .then(|| self.doodle_size.id().to_string()),
+            quick_reactions: (self.quick_reactions != quick_reactions::USUAL).then(|| {
+                self.quick_reactions
+                    .iter()
+                    .map(|emoji| (*emoji).to_owned())
+                    .collect()
+            }),
             motion: Some(self.motion.id().to_string()),
             reduce_transparency: self.reduce_transparency.then_some(true),
             window_material: (self.window_material != WindowMaterial::default())
@@ -475,6 +517,8 @@ impl ThemeSettings {
                 .then(|| self.light_theme.id().to_string()),
             dark_theme: (self.dark_theme != DEFAULT_DARK_THEME)
                 .then(|| self.dark_theme.id().to_string()),
+            // Older readers reject a document with a key they do not know.
+            chat_list_width: self.chat_list_width,
             rail: Some(
                 if self.rail_expanded {
                     "expanded"
@@ -761,11 +805,13 @@ mod tests {
             language: crate::i18n::Language::Portuguese,
             wallpaper: crate::theme::wallpaper::Wallpaper::Ocean,
             doodle_size: DoodleSize::Small,
+            quick_reactions: vec!["🔥", "🎉"],
             motion: crate::motion::MotionLevel::Expressive,
             reduce_transparency: true,
             window_material: WindowMaterial::MicaAlt,
             see_through: SeeThrough::Everything,
             rail_expanded: true,
+            chat_list_width: Some(31.5),
             favourites: vec![Preset::ClassicDark],
             recent: vec![Preset::TokyoNightStorm],
             follow_system: false,
@@ -792,6 +838,41 @@ mod tests {
         assert_eq!(reloaded.language, settings.language);
         assert_eq!(reloaded.wallpaper, settings.wallpaper);
         assert_eq!(reloaded.doodle_size, settings.doodle_size);
+        assert_eq!(reloaded.quick_reactions, settings.quick_reactions);
+        assert_eq!(reloaded.chat_list_width, settings.chat_list_width);
+    }
+
+    /// The usual six are not written, and one emoji this version does not
+    /// know costs neither its neighbours nor the rest of the file.
+    #[test]
+    fn quick_reactions_are_absent_by_default_and_survive_an_unknown_one() {
+        assert!(!preview(&ThemeSettings::default()).contains("quick_reactions"));
+        let odd = resolve(r#"{ "font_size": 18, "quick_reactions": ["🔥", "?", "🎉"] }"#);
+        assert_eq!(odd.quick_reactions, ["🔥", "🎉"]);
+        assert_eq!(odd.problems.len(), 1);
+        assert_eq!(odd.font_size, 18.0);
+        let empty = resolve(r#"{ "quick_reactions": [] }"#);
+        assert_eq!(empty.quick_reactions, quick_reactions::USUAL);
+        assert!(empty.problems.is_empty());
+    }
+
+    /// Older versions refuse a file with a key they do not know, so a list
+    /// that was never dragged, or was put back, must not be in it.
+    #[test]
+    fn the_usual_chat_list_width_leaves_the_file_as_it_was() {
+        let json = serde_json::to_string(&ThemeSettings::default().to_file()).unwrap();
+        assert!(!json.contains("chat_list_width"), "{json}");
+        assert_eq!(parse(&json).chat_list_width, None);
+    }
+
+    #[test]
+    fn an_impossible_chat_list_width_is_reported_and_not_used() {
+        for width in ["0", "-20", "1e9"] {
+            let settings = parse(&format!(r#"{{"chat_list_width":{width},"font_size":18}}"#));
+            assert_eq!(settings.chat_list_width, None);
+            assert_eq!(settings.font_size, 18.0);
+            assert_eq!(settings.problems.len(), 1);
+        }
     }
 
     /// Older versions refuse a file with a key they do not know, so an opaque

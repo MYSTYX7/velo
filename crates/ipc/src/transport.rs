@@ -329,7 +329,26 @@ use std::path::PathBuf;
 ///
 /// 59 also requires group mention and reply indicators. Both changes were
 /// developed against v57, so reject either partial v58 implementation.
-pub const PROTOCOL_VERSION: u32 = 59;
+///
+/// 60 puts each account's name, connection and unread count in the account
+/// list, and adds `RenameAccount` and `FocusAccount`. A v59 window would not
+/// follow a clicked notification into the account it belongs to.
+///
+/// 61 adds `CompletePollVotes`, and answers `VotePoll` once the vote is cast
+/// or has failed instead of when it is taken. A v59 daemon would refuse the
+/// first, and a v59 window would never learn that a vote did not go through.
+/// It also adds `QuotedKind::Poll`, which v59 cannot read.
+///
+/// 62 adds `SendReaction.sticker`, and the pictures of the stickers people
+/// reacted with on message and reaction frames. A v59 daemon would read a
+/// reaction with a sticker as one with an empty emoji, and take the reader's
+/// reaction back.
+///
+/// 65 combines these changes with native tray navigation. Reject partial builds.
+///
+/// 66 adds `LoadWrapped` and its `Wrapped` response, which a v65 daemon cannot
+/// answer, and the tags in a file's caption, which it would drop.
+pub const PROTOCOL_VERSION: u32 = 66;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

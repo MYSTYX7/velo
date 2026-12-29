@@ -300,6 +300,9 @@ fn remove(hub: &Arc<StateHub>, recorder: &AvatarRecorder, jid: &str) {
 }
 
 fn publish_ready(hub: &StateHub, jid: String, key: String) {
+    // The summary too: a client that only follows those has no other word of
+    // a picture.
+    hub.set_picture(&jid, (!key.is_empty()).then(|| key.clone()));
     let event = velo_core::UiEvent::AvatarReady { jid, key };
     match serde_json::to_string(&DaemonMessage::Session {
         event: Box::new(event),

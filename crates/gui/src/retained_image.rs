@@ -52,6 +52,9 @@ enum DecodeKind {
     SoftPreview,
     Timeline,
     Gallery,
+    /// The top of a document's first page, in a box this many thousandths as
+    /// wide as it is high.
+    Page(u32),
     /// An emoji at the size it is painted, in device pixels.
     Emoji(u32),
 }
@@ -74,6 +77,7 @@ impl DecodeKind {
             Self::Timeline => 1 << 3,
             Self::Gallery => 1 << 4,
             Self::Emoji(_) => 1 << 5,
+            Self::Page(_) => 1 << 6,
         }
     }
 }
@@ -94,6 +98,58 @@ fn soft_preview(bytes: &[u8]) -> image::ImageResult<Arc<RenderImage>> {
     limits.max_alloc = Some(32 * 1024 * 1024);
     reader.limits(limits);
     let mut pixels = reader.decode()?.thumbnail(48, 48).blur(2.25).into_rgba8();
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Ok(Arc::new(RenderImage::new(smallvec::smallvec![
+        image::Frame::new(pixels)
+    ])))
+}
+
+/// The part of a page that fills a box of this shape: all of its width, from the
+/// top down, because that is where a title stands. Of a page wider than the
+/// box, the middle.
+fn page_crop(width: u32, height: u32, shape: u32) -> (u32, u32, u32, u32) {
+    let (w, h, shape) = (u64::from(width), u64::from(height), u64::from(shape.max(1)));
+    let tall = (w * 1000).div_ceil(shape).max(1);
+    if tall <= h {
+        return (0, 0, width, tall as u32);
+    }
+    let wide = (h * shape / 1000).clamp(1, w);
+    (((w - wide) / 2) as u32, 0, wide as u32, height)
+}
+
+/// The longest side a page picture may declare.
+const MAX_PAGE_EDGE: u32 = 4096;
+
+/// Whether these bytes begin like a picture [`page_top`] will decode.
+pub(crate) fn is_page(bytes: &[u8]) -> bool {
+    image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .is_ok_and(|reader| {
+            reader.into_dimensions().is_ok_and(|(width, height)| {
+                width.min(height) > 0 && width.max(height) <= MAX_PAGE_EDGE
+            })
+        })
+}
+
+/// A sender chose what this picture declares, so its size is bounded before
+/// anything is decoded.
+fn page_top(bytes: &[u8], shape: u32) -> image::ImageResult<Arc<RenderImage>> {
+    const EDGE: u32 = 768;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_PAGE_EDGE);
+    limits.max_image_height = Some(MAX_PAGE_EDGE);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    let page = reader.decode()?;
+    let (x, y, width, height) = page_crop(page.width(), page.height(), shape);
+    let mut top = page.crop_imm(x, y, width, height);
+    if width.max(height) > EDGE {
+        top = top.thumbnail(EDGE, EDGE);
+    }
+    let mut pixels = top.into_rgba8();
     for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
@@ -177,6 +233,8 @@ impl Asset for Decoder {
                 .map_err(Into::into)
             } else if let DecodeKind::Emoji(edge) = source.kind {
                 scaled_emoji(&source.image.bytes, edge).map_err(Into::into)
+            } else if let DecodeKind::Page(shape) = source.kind {
+                page_top(&source.image.bytes, shape).map_err(Into::into)
             } else if source.kind == DecodeKind::SoftPreview {
                 soft_preview(&source.image.bytes).map_err(Into::into)
             } else if source.kind == DecodeKind::Sticker {
@@ -256,6 +314,12 @@ impl RetainedImage {
     /// chose its dimensions, and few bytes can declare a great many pixels.
     pub(crate) fn card_source(&self) -> ImageSource {
         self.render_source(DecodeKind::Gallery)
+    }
+
+    /// The top of a document's page, cut for a box of this size.
+    pub(crate) fn page_source(&self, width: Pixels, height: Pixels) -> ImageSource {
+        let shape = f32::from(width) / f32::from(height).max(1.0) * 1000.0;
+        self.render_source(DecodeKind::Page(shape.round().max(1.0) as u32))
     }
 
     /// An emoji strike resampled for `size` on the screen it is painted on.
@@ -342,6 +406,8 @@ impl RetainedImage {
                         "sticker-asset"
                     } else if matches!(kind, DecodeKind::Emoji(_)) {
                         "emoji-asset"
+                    } else if matches!(kind, DecodeKind::Page(_)) {
+                        "page-asset"
                     } else {
                         "image-asset"
                     }
@@ -408,6 +474,37 @@ mod tests {
                 .size_full()
                 .children(self.0.clone().map(|source| img(source).size_full()))
         }
+    }
+
+    #[test]
+    fn a_page_is_cut_from_its_top_and_never_past_its_edges() {
+        // A tall page keeps its width, a wide one its height.
+        assert_eq!(page_crop(300, 424, 2000), (0, 0, 300, 150));
+        assert_eq!(page_crop(400, 100, 2000), (100, 0, 200, 100));
+        assert_eq!(page_crop(1, 1, 2000), (0, 0, 1, 1));
+        assert_eq!(page_crop(1, 4096, 1), (0, 0, 1, 1000));
+
+        let page = image::RgbImage::from_fn(200, 283, |_, y| {
+            image::Rgb(if y < 100 { [255, 0, 0] } else { [0, 0, 255] })
+        });
+        let mut png = Vec::new();
+        page.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let top = page_top(&png, 2000).unwrap();
+        let size = top.size(0);
+        assert_eq!((size.width.0, size.height.0), (200, 100));
+        // BGRA: red everywhere, and nothing from under the fold.
+        let pixels = top.as_bytes(0).unwrap();
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p == &[0, 0, 255, 255])
+        );
+        assert!(is_page(&png));
+        assert!(!is_page(b"no picture"));
+        assert!(page_top(b"no picture", 2000).is_err());
     }
 
     #[test]

@@ -296,6 +296,28 @@ fn a_loaded_archived_chat_leaves_the_active_snapshot() {
     assert!(bridge.hub.chat(jid).is_some(), "and it can come back");
 }
 
+/// A window that lists several accounts knows the others by their summaries
+/// alone, so the "@" beside a count has to be in there.
+#[test]
+fn a_summary_says_that_an_unread_message_is_for_this_account() {
+    let jid = "2@g.us";
+    let marked = |bridge: &Bridge| bridge.hub.chat(jid).unwrap().unread_for_me;
+    let mut bridge = bridge();
+    let mut message =
+        ChatMessage::new_incoming("TAG".into(), "1@s.whatsapp.net".into(), "hi".into());
+    message.for_me = Some(velo_core::ForMe::Mention);
+    bridge.observe(received(jid, message, None));
+    assert!(marked(&bridge));
+
+    bridge.observe(loaded(vec![stored_chat(jid, 0, Vec::new())]));
+    assert!(!marked(&bridge), "read on the phone");
+
+    let mut chat = stored_chat(jid, 2, Vec::new());
+    chat.unread_for_me = true;
+    bridge.observe(loaded(vec![chat]));
+    assert!(marked(&bridge));
+}
+
 /// A message can arrive before the active page has hydrated the conversation.
 /// The store-backed conversation name must replace both a generated fallback
 /// and a participant label in the daemon snapshot.

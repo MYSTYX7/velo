@@ -110,7 +110,12 @@ fn build(initial: &TrayState) -> Result<TrayIcon, String> {
     // menu item on its own: a slice of mixed item types needs a shared type
     // annotation to say the same thing.
     menu.append(&open)
-        .and_then(|_| menu.append(&hide))
+        .map_err(|e| format!("building the tray menu: {e}"))?;
+    for (label, _) in super::DESTINATIONS {
+        menu.append(&MenuItem::with_id(label, label, true, None))
+            .map_err(|e| format!("building the tray menu: {e}"))?;
+    }
+    menu.append(&hide)
         .and_then(|_| menu.append(&PredefinedMenuItem::separator()))
         .and_then(|_| menu.append(&quit))
         .map_err(|e| format!("building the tray menu: {e}"))?;
@@ -128,7 +133,7 @@ fn build(initial: &TrayState) -> Result<TrayIcon, String> {
 /// Drain state updates and tray events until the daemon drops the handle.
 fn pump(hub: Arc<TrayHub>, tray: TrayIcon, states: Receiver<TrayState>) {
     let mut click = crate::window::Toggle::default();
-    let mut notifications = messages::Receiver::new();
+    let mut notifications = messages::Receiver::new(Arc::clone(&hub));
     let tray_events = TrayIconEvent::receiver();
     let menu_events = tray_icon::menu::MenuEvent::receiver();
 
@@ -170,7 +175,13 @@ fn pump(hub: Arc<TrayHub>, tray: TrayIcon, states: Receiver<TrayState>) {
                 OPEN_ID => hub.show(),
                 HIDE_ID => hub.hide(),
                 QUIT_ID => hub.quit(),
-                _ => {}
+                label => {
+                    if let Some((_, destination)) =
+                        super::DESTINATIONS.iter().find(|(name, _)| *name == label)
+                    {
+                        crate::window::navigate(hub.hubs(), *destination);
+                    }
+                }
             }
         }
     }

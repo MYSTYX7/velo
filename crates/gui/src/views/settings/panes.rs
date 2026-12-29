@@ -370,6 +370,30 @@ fn account(
     metrics: Metrics,
     cx: &App,
 ) -> AnyElement {
+    let retained = app.has_retained_history();
+    let history = entity.clone();
+    let open_history = move || {
+        Button::new("account-retained-history")
+            .label(crate::tr!(OpenRetainedHistory))
+            .on_click(move |_, window, cx| {
+                history.update(cx, |app, cx| app.open_retained_history(window, cx));
+            })
+    };
+    if !app.account_rows().is_empty() {
+        return group(
+            label(crate::tr!(Accounts), metrics, cx),
+            div()
+                .flex()
+                .flex_col()
+                .gap(metrics.space_lg())
+                .child(super::accounts::render(app, entity, metrics, cx))
+                .when(retained, |this| this.child(open_history())),
+            metrics,
+        )
+        .into_any_element();
+    }
+
+    // A daemon that keeps no account list: a browser tab's own.
     let account = app.account_summary();
 
     let mut lines = vec![(
@@ -402,17 +426,7 @@ fn account(
             .flex_col()
             .gap(metrics.space_lg())
             .child(card(lines, metrics, cx))
-            .when(app.has_retained_history(), |this| {
-                this.child(
-                    div().flex().child(
-                        Button::new("account-retained-history")
-                            .label(crate::tr!(OpenRetainedHistory))
-                            .on_click(move |_, window, cx| {
-                                entity.update(cx, |app, cx| app.open_retained_history(window, cx));
-                            }),
-                    ),
-                )
-            }),
+            .when(retained, |this| this.child(open_history())),
         metrics,
     )
     .into_any_element()
@@ -562,12 +576,10 @@ fn notifications(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> Any
     let test = entity.clone();
 
     let general = options.startup.map(|startup_on| {
-        setting_card(
-        vec![setting_row(
-            "Start Velo when you sign in",
-            Some(
-                "Runs quietly in the background so messages and calls arrive even with the window closed.",
-            ),
+        let window = startup.clone();
+        let mut rows = vec![setting_row(
+            crate::tr!(StartAtSignIn),
+            Some(crate::tr!(StartAtSignInDetail)),
             Switch::new("start-at-sign-in")
                 .checked(startup_on)
                 .cursor_pointer()
@@ -582,10 +594,28 @@ fn notifications(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> Any
                 }),
             metrics,
             cx,
-        )],
-        metrics,
-        cx,
-    )
+        )];
+        rows.extend(options.startup_window.map(|window_on| {
+            setting_row(
+                crate::tr!(OpenWindowAtSignIn),
+                Some(crate::tr!(OpenWindowAtSignInDetail)),
+                Switch::new("open-window-at-sign-in")
+                    .checked(window_on)
+                    .cursor_pointer()
+                    .on_click(move |checked, _, cx| {
+                        let checked = *checked;
+                        window.update(cx, |app, cx| {
+                            if let Err(error) = notifications::set_window_at_sign_in(checked) {
+                                app.report_desktop_setting_error(error, cx);
+                            }
+                            cx.notify();
+                        });
+                    }),
+                metrics,
+                cx,
+            )
+        }));
+        setting_card(rows, metrics, cx)
     });
 
     let sounds = setting_card(
@@ -652,6 +682,10 @@ fn notifications(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> Any
                     .label("Send test")
                     .accessibility_id("test-message-alert")
                     .on_click(move |_, _, cx| {
+                        #[cfg(windows)]
+                        if crate::own_notification::show_test(cx) {
+                            return;
+                        }
                         if let Err(error) = notifications::test_message_alert() {
                             test.update(cx, |app, cx| app.report_desktop_setting_error(error, cx));
                         }
@@ -1158,6 +1192,7 @@ fn shortcuts() -> Vec<(String, String)> {
         ("Shared files", format!("{ctrl} Shift D")),
         (crate::tr!(QuickDocument), format!("{ctrl} O")),
         (crate::tr!(QuickPalette), format!("{ctrl} Shift P")),
+        (crate::tr!(SwitchAccount), format!("{ctrl} 1 – 9")),
         ("Settings", format!("{ctrl} ,")),
         ("Mute microphone in a call", format!("{ctrl} Shift M")),
         ("Return to the call", format!("{ctrl} Shift C")),

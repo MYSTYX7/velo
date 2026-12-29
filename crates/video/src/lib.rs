@@ -27,6 +27,33 @@ mod convert;
 mod encoder;
 #[cfg(not(target_family = "wasm"))]
 mod gif;
+#[cfg(not(target_family = "wasm"))]
+mod poster;
+
+/// One picture, the right way up.
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    /// Three bytes a pixel, row by row.
+    pub rgb: Vec<u8>,
+}
+
+/// The first picture of an H.264 MP4. Whole-file work, not for a thread that
+/// anything waits on.
+///
+/// # Errors
+///
+/// If there is none that can be read. A browser has its decoder only on the
+/// window's thread, so there it always is an error.
+pub fn first_picture(bytes: &[u8]) -> anyhow::Result<Picture> {
+    #[cfg(not(target_family = "wasm"))]
+    return poster::first_picture(bytes);
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = bytes;
+        anyhow::bail!("no decoder on a page")
+    }
+}
 
 /// Prepare a GIF as a looping-video attachment.
 pub fn gif_to_mp4(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {

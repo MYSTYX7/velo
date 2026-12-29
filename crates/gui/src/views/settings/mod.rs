@@ -4,10 +4,14 @@
 //! you have to dismiss to see what it did to the window is the wrong shape for
 //! it. Edits apply live and Escape closes it.
 
+mod accounts;
 mod appearance;
 mod devices;
 mod labs;
 mod panes;
+
+#[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
+pub(crate) use appearance::render_quick_reactions;
 
 use crate::theme::liquid_glass::LiquidSurface as _;
 use gpui::{
@@ -87,10 +91,14 @@ pub fn render_settings_view(
                         // and a repaint of the same one does not.
                         .child(crate::motion::fade_in(
                             div().w_full().child(match section {
-                                SettingsSection::Appearance => {
-                                    appearance::render(settings, entity, metrics, cx)
-                                        .into_any_element()
-                                }
+                                SettingsSection::Appearance => appearance::render(
+                                    settings,
+                                    app.quick_reaction_editor(),
+                                    entity,
+                                    metrics,
+                                    cx,
+                                )
+                                .into_any_element(),
                                 other => panes::render(other, app, entity, metrics, cx),
                             }),
                             gpui::SharedString::from(format!("settings-pane-{section:?}")),
@@ -448,7 +456,7 @@ fn description_for(section: SettingsSection) -> Option<&'static str> {
 /// so the right section is found by reading rather than by opening each.
 fn summary_for(section: SettingsSection) -> &'static str {
     match section {
-        SettingsSection::Account => "Linked device and chat history",
+        SettingsSection::Account => "Your accounts and chat history",
         SettingsSection::Appearance => "Theme, wallpaper, text size, language",
         SettingsSection::Notifications => "Alerts, sounds, start with Windows",
         SettingsSection::AudioVideo => "Microphone, speakers, camera, ringtone",

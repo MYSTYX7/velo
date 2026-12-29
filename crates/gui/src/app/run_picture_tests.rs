@@ -372,3 +372,62 @@ fn selecting_leaves_the_picture_at_its_messages(cx: &mut gpui::TestAppContext) {
     assert_eq!(*chat.pictures().last().unwrap(), before);
     assert_eq!(chat.bounds("msg-m2".into()).unwrap(), original);
 }
+
+#[gpui::test]
+fn the_typing_bubble_becomes_the_message_in_place(cx: &mut gpui::TestAppContext) {
+    for (group, before) in [(true, BEN), (true, ANA), (false, ANA), (true, ME)] {
+        for kind in [
+            velo_core::ComposingKind::Text,
+            velo_core::ComposingKind::Audio,
+        ] {
+            let mut chat = open(cx, group, &[(BEN, 2), (before, 1)]);
+            let app = chat.app.clone();
+            let jid = if group {
+                fixtures::GROUP
+            } else {
+                fixtures::PEER
+            };
+            app.update(&mut chat.cx, |app, cx| {
+                for message in &mut app.find_chat_mut(jid).unwrap().messages {
+                    message.timestamp = wacore::time::now_utc();
+                }
+                app.presence
+                    .set_composing(jid.into(), ANA.into(), "Ana".into(), kind);
+                app.invalidate_message_cache(jid, cx);
+                cx.notify();
+            });
+            chat.settle();
+            let bubble = chat.bounds("typing-bubble".into()).expect("a bubble");
+            let photo = chat.bounds("typing-picture-0".into());
+            assert_eq!(photo.is_some(), group);
+            // The photo of the same person is not there twice.
+            assert_eq!(chat.pictures().len(), usize::from(group));
+
+            app.update(&mut chat.cx, |app, cx| {
+                app.presence = Default::default();
+                let mut message = message(2, (ANA, 1));
+                message.timestamp = wacore::time::now_utc();
+                assert!(app.add_message_to_chat(jid, message, cx));
+                cx.notify();
+            });
+            chat.settle();
+            // It slides in, and is drawn anew after that.
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            app.update(&mut chat.cx, |_, cx| cx.notify());
+            chat.settle();
+            let real = chat.bounds("msg-m2".into()).expect("the message");
+            let near = |a, b| assert!(is_near(a, b), "{group} {before}: {bubble:?} {real:?}");
+            near(bubble.left(), real.left());
+            // The first message of a run in a group has a name over it.
+            if !group || before == ANA {
+                near(bubble.top(), real.top());
+            }
+            near(bubble.bottom(), real.bottom());
+            if let Some(photo) = photo {
+                let real = *chat.pictures().last().unwrap();
+                near(photo.left(), real.left());
+                near(photo.top(), real.top());
+            }
+        }
+    }
+}

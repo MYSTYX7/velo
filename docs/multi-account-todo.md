@@ -327,25 +327,28 @@ confirmação antes de chamar `hang_up` e prosseguir.
       de requests, e as três mutações de lifecycle (`CreateAccount` ->
       `AccountCreated`, `ResetAccount`/`RemoveAccount` -> `Accepted`) todas
       respondendo de verdade em `serve_control_client`.
-- [~] **6. GUI** — a **`ControlSession` já existe e está ligada**: a GUI abre
+- [x] **6. GUI** — a **`ControlSession` já existe e está ligada**: a GUI abre
       uma segunda conexão `ClientScope::Control` (`Session::connect_control`,
       `attach::begin_control`) ao lado da de conta, e as requisições de
       processo (`SetLogLevel`, `ShowWindow`, `ReloadPlugins`, `InstallPlugin`,
       `RemovePlugin`, `ListInstalledPlugins`) foram movidas para ela — o plano
-      de conta as recusava. Falta o `AccountWorkspace` propriamente dito: a
-      conexão de conta continua fixa em `AccountId::LEGACY`.
-- [ ] **7. UX** — switcher, Add, Reset, Remove, pairing por runtime e estado
-      mínimo da conta ativa.
+      de conta as recusava. Trocar de conta substitui só a conexão de conta e
+      mantém a de controle (`crates/gui/src/app/accounts.rs`); o que a janela
+      sabia da conta anterior sai por `clear_account_view`.
+- [x] **7. UX** — contas na barra lateral, em Configurações → Conta e na
+      paleta de comandos, `Ctrl+1` a `Ctrl+9`, adicionar, renomear, remover e
+      a lista "Todas as contas". No navegador continua uma conta (item 8).
 - [ ] **8. Web/embedded** — registry singleton, Web Lock no daemon, um DB OPFS,
       scopes de tab e restauração do conjunto inteiro, plugin-state por conta.
       A `ControlSession` já cobre os quatro transports; o que falta aqui é o
       registry multi-conta do lado do daemon embutido.
-- [ ] **9. Global** — tray agregado, `CallCoordinator`, sinais cross-account e
+- [~] **9. Global** — tray agregado, `CallCoordinator`, sinais cross-account e
       política determinística para hardware de chamadas. Decisão de produto
       **já tomada** (não mais pendente): opção A, finalizar a chamada ativa
       ao trocar de conta, com aviso explícito antes de agir — ver a nota no
-      "Bloqueio arquitetural atual" acima. Falta só a implementação, que
-      depende do switcher (item 6/7) existir.
+      "Bloqueio arquitetural atual" acima. Feito: a troca pergunta
+      antes de encerrar uma chamada, e o tray e as notificações dizem de qual
+      conta são. Faltam o `CallCoordinator` e duas chamadas ao mesmo tempo.
 - [ ] **10. Hardening/performance** — matriz de races, testes de isolamento,
        stress de writer, benchmark 1/2/4 contas, web, docs e CI completo.
        **Gate de release, não item adiável:** cada `WhatsAppClient` ainda cria
@@ -359,7 +362,7 @@ confirmação antes de chamar `hang_up` e prosseguir.
 
 - [ ] Duas ou mais contas conectadas simultaneamente no mesmo daemon e no
       mesmo `whatsapp.db`, com `device_id` distintos.
-- [ ] Switch de conta troca somente a conexão frontend; nenhuma sessão WhatsApp
+- [x] Switch de conta troca somente a conexão frontend; nenhuma sessão WhatsApp
       é reconectada ou encerrada.
 - [ ] Eventos, unread, mídia, plugins e permissões permanecem account-scoped.
 - [x] Reset/remove de A não altera state, rows ou runtime de B/C no storage

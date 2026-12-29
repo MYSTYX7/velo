@@ -11,6 +11,8 @@
 //! count beside each icon. The button at the top of the strip and Ctrl+B
 //! switch between them, and the choice is remembered in the theme file.
 
+mod accounts;
+
 use gpui::prelude::*;
 use gpui::{
     App, Div, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful,
@@ -61,6 +63,13 @@ pub fn render_nav_rail(
     // Who is signed in, drawn as the photo at the foot of the strip — the
     // way into your profile and Settings, as in the desktop messengers.
     account: Option<crate::components::AccountSummary>,
+    // Every account, once there is more than one: then each has a tile of its
+    // own there, and the others' switch to them.
+    accounts: Vec<crate::app::AccountRow>,
+    // Whether the list shows all of them together, where it can.
+    all_accounts: Option<bool>,
+    // Whether an account can be added from here, and whether one is being.
+    add_account: Option<bool>,
     // A newer Velo, when one is out: drawn above Settings until installed.
     update: &crate::updates::UpdateState,
     entity: Entity<WhatsAppApp>,
@@ -70,6 +79,7 @@ pub fn render_nav_rail(
     let metrics = *layout.metrics();
     let update_entity = entity.clone();
     let is_mobile = layout.is_mobile();
+    let account = account.filter(|_| is_mobile || accounts.is_empty());
     let expanded = layout.rail_expanded();
     // A phone's tab bar is sized by the finger; a desktop strip by its own
     // rail target, roomier than a header icon because it is how every screen
@@ -333,6 +343,17 @@ pub fn render_nav_rail(
             cx,
             move |window, cx| settings_entity.update(cx, |app, cx| app.open_settings(window, cx)),
         ))
+        .when(!is_mobile && !accounts.is_empty(), |rail| {
+            rail.children(accounts::render(
+                &accounts,
+                all_accounts,
+                target,
+                expanded,
+                metrics,
+                &entity,
+                cx,
+            ))
+        })
         .children(account.map(|account| {
             // Nearly the whole target, on a rounded tile of its own: at the
             // old size the photo read as an icon among icons, not as you.
@@ -380,6 +401,9 @@ pub fn render_nav_rail(
                         app.set_settings_section(crate::app::SettingsSection::Account, cx);
                     })
                 })
+        }))
+        .children(add_account.filter(|_| !is_mobile).map(|adding| {
+            accounts::render_add(adding, target, expanded, metrics, entity.clone(), cx)
         }))
         .when(!is_mobile, |el| el.pb(metrics.space_lg()));
     rail.when(!is_mobile, |rail| rail.overflow_x_hidden())

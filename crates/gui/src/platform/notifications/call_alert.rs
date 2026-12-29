@@ -128,6 +128,11 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
         #[test]
         fn call_alert_ringtone_failure_keeps_the_notification_owner() {
             use std::sync::{
@@ -190,6 +195,102 @@ mod imp {
             assert!(cancelled.load(std::sync::atomic::Ordering::Acquire));
             assert!(claim_at(&path, "call-one".into()).unwrap().is_none());
             assert!(claim_at(&path, "call-two".into()).unwrap().is_some());
+            std::fs::remove_file(path).unwrap();
+        }
+
+        /// The ringtone has its own stop token, and ending the call stops it.
+        ///
+        /// This is the half of #41 that outlived the alert: when a group call
+        /// ended with no `<terminate>`, the incoming-call card was dismissed
+        /// but the audio kept playing. The two tokens are separate on purpose
+        /// -- an audio start that fails cancels only the ringtone, because the
+        /// notification still has to be owned and closed -- so a test that only
+        /// watched `cancelled` would have passed while the ring played on.
+        #[test]
+        fn closing_the_alert_stops_the_ringtone_as_well_as_the_notification() {
+            let path = std::env::temp_dir().join(format!(
+                "velo-call-alert-ringtone-{}-{}",
+                std::process::id(),
+                wacore::time::now_utc().timestamp_nanos_opt().unwrap()
+            ));
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let ringtone_cancelled = Arc::new(AtomicBool::new(false));
+            let alert = super::super::IncomingCallAlert {
+                ownership: claim_at(&path, "ring".into()).unwrap().unwrap(),
+                cancelled: cancelled.clone(),
+                ringtone_cancelled: ringtone_cancelled.clone(),
+                retired: Arc::new(AtomicBool::new(false)),
+                ringtone: None,
+            };
+
+            // Still ringing: neither token is set, and the card is owned.
+            assert!(!cancelled.load(Ordering::Acquire));
+            assert!(!ringtone_cancelled.load(Ordering::Acquire));
+
+            // The call ends, which drops the alert.
+            drop(alert);
+
+            assert!(
+                ringtone_cancelled.load(Ordering::Acquire),
+                "the ringtone token must be set, or the audio keeps playing after the card is gone"
+            );
+            assert!(
+                cancelled.load(Ordering::Acquire),
+                "the notification token must be set too: the alert itself is over"
+            );
+            assert!(
+                claim_at(&path, "ring".into()).unwrap().is_some(),
+                "a dropped, non-retired alert releases the card so the next call can ring"
+            );
+            std::fs::remove_file(path).unwrap();
+        }
+
+        /// A ringtone that never started does not cancel the notification.
+        ///
+        /// The converse of the test above, and the reason the tokens are
+        /// separate: a device with no audio output still has to show, own and
+        /// close the incoming-call card.
+        #[test]
+        fn a_failed_ringtone_start_leaves_the_notification_alive() {
+            let path = std::env::temp_dir().join(format!(
+                "velo-call-alert-failed-start-{}-{}",
+                std::process::id(),
+                wacore::time::now_utc().timestamp_nanos_opt().unwrap()
+            ));
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let ringtone_cancelled = Arc::new(AtomicBool::new(false));
+            let mut alert = super::super::IncomingCallAlert {
+                ownership: claim_at(&path, "ring".into()).unwrap().unwrap(),
+                cancelled: cancelled.clone(),
+                ringtone_cancelled: ringtone_cancelled.clone(),
+                retired: Arc::new(AtomicBool::new(false)),
+                ringtone: None,
+            };
+
+            let error = alert
+                .play_with(Default::default(), |_, _, stop| {
+                    stop.store(true, Ordering::Release);
+                    anyhow::bail!("no output device")
+                })
+                .unwrap_err();
+
+            assert_eq!(error.to_string(), "no output device");
+            assert!(
+                ringtone_cancelled.load(Ordering::Acquire),
+                "the failed start cancels its own ringtone token"
+            );
+            assert!(
+                !cancelled.load(Ordering::Acquire),
+                "a silent device must not cancel the card: the call is still ringing"
+            );
+            assert!(
+                claim_at(&path, "ring".into()).unwrap().is_none(),
+                "the alert still owns its card and has to be closed by its owner"
+            );
+
+            drop(alert);
+            assert!(cancelled.load(Ordering::Acquire));
+            assert!(claim_at(&path, "ring".into()).unwrap().is_some());
             std::fs::remove_file(path).unwrap();
         }
     }

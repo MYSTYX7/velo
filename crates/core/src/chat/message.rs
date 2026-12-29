@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use super::media::{MediaContent, MediaType};
 use super::{fallback_sender_name, is_false};
 use crate::message_status::MessageStatus;
-use crate::quoted::QuotedMessage;
+use crate::quoted::{QuotedKind, QuotedMessage};
 use crate::system_notice::SystemNotice;
 
 /// A chat message
@@ -45,6 +45,10 @@ pub struct ChatMessage {
     /// Reactions on this message (emoji -> list of sender JIDs)
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub reactions: HashMap<String, Vec<String>>,
+    /// The pictures of the reactions above that are stickers, by the same
+    /// key. They carry no bytes: a front end fetches the ones it draws.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub reaction_stickers: HashMap<String, MediaContent>,
     /// How far an outgoing message got. Meaningless for an incoming one:
     /// read it through [`Self::delivery`], which returns `None` there rather
     /// than reporting our own send state for someone else's message.
@@ -166,6 +170,24 @@ impl PollContent {
             .map(|vote| vote.options.as_slice())
             .unwrap_or_default()
     }
+
+    /// Put this account's own vote in place of the one before it. A ballot
+    /// with nothing on it takes the vote back.
+    pub fn set_own_vote(&mut self, options: Vec<u32>, at: DateTime<Utc>) {
+        self.votes.retain(|vote| !vote.from_me);
+        if !options.is_empty() {
+            self.votes.insert(
+                0,
+                PollVote {
+                    voter: String::new(),
+                    name: None,
+                    from_me: true,
+                    options,
+                    at: Some(at),
+                },
+            );
+        }
+    }
 }
 
 /// A sender's user and server, without the device the message came from.
@@ -175,6 +197,43 @@ fn bare_address(jid: &str) -> (&str, &str) {
 }
 
 impl ChatMessage {
+    /// This message with only what one line of a list says about it: who, what
+    /// kind, how long, the words and the tick.
+    #[must_use]
+    pub fn for_preview(&self) -> Self {
+        const WORDS: usize = 200;
+        Self {
+            id: self.id.clone(),
+            sender: self.sender.clone(),
+            sender_name: self.sender_name.clone(),
+            content: self.content.chars().take(WORDS).collect(),
+            mentions: None,
+            is_text: self.is_text,
+            timestamp: self.timestamp,
+            is_from_me: self.is_from_me,
+            is_read: self.is_read,
+            media: self.media.as_ref().map(|media| MediaContent {
+                duration_secs: media.duration_secs,
+                file_name: media.file_name.clone(),
+                ..MediaContent::bare(media.media_type.clone())
+            }),
+            reactions: HashMap::new(),
+            reaction_stickers: HashMap::new(),
+            status: self.status,
+            quoted: None,
+            revoked: self.revoked,
+            edited: false,
+            starred: false,
+            system: self.system.clone(),
+            poll: None,
+            business: None,
+            location: None,
+            link_preview: None,
+            album: None,
+            for_me: None,
+        }
+    }
+
     /// Whether `other` is this same message, delivered or hydrated again.
     ///
     /// An id is only unique per sender: in a group two members' phones can
@@ -210,6 +269,12 @@ impl ChatMessage {
             && (self.is_from_me || bare_address(&self.sender) == bare_address(&other.sender))
     }
 
+    /// Whether somebody else wrote this, from any device of `jid`.
+    #[must_use]
+    pub fn is_written_by(&self, jid: &str) -> bool {
+        !self.is_from_me && bare_address(&self.sender) == bare_address(jid)
+    }
+
     /// What to draw for whoever wrote this: the name somebody has for them,
     /// or the number if nobody has one yet.
     ///
@@ -241,6 +306,7 @@ impl ChatMessage {
             is_read: false,
             media: None,
             reactions: HashMap::new(),
+            reaction_stickers: HashMap::new(),
             status: MessageStatus::Pending,
             quoted: None,
             revoked: false,
@@ -280,6 +346,7 @@ impl ChatMessage {
             is_read: false,
             media: None,
             reactions: HashMap::new(),
+            reaction_stickers: HashMap::new(),
             status: MessageStatus::default(),
             quoted: None,
             revoked: false,
@@ -346,6 +413,32 @@ impl ChatMessage {
         }
         self.content = text;
         self.edited = true;
+    }
+
+    /// What a reply to this message quotes: one text and its kind.
+    ///
+    /// The text is empty only where the kind says it all, as for a photo
+    /// without a caption.
+    pub fn quoted_body(&self) -> (String, Option<QuotedKind>) {
+        let kind = if self.poll.is_some() {
+            Some(QuotedKind::Poll)
+        } else {
+            self.media
+                .as_ref()
+                .and_then(|media| QuotedKind::of(&media.media_type))
+        };
+        // A poll of our own and a business card keep their words beside the
+        // content rather than in it.
+        let text = if !self.content.trim().is_empty() {
+            self.content.clone()
+        } else if let Some(poll) = &self.poll {
+            poll.question.clone()
+        } else if let Some(business) = &self.business {
+            business.summary()
+        } else {
+            String::new()
+        };
+        (text, kind)
     }
 
     /// Apply an accepted deletion without retaining displayable original content.

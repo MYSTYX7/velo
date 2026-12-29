@@ -178,3 +178,11 @@ cargo +nightly-2026-10-29 check -p velo-session --target wasm32-unknown-unknown 
 
 Stable Rust. Debug builds keep gpui at opt-level 3, because without it the UI is
 unusable.
+
+## Optional GIPHY search on desktop
+
+For development, set `VELO_GIPHY_API_KEY` in the GUI process environment before starting Velo. Use a key issued for this integration through the [GIPHY developer dashboard](https://developers.giphy.com/dashboard/). Keep keys out of source, logs, screenshots and distributable binaries. Restart without the variable to disable the tab. The web build and unconfigured desktop builds retain local GIFs.
+
+Open the emoji picker, choose **GIPHY**, type up to 50 characters and press Enter or Search. The search goes directly to GIPHY with a PG rating filter. GIPHY receives the search, API key and normal network metadata including IP address. No chat history, draft, contact or account identifiers are supplied. Static previews load from GIPHY. Choosing a tile fetches its MP4 rendition (up to 8 MiB) for confirmation.
+
+Before enabling a public integration, verify the provider’s attribution, analytics and production approval requirements with the registered app. Do not ship a development key.

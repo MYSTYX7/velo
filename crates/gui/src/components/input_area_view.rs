@@ -4,8 +4,11 @@
 //! only this component re-renders, NOT the parent app.
 
 mod dictation;
+mod emoji_names;
+mod giphy;
 mod link_preview;
 mod mentions;
+mod typed_at;
 
 pub(crate) use dictation::{language_choices, megabytes, save_language, voice};
 
@@ -48,6 +51,7 @@ pub enum InputAreaEvent {
     /// Which conversation is the app's to know, and the files are chosen
     /// after the press — a dialog the composer neither owns nor waits for.
     AttachFiles(AttachmentCategory),
+    AttachGiphy(String),
     /// Write a poll for the open chat.
     CreatePoll,
     /// Share one of your contacts as a card.
@@ -58,6 +62,13 @@ pub enum InputAreaEvent {
     ImportStickers,
     /// Choose a time to send this text instead of sending it now.
     ScheduleText(String),
+    /// Send the files waiting here, with the text as their caption. The text
+    /// stays until the parent has taken them.
+    SendFiles(
+        String,
+        velo_core::OutgoingMentions,
+        velo_core::MentionedText,
+    ),
     /// Ask the parent to paste clipboard media after it reserves the
     /// incoming-file slot.
     PasteMedia(gpui::ClipboardItem),
@@ -115,6 +126,7 @@ enum PickerTab {
     Emoji,
     Stickers,
     Gifs,
+    Giphy,
 }
 
 impl PickerTab {
@@ -123,6 +135,7 @@ impl PickerTab {
             Self::Emoji => "emoji",
             Self::Stickers => "stickers",
             Self::Gifs => "gifs",
+            Self::Giphy => "giphy",
         }
     }
 }
@@ -200,6 +213,7 @@ pub struct InputAreaView {
     /// not always one, and the design asks it to grow with what is typed.
     input: Entity<TextareaState>,
     emoji_open: bool,
+    emoji_names: emoji_names::Picker,
     /// Whether the attachment card is open.
     attach_open: bool,
     attach_index: usize,
@@ -210,6 +224,7 @@ pub struct InputAreaView {
     mentions: mentions::Picker,
     emoji_search: Entity<InputState>,
     picker_tab: PickerTab,
+    online: giphy::Picker,
     recent_media: Vec<PickerMedia>,
     /// Which sticker shelf is showing: a built-in pack, or `None` for the
     /// ones from your chats.
@@ -219,6 +234,13 @@ pub struct InputAreaView {
     is_recording: bool,
     editing: bool,
     edit_pending: bool,
+    /// The connection a message would go out on is still being made.
+    waiting: bool,
+    /// Files wait above the box, so the text is their caption.
+    files_waiting: bool,
+    /// Drawn as the caption field of an open picture: text and Send only.
+    caption_only: bool,
+    placeholder: &'static str,
     /// When the current recording started, for the elapsed counter.
     recording_started_at: Option<Instant>,
     /// Last 3.2 seconds of measured microphone levels at 10 Hz.
@@ -248,12 +270,14 @@ pub struct InputAreaView {
     /// Voice-effect chips stay behind this control until asked for.
     voice_fx_open: bool,
     dictation: dictation::Dictation,
+    place: typed_at::BoxPlace,
 }
 
 impl EventEmitter<InputAreaEvent> for InputAreaView {}
 
 impl InputAreaView {
     pub fn init_bindings(cx: &mut App) {
+        emoji_names::init_bindings(cx);
         mentions::init_bindings(cx);
         // Only this textarea treats Control+Enter as a newline. Other fields
         // retain the component library's secondary-confirm shortcut.
@@ -285,10 +309,16 @@ impl InputAreaView {
 
         let emoji_search =
             cx.new(|cx| InputState::new(window, cx).placeholder(super::emoji_grid::placeholder()));
-        cx.subscribe(&emoji_search, |_, _, _: &InputEvent, cx| cx.notify())
-            .detach();
+        cx.subscribe(&emoji_search, |view, _, event: &InputEvent, cx| {
+            if view.picker_tab == PickerTab::Giphy && matches!(event, InputEvent::Change) {
+                view.online = Default::default();
+            }
+            cx.notify();
+        })
+        .detach();
         Self {
             emoji_open: false,
+            emoji_names: Default::default(),
             attach_open: false,
             attach_index: 0,
             attach_focus: cx.focus_handle().tab_stop(true),
@@ -297,6 +327,7 @@ impl InputAreaView {
             mentions: Default::default(),
             emoji_search,
             picker_tab: PickerTab::default(),
+            online: Default::default(),
             recent_media: Vec::new(),
             sticker_pack: Some(crate::components::sticker_packs::PACKS[0].0.into()),
             input,
@@ -304,6 +335,10 @@ impl InputAreaView {
             is_recording: false,
             editing: false,
             edit_pending: false,
+            waiting: false,
+            files_waiting: false,
+            caption_only: false,
+            placeholder: crate::tr!(TypeAMessage),
             recording_started_at: None,
             levels: [0.; 32],
             reply: None,
@@ -321,6 +356,7 @@ impl InputAreaView {
             can_record: velo_audio::can_record(),
             voice_fx_open: false,
             dictation: Default::default(),
+            place: Default::default(),
         }
     }
 
@@ -336,6 +372,8 @@ impl InputAreaView {
             InputEvent::PressEnter { shift: false, .. } => {
                 if self.mentions.visible() {
                     self.accept_mention(window, cx);
+                } else if self.emoji_names.visible() {
+                    self.accept_emoji_name(window, cx);
                 } else {
                     self.submit_input(window, cx);
                 }
@@ -345,9 +383,13 @@ impl InputAreaView {
                 self.on_keystroke(cx);
                 self.follow_quick_replies(window, cx);
                 self.refresh_mentions(cx);
+                self.refresh_emoji_names(cx);
                 self.follow_link(cx);
             }
-            InputEvent::Blur => self.dismiss_mentions(cx),
+            InputEvent::Blur => {
+                self.dismiss_mentions(cx);
+                self.dismiss_emoji_names(cx);
+            }
             _ => {}
         }
     }
@@ -511,6 +553,7 @@ impl InputAreaView {
         // Before the draft is read: what was dictated goes with its chat.
         self.end_dictation(window, cx);
         self.dismiss_mentions(cx);
+        self.dismiss_emoji_names(cx);
         let old = self.input.read(cx).content();
         self.input.update(cx, |state, cx| {
             // Multi-line `set_value` parks the caret at the start. A restored
@@ -521,6 +564,7 @@ impl InputAreaView {
         });
         self.voice_fx_open = false;
         self.refresh_mentions(cx);
+        self.refresh_emoji_names(cx);
         self.follow_link(cx);
         old
     }
@@ -528,11 +572,13 @@ impl InputAreaView {
     /// Read, trim-check, clear and emit the composed message (Enter and the
     /// send button share this path).
     fn submit_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.edit_pending || self.dictating() {
+        // The text stays where it is, to be sent a moment later.
+        if self.waiting || self.edit_pending || self.dictating() {
             return;
         }
         let mut text = self.input.read(cx).text().to_string();
-        if text.trim().is_empty() {
+        let files = self.files_waiting && !self.editing;
+        if text.trim().is_empty() && !files {
             return;
         }
         // A shortcut sent as it is goes out as its text.
@@ -547,8 +593,13 @@ impl InputAreaView {
         } else {
             self.encode_mentions(&mut text, cx)
         };
+        if files {
+            cx.emit(InputAreaEvent::SendFiles(text, mentions, display));
+            return;
+        }
         let preview = self.take_link_preview(&text).filter(|_| !self.editing);
         self.dismiss_mentions(cx);
+        self.dismiss_emoji_names(cx);
         self.quick_matches.clear();
         self.input.update(cx, |state, cx| {
             state.set_value("", window, cx);
@@ -566,6 +617,7 @@ impl InputAreaView {
     pub fn clear_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.end_dictation(window, cx);
         self.dismiss_mentions(cx);
+        self.dismiss_emoji_names(cx);
         self.input
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.follow_link(cx);
@@ -634,6 +686,25 @@ impl InputAreaView {
         cx.notify();
     }
 
+    /// Hold what is typed instead of sending it: see [`Self::submit_input`].
+    pub fn set_waiting(&mut self, waiting: bool) {
+        self.waiting = waiting;
+    }
+
+    /// Whether files wait to be sent with this text, and whether one of them
+    /// is open with this as its caption field.
+    pub fn set_files_waiting(&mut self, waiting: bool, page: bool, cx: &mut Context<Self>) {
+        if (self.files_waiting, self.caption_only) != (waiting, page) {
+            self.files_waiting = waiting;
+            self.caption_only = page;
+            if page {
+                self.emoji_open = false;
+                self.attach_open = false;
+            }
+            cx.notify();
+        }
+    }
+
     pub fn set_reply(&mut self, reply: Option<ReplyDraft>, cx: &mut Context<Self>) {
         self.reply = reply;
         cx.notify();
@@ -658,13 +729,16 @@ impl InputAreaView {
 impl Render for InputAreaView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = crate::i18n::Language::current();
-        if self.language != language {
+        let placeholder = if self.dictating() {
+            crate::tr!(VoiceTypingListening)
+        } else if self.files_waiting && !self.editing {
+            crate::tr!(AddACaption)
+        } else {
+            crate::tr!(TypeAMessage)
+        };
+        if self.language != language || self.placeholder != placeholder {
             self.language = language;
-            let placeholder = if self.dictating() {
-                crate::tr!(VoiceTypingListening)
-            } else {
-                crate::tr!(TypeAMessage)
-            };
+            self.placeholder = placeholder;
             self.input.update(cx, |input, cx| {
                 input.set_placeholder(placeholder, window, cx)
             });
@@ -712,6 +786,7 @@ impl Render for InputAreaView {
                 .absolute()
                 .inset_0(),
             )
+            .child(self.place.measure())
             // A floor, not a ceiling: the layout's slot is what an empty
             // composer occupies, and the field grows the strip from there.
             .min_h(height)
@@ -760,11 +835,11 @@ impl Render for InputAreaView {
             .children(
                 self.reply
                     .clone()
-                    .filter(|_| !self.editing)
+                    .filter(|_| !self.editing && !self.caption_only)
                     .map(|reply| render_reply_bar(reply, entity.clone(), control, metrics, cx)),
             )
             .children(
-                (!self.editing)
+                (!self.editing && !self.files_waiting)
                     .then(|| self.render_link_preview(entity.clone(), metrics, cx))
                     .flatten(),
             )
@@ -827,6 +902,9 @@ impl Render for InputAreaView {
                     ),
                 )
             })
+            .when(self.emoji_names.visible(), |el| {
+                self.with_emoji_names(el, metrics, cx)
+            })
             .children(self.render_dictation(metrics, cx))
             .child(self.render_composer(control, metrics, cx))
             .into_any_element()
@@ -835,6 +913,16 @@ impl Render for InputAreaView {
 
 impl InputAreaView {
     /// The stickers and GIFs the panel offers, newest first.
+    /// Close the emoji and sticker panel, and forget what it offers from the
+    /// chats of the account being left.
+    pub fn forget_recent_media(&mut self, cx: &mut Context<Self>) {
+        self.emoji_open = false;
+        self.recent_media.clear();
+        self.online = Default::default();
+        self.picker_tab = PickerTab::Emoji;
+        cx.notify();
+    }
+
     pub fn set_recent_media(&mut self, media: Vec<PickerMedia>, cx: &mut Context<Self>) {
         self.recent_media = media;
         cx.notify();
@@ -871,6 +959,7 @@ impl InputAreaView {
                 })
                 .on_click(cx.listener(move |view, _, window, cx| {
                     if view.picker_tab != which {
+                        view.online = Default::default();
                         view.emoji_search
                             .update(cx, |state, cx| state.set_value("", window, cx));
                         window.focus(&view.emoji_search.read(cx).focus_handle(cx), cx);
@@ -882,6 +971,7 @@ impl InputAreaView {
         };
         let tabs = div()
             .flex()
+            .flex_wrap()
             .gap(metrics.space_sm())
             .child(tab_button(PickerTab::Emoji, crate::tr!(PickerEmoji), cx))
             .child(tab_button(
@@ -889,8 +979,12 @@ impl InputAreaView {
                 crate::tr!(PickerStickers),
                 cx,
             ))
-            .child(tab_button(PickerTab::Gifs, crate::tr!(PickerGifs), cx));
+            .child(tab_button(PickerTab::Gifs, crate::tr!(PickerGifs), cx))
+            .when(crate::platform::giphy::enabled(), |tabs| {
+                tabs.child(tab_button(PickerTab::Giphy, "GIPHY", cx))
+            });
         let page = match tab {
+            PickerTab::Giphy => self.giphy_page(metrics, cx).into_any_element(),
             PickerTab::Emoji => self.render_emoji_page(metrics, cx).into_any_element(),
             PickerTab::Stickers | PickerTab::Gifs => self
                 .render_media_page(tab == PickerTab::Stickers, &query, metrics, cx)
@@ -917,8 +1011,16 @@ impl InputAreaView {
     ) -> impl IntoElement + use<> {
         // A search looks through every pack and your chats at once; without
         // one, the shelf the chips picked.
-        let mut builtin = crate::components::sticker_packs::tiles();
-        let user_shelves = crate::components::sticker_packs::user_shelves();
+        let mut builtin = if stickers {
+            crate::components::sticker_packs::tiles()
+        } else {
+            Vec::new()
+        };
+        let user_shelves = if stickers {
+            crate::components::sticker_packs::user_shelves()
+        } else {
+            Vec::new()
+        };
         builtin.extend(
             user_shelves
                 .iter()
@@ -1199,6 +1301,8 @@ impl InputAreaView {
         let row = div()
             .key_context(if self.mentions.visible() {
                 "MessageComposer MentionPicker"
+            } else if self.emoji_names.visible() {
+                "MessageComposer EmojiNames"
             } else {
                 "MessageComposer"
             })
@@ -1216,7 +1320,10 @@ impl InputAreaView {
             .flex()
             .items_center()
             .gap(metrics.space_md())
-            .child(self.render_attach_menu(attach_entity, control, metrics, cx))
+            .children(
+                (!self.caption_only)
+                    .then(|| self.render_attach_menu(attach_entity, control, metrics, cx)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -1276,7 +1383,7 @@ impl InputAreaView {
         if dictating {
             return row.child(self.render_dictation_controls(control, metrics, cx));
         }
-        row.child(
+        row.children((!self.caption_only).then(|| {
             parts::icon_button(
                 "emoji",
                 Icon::new(ProductIcon::Smile),
@@ -1286,21 +1393,30 @@ impl InputAreaView {
             .disabled(self.edit_pending)
             .on_click(cx.listener(|view, _, window, cx| {
                 view.emoji_open = !view.emoji_open;
+                if !view.emoji_open && view.picker_tab == PickerTab::Giphy {
+                    view.online = Default::default();
+                    view.emoji_search
+                        .update(cx, |s, cx| s.set_value("", window, cx));
+                }
                 if view.emoji_open {
                     super::emoji_grid::reset_cursor();
-                    if view.picker_tab == PickerTab::Emoji {
+                    if matches!(view.picker_tab, PickerTab::Emoji | PickerTab::Giphy) {
                         window.focus(&view.emoji_search.read(cx).focus_handle(cx), cx);
                     }
                     cx.emit(InputAreaEvent::PickerOpened);
                 }
                 cx.notify();
-            })),
+            }))
+        }))
+        .children(
+            (!self.caption_only)
+                .then(|| self.render_dictation_button(control, cx))
+                .flatten(),
         )
-        .children(self.render_dictation_button(control, cx))
         // Record or send, never both: which one is available follows
         // whether there is anything to send, the way every messaging
         // client behaves.
-        .children((has_text && !self.editing).then(|| {
+        .children((has_text && !self.editing && !self.files_waiting).then(|| {
             let schedule = entity.clone();
             Button::new("schedule")
                 .rounded_full()
@@ -1321,8 +1437,9 @@ impl InputAreaView {
                 })
                 .map(|button| crate::motion::swap_in(button, "composer-schedule-in"))
         }))
-        .child(if has_text || self.editing {
+        .child(if has_text || self.editing || self.files_waiting {
             Button::new("send")
+                .debug_selector(|| "composer-send".into())
                 .accessibility_label(if self.editing {
                     crate::tr!(SaveEdit)
                 } else {
@@ -1759,18 +1876,10 @@ fn render_reply_bar(
         replying_to,
         reply.sender_label(crate::i18n::Language::current())
     );
-    let summary = if reply.preview.is_empty() {
-        reply
-            .kind
-            .map(|kind| crate::i18n::Language::current().quoted_kind(kind))
-            .unwrap_or_default()
-            .to_owned()
-    } else {
-        reply.preview
-    };
+    let summary = crate::i18n::Language::current().quoted_summary(&reply.preview, reply.kind);
 
     above_field(control, metrics)
-        .child(quoted_line(replying_to.into(), hue, reply.kind, &summary, metrics, cx).flex_1())
+        .child(quoted_line(replying_to.into(), hue, reply.kind, summary, metrics, cx).flex_1())
         .child(
             parts::icon_button(
                 "cancel-reply",
@@ -1989,9 +2098,11 @@ mod tests {
             details: None,
         };
         for (keys, expected) in [
-            (vec!["enter"], "@all "),
-            (vec!["down", "enter"], "@Heet "),
-            (vec!["down", "up", "enter"], "@all "),
+            (vec!["enter"], "@Heet "),
+            (vec!["down", "enter"], "@all "),
+            (vec!["down", "up", "enter"], "@Heet "),
+            (vec!["tab"], "@Heet "),
+            (vec!["down", "tab"], "@all "),
         ] {
             cx.update_window(*window, |_, window, cx| {
                 input.update(cx, |view, cx| {
@@ -2033,6 +2144,97 @@ mod tests {
             assert_eq!(&*sent.borrow(), &[expected]);
             sent.borrow_mut().clear();
         }
+    }
+
+    #[test]
+    fn an_emoji_is_typed_by_its_name() {
+        let ComposerFixture {
+            mut cx,
+            window,
+            input,
+            ..
+        } = setup();
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let observed = sent.clone();
+        let _subscription = cx.update(|cx| {
+            cx.subscribe(&input, move |_, event: &InputAreaEvent, _| {
+                if let InputAreaEvent::SendMessage(text, ..) = event {
+                    observed.borrow_mut().push(text.clone());
+                }
+            })
+        });
+        let last = |text: &str| crate::components::emoji_grid::by_name(text, 24).len() - 1;
+        let glyph = |text: &str, at: usize| {
+            let found = crate::components::emoji_grid::by_name(text, 24);
+            crate::components::emoji_grid::glyph_at(found[at]).unwrap()
+        };
+        assert!(last("laugh") > 2);
+        for (text, keys, expected) in [
+            (
+                "é 😀 :laugh",
+                vec!["tab"],
+                format!("é 😀 {}", glyph("laugh", 0)),
+            ),
+            (":laugh", vec!["enter"], glyph("laugh", 0).to_owned()),
+            (":laugh", vec!["right", "tab"], glyph("laugh", 1).to_owned()),
+            (
+                ":laugh",
+                vec!["left", "tab"],
+                glyph("laugh", last("laugh")).to_owned(),
+            ),
+            (
+                ":laugh",
+                vec!["right", "left", "tab"],
+                glyph("laugh", 0).to_owned(),
+            ),
+        ] {
+            cx.update_window(*window, |_, window, cx| {
+                input.update(cx, |view, cx| {
+                    view.swap_text(text, window, cx);
+                    assert!(view.emoji_names.visible());
+                });
+            })
+            .unwrap();
+            cx.run_until_parked();
+            for key in keys {
+                cx.update_window(*window, |_, window, cx| {
+                    window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+                })
+                .unwrap();
+                cx.run_until_parked();
+            }
+            assert!(sent.borrow().is_empty());
+            cx.update(|cx| {
+                let view = input.read(cx);
+                assert!(!view.emoji_names.visible());
+                let field = view.input.read(cx);
+                assert_eq!(field.text().to_string(), expected);
+                assert_eq!(field.cursor(), expected.len());
+            });
+            cx.update_window(*window, |_, window, cx| {
+                window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            assert_eq!(&*sent.borrow(), &[expected]);
+            sent.borrow_mut().clear();
+        }
+        // Escape leaves the words alone, and Enter then sends them.
+        cx.update_window(*window, |_, window, cx| {
+            input.update(cx, |view, cx| {
+                view.swap_text(":laugh", window, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        for key in ["escape", "enter"] {
+            cx.update_window(*window, |_, window, cx| {
+                window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+        assert_eq!(&*sent.borrow(), &[":laugh"]);
     }
 
     #[test]
@@ -2201,6 +2403,41 @@ mod tests {
             cx.update(|cx| assert_eq!(input.read(cx).input.read(cx).text(), "draft.txt"));
         }
         assert_eq!(*paste_requests.borrow(), 2);
+    }
+
+    #[gpui::test]
+    fn giphy_search_limits_input_and_resets_on_account_change(test_cx: &mut gpui::TestAppContext) {
+        use gpui::Focusable as _;
+        let VisualComposerFixture {
+            mut cx,
+            input,
+            _events,
+            ..
+        } = visual_setup(test_cx);
+        cx.update(|window, cx| {
+            input.update(cx, |view, cx| {
+                view.emoji_open = true;
+                view.picker_tab = super::PickerTab::Giphy;
+                view.emoji_search
+                    .update(cx, |s, cx| s.set_value("a".repeat(51), window, cx));
+                window.focus(&view.emoji_search.read(cx).focus_handle(cx), cx);
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            input.update(cx, |view, cx| {
+                assert_eq!(view.online.notice, Some(crate::tr!(GiphyLength)));
+                assert!(view.online.task.is_none());
+                assert_eq!(view.input.read(cx).text(), "");
+                view.forget_recent_media(cx);
+                assert!(view.online.notice.is_none());
+                assert!(!view.emoji_open);
+                assert!(view.picker_tab == super::PickerTab::Emoji);
+            })
+        });
     }
 
     #[gpui::test]

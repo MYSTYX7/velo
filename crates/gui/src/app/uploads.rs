@@ -10,8 +10,8 @@ use gpui_component::{
 use velo_core::UploadPhase;
 
 const PARALLEL: usize = 3;
-const MAX_ROWS: usize = 128;
-const MAX_BYTES: u64 = 2 * velo_ipc::MAX_STAGED_BYTES;
+pub(super) const MAX_ROWS: usize = 128;
+pub(super) const MAX_BYTES: u64 = 2 * velo_ipc::MAX_STAGED_BYTES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -44,12 +44,51 @@ impl State {
     }
 }
 
+/// The line that goes with a file: as WhatsApp needs it, whom it tags, and
+/// as people read it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Caption {
+    wire: String,
+    mentions: velo_core::OutgoingMentions,
+    shown: velo_core::MentionedText,
+}
+
+impl Caption {
+    pub(crate) fn new(
+        wire: &str,
+        mentions: &velo_core::OutgoingMentions,
+        shown: &velo_core::MentionedText,
+    ) -> Self {
+        Self {
+            wire: wire.trim_end().to_owned(),
+            mentions: mentions.clone(),
+            shown: velo_core::MentionedText {
+                text: shown.text.trim_end().to_owned(),
+                mentions: shown.mentions.clone(),
+            },
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn plain(text: &str) -> Self {
+        let shown = velo_core::MentionedText {
+            text: text.to_owned(),
+            mentions: None,
+        };
+        Self::new(text, &Default::default(), &shown)
+    }
+
+    fn line(&self) -> Option<String> {
+        Some(self.wire.clone()).filter(|text| !text.is_empty())
+    }
+}
+
 pub(super) struct Attempt {
     jid: String,
     local: String,
     message: String,
     file: Arc<Picked>,
-    caption: Option<String>,
+    caption: Caption,
     quote: Option<QuotedMessage>,
     edit: PhotoEdit,
     quality: PhotoQuality,
@@ -64,7 +103,7 @@ impl Attempt {
     fn echo(&self) -> ChatMessage {
         let mut message = ChatMessage::new_outgoing_with_media(
             self.local.clone(),
-            self.caption.clone().unwrap_or_default(),
+            self.caption.shown.text.clone(),
             match self.file.kind {
                 velo_core::OutgoingMedia::Image => velo_core::MediaContent::image(
                     Arc::default(),
@@ -80,6 +119,7 @@ impl Attempt {
                 kind => super::attaching::echo_of(&self.file, kind),
             },
         );
+        message.mentions.clone_from(&self.caption.shown.mentions);
         message.quoted = self.quote.clone();
         message
     }
@@ -89,7 +129,7 @@ impl Attempt {
 pub(super) struct Queue(Vec<Attempt>);
 
 impl Queue {
-    pub(super) fn room(&self, files: &[crate::components::PreviewFile]) -> bool {
+    pub(super) fn room(&self, files: &[crate::components::WaitingFile]) -> bool {
         self.0.len() + files.len() <= MAX_ROWS
             && self
                 .0
@@ -98,6 +138,16 @@ impl Queue {
                 .chain(files.iter().map(|f| f.file.bytes.len() as u64))
                 .sum::<u64>()
                 <= MAX_BYTES
+    }
+
+    /// Whether a file here has yet to be handed to the daemon.
+    pub(super) fn unfinished(&self) -> bool {
+        self.0.iter().any(|a| {
+            matches!(
+                a.state,
+                State::Queued | State::Preparing | State::Staging | State::Uploading
+            )
+        })
     }
 
     fn ready(&mut self) -> Option<(usize, Picked)> {
@@ -157,28 +207,36 @@ impl Queue {
     }
 }
 
+#[cfg(test)]
+impl Queue {
+    /// Whom the line of each file tags.
+    pub(super) fn tagged(&self) -> Vec<velo_core::OutgoingMentions> {
+        self.0.iter().map(|a| a.caption.mentions.clone()).collect()
+    }
+}
+
 impl WhatsAppApp {
     pub(super) fn queue_files(
         &mut self,
-        preview: PendingPastePreview,
-        caption: Option<String>,
+        jid: String,
+        reply: Option<ReplyDraft>,
+        waiting: crate::components::WaitingFiles,
+        mut caption: Caption,
         cx: &mut Context<Self>,
     ) {
-        let mut quote = self.take_reply_draft(preview.reply, cx);
-        let mut caption = caption;
-        let jid = preview.jid;
+        let mut quote = self.take_reply_draft(reply, cx);
         let mut drawn = false;
-        for file in preview.files {
+        for file in waiting.files {
             let local = Self::next_local_id("local_media");
             let attempt = Attempt {
                 jid: jid.clone(),
                 message: local.clone(),
                 local,
                 file: file.file,
-                caption: caption.take(),
+                caption: std::mem::take(&mut caption),
                 quote: quote.take(),
-                edit: preview.photo_edit,
-                quality: preview.photo_quality,
+                edit: file.edit,
+                quality: waiting.quality,
                 prepared: None,
                 state: State::Queued,
                 failure: None,
@@ -186,12 +244,15 @@ impl WhatsAppApp {
                 staging: None,
             };
             #[cfg(test)]
-            self.attachment_attempts
-                .push(((*attempt.file).clone(), attempt.caption.clone()));
+            {
+                self.attachment_attempts
+                    .push(((*attempt.file).clone(), attempt.caption.line()));
+                self.attachment_edits.push((jid.clone(), attempt.edit));
+            }
             drawn |= self.add_message_to_chat(&jid, attempt.echo(), cx);
             self.uploads.0.push(attempt);
         }
-        if drawn && preview.chat_was_visible && self.selected_chat.as_deref() == Some(&jid) {
+        if drawn && self.selected_chat.as_deref() == Some(&jid) {
             self.scroll_to_last_message();
         }
         self.pump_uploads(cx);
@@ -221,7 +282,8 @@ impl WhatsAppApp {
                     kind: file.kind,
                     mime_type: file.mime_type,
                     file_name: file.file_name,
-                    caption: a.caption.clone(),
+                    caption: a.caption.line(),
+                    mentions: a.caption.mentions.clone(),
                 },
                 a.local.clone(),
                 a.quote.clone(),
@@ -248,11 +310,15 @@ impl WhatsAppApp {
                         Err(error) => warn!("photo preparation failed: {error}"),
                     }
                 }
-                let media = matches!(
-                    file.kind,
-                    velo_core::OutgoingMedia::Image | velo_core::OutgoingMedia::Sticker
-                )
-                .then(|| super::attaching::echo_of(&file, file.kind));
+                let media = match file.kind {
+                    velo_core::OutgoingMedia::Image | velo_core::OutgoingMedia::Sticker => {
+                        Some(super::attaching::echo_of(&file, file.kind))
+                    }
+                    velo_core::OutgoingMedia::Video | velo_core::OutgoingMedia::Gif => {
+                        super::attaching::video_echo(&file.bytes)
+                    }
+                    velo_core::OutgoingMedia::Document => None,
+                };
                 Some((file, media))
             });
             cx.spawn(async move |entity: WeakEntity<Self>, cx| {
@@ -342,7 +408,7 @@ impl WhatsAppApp {
         }
     }
 
-    fn change_upload(&mut self, id: &str, retry: bool, cx: &mut Context<Self>) {
+    pub(super) fn change_upload(&mut self, id: &str, retry: bool, cx: &mut Context<Self>) {
         let Some(index) = self.uploads.index(id) else {
             return;
         };
@@ -378,6 +444,40 @@ impl WhatsAppApp {
             }
         }
         self.pump_uploads(cx);
+    }
+
+    /// The same for a file's tile. One that failed keeps its line under the
+    /// row: it has two ways out and says which step went wrong.
+    pub(super) fn upload_on_tile(
+        &self,
+        jid: &str,
+        message: &str,
+        cx: &App,
+    ) -> Option<super::file_tiles::FileTransfer> {
+        use super::file_tiles::{FileTransfer, TransferHandle, TransferStage};
+        let attempt = self
+            .uploads
+            .0
+            .iter()
+            .find(|a| a.jid == jid && a.message == message)?;
+        let state = attempt.state;
+        if matches!(state, State::Failed | State::Uncertain) {
+            return None;
+        }
+        let ring = attempt
+            .staging
+            .as_ref()
+            .filter(|_| matches!(state, State::Staging | State::Uploading))
+            .and_then(|meter| meter.read(cx).parts())
+            .map(|parts| parts.ring);
+        Some(FileTransfer {
+            stage: TransferStage::Running,
+            label: state.label(),
+            ring,
+            amount: None,
+            handle: (!matches!(state, State::Sending | State::Cancelling))
+                .then(|| TransferHandle::Upload(attempt.local.clone())),
+        })
     }
 
     pub(crate) fn upload_controls(
@@ -470,7 +570,7 @@ mod tests {
                         "text/plain".into(),
                         vec![0],
                     )),
-                    caption: None,
+                    caption: Caption::default(),
                     quote: None,
                     edit: PhotoEdit::default(),
                     quality: PhotoQuality::default(),
@@ -518,7 +618,7 @@ mod tests {
                 app.uploads = queue(1);
                 let a = &mut app.uploads.0[0];
                 a.jid = "peer@example.invalid".into();
-                a.caption = Some("caption".into());
+                a.caption = Caption::plain("caption");
                 a.state = State::Failed;
                 app.change_upload("0", true, cx);
                 let id = app.uploads.0[0].local.clone();
@@ -527,7 +627,7 @@ mod tests {
                 app.upload_changed("0", UploadPhase::Cancelled, cx);
                 app.change_upload("0", true, cx);
                 assert_eq!(app.uploads.0.len(), 1);
-                assert_eq!(app.uploads.0[0].caption.as_deref(), Some("caption"));
+                assert_eq!(app.uploads.0[0].caption.line().as_deref(), Some("caption"));
                 app.change_upload(&id, false, cx);
                 assert!(app.uploads.0.is_empty());
             })

@@ -200,6 +200,7 @@ impl StateHub {
         if self.state.holds_account(&account) {
             return;
         }
+        self.out.publish_identity(Some(account.clone()));
         self.apply(Change::live(DaemonEvent::AccountChanged(account)));
     }
 
@@ -207,6 +208,12 @@ impl StateHub {
     /// [`StateStore::forget_account`].
     pub fn forget_account(&self) {
         self.state.forget_account();
+        self.out.publish_identity(None);
+    }
+
+    /// Who the account is, and every change to it.
+    pub fn watch_identity(&self) -> watch::Receiver<Option<velo_ipc::AccountIdentity>> {
+        self.out.watch_identity()
     }
 
     /// Which account the hub is holding, for a task that has to outlive its
@@ -362,6 +369,13 @@ impl StateHub {
         Self::deliver(published)
     }
 
+    /// Say which picture a chat has. See [`StateStore::set_picture`].
+    pub fn set_picture(&self, jid: &str, key: Option<String>) {
+        if let Some(published) = self.state.set_picture(jid, key, || self.out.claim()) {
+            Self::deliver(published);
+        }
+    }
+
     /// The same, for a change belonging to a particular account.
     ///
     /// Answers whether it applied. See [`StateStore::apply_unless_stale`].
@@ -403,6 +417,9 @@ mod tests {
             name: jid.into(),
             unread,
             manually_unread: false,
+            unread_for_me: false,
+            avatar_key: None,
+            newest: None,
             pinned_at_ms: None,
             pinned_messages: Vec::new(),
             muted_until_ms: None,

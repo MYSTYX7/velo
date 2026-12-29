@@ -467,7 +467,7 @@ fn render_row(
     let message = entry.message;
     let saved = app.saved_document_path(&message.id).is_some();
     let downloading = app.is_document_downloading(&message.id) || app.is_downloading(&message.id);
-    let is_photo = entry.kind == MediaType::Image;
+    let is_picture = matches!(entry.kind, MediaType::Image | MediaType::Video);
     let stamp = message
         .timestamp
         .with_timezone(&chrono::Local)
@@ -499,8 +499,8 @@ fn render_row(
         .px(metrics.space_sm())
         .py(metrics.space_sm())
         .hover(|row| row.glass_card(cx.theme().secondary, cx))
-        .when(is_photo, |row| {
-            // A photo opens in the viewer: a look, not a save.
+        .when(is_picture, |row| {
+            // A photo or video opens in the viewer: a look, not a save.
             row.cursor_pointer().on_click(move |_, window, cx| {
                 open_entity.update(cx, |app, cx| {
                     if app
