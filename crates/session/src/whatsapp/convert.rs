@@ -151,6 +151,7 @@ pub(super) fn stored_to_chat_message(stored: velo_chat_store::StoredMessage) -> 
         // Whose message this is for depends on the account, which a row does
         // not know: `crate::for_me` fills it in for a group.
         for_me: None,
+        replies: 0,
     }
 }
 

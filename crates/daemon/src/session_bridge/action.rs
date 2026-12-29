@@ -116,6 +116,18 @@ pub enum Action {
         request: velo_ipc::MessageInfoRequest,
         answer_to: Outbox,
     },
+    /// The replies under an announcement, answered on `answer_to`.
+    ThreadReplies {
+        id: RequestId,
+        request: velo_ipc::MessageInfoRequest,
+        answer_to: Outbox,
+    },
+    /// Reply under an announcement; answered once it is sent or has failed.
+    SendThreadReply {
+        id: RequestId,
+        request: velo_ipc::SendThreadReply,
+        answer_to: Outbox,
+    },
     SaveContact {
         id: RequestId,
         jid: String,
@@ -385,6 +397,7 @@ impl Action {
                     | Self::SearchEverywhere { .. }
                     | Self::ListContacts { .. }
                     | Self::MessageInfo { .. }
+                    | Self::ThreadReplies { .. }
                     // Most polls need nobody asked, and offline is one of
                     // the ways the phone does not answer.
                     | Self::CompletePollVotes { .. }

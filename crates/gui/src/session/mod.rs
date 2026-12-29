@@ -377,6 +377,7 @@ enum Awaiting {
     GroupResult(oneshot::Sender<Result<velo_core::GroupReply, String>>),
     Contacts(oneshot::Sender<Result<Vec<velo_ipc::ContactSummary>, String>>),
     MessageInfo(oneshot::Sender<Result<velo_core::MessageInfo, String>>),
+    ThreadReplies(oneshot::Sender<Result<Vec<velo_core::ChatMessage>, String>>),
     Channels(oneshot::Sender<Result<Vec<velo_ipc::ChannelInfo>, String>>),
     Channel(oneshot::Sender<Result<velo_ipc::ChannelInfo, String>>),
     ChatFound(oneshot::Sender<Result<Option<String>, String>>),
@@ -469,6 +470,7 @@ impl Awaiting {
             Self::GroupResult(tx) => tx.is_closed(),
             Self::Contacts(tx) => tx.is_closed(),
             Self::MessageInfo(tx) => tx.is_closed(),
+            Self::ThreadReplies(tx) => tx.is_closed(),
             Self::Channels(tx) => tx.is_closed(),
             Self::Channel(tx) => tx.is_closed(),
             Self::ChatFound(tx) => tx.is_closed(),
@@ -528,6 +530,9 @@ impl Awaiting {
                 let _ = tx.send(Err(detail.to_string()));
             }
             Self::MessageInfo(tx) => {
+                let _ = tx.send(Err(detail.to_string()));
+            }
+            Self::ThreadReplies(tx) => {
                 let _ = tx.send(Err(detail.to_string()));
             }
             Self::Channels(tx) => {
@@ -2336,6 +2341,42 @@ impl SessionHandle {
                 message_id,
             }),
             Awaiting::MessageInfo(tx),
+        );
+        rx
+    }
+
+    /// The replies under a community announcement, oldest first.
+    pub fn thread_replies(
+        &self,
+        chat_jid: String,
+        message_id: String,
+    ) -> oneshot::Receiver<Result<Vec<velo_core::ChatMessage>, String>> {
+        let (tx, rx) = oneshot::channel();
+        self.ask(
+            ClientRequest::ThreadReplies(velo_ipc::MessageInfoRequest {
+                chat_jid,
+                message_id,
+            }),
+            Awaiting::ThreadReplies(tx),
+        );
+        rx
+    }
+
+    /// Reply under a community announcement. Answered once it is sent.
+    pub fn send_thread_reply(
+        &self,
+        chat_jid: String,
+        message_id: String,
+        text: String,
+    ) -> oneshot::Receiver<Result<(), Failure>> {
+        let (tx, rx) = oneshot::channel();
+        self.ask(
+            ClientRequest::SendThreadReply(velo_ipc::SendThreadReply {
+                chat_jid,
+                message_id,
+                text,
+            }),
+            Awaiting::Mutation(tx),
         );
         rx
     }

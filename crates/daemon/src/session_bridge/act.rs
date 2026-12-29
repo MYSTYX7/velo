@@ -341,6 +341,67 @@ impl Bridge {
                 });
                 None
             }
+            Action::ThreadReplies {
+                id,
+                request:
+                    velo_ipc::MessageInfoRequest {
+                        chat_jid,
+                        message_id,
+                    },
+                answer_to,
+            } => {
+                let Some(permit) = self.permit() else {
+                    let _ = reply.send(too_busy());
+                    return None;
+                };
+                let task = client.thread_replies(chat_jid, message_id);
+                velo_session::spawn(async move {
+                    let result = task
+                        .await
+                        .map_err(|error| error.to_string())
+                        .and_then(|result| result);
+                    answer_now(
+                        &answer_to,
+                        answered(id, Ok(DaemonMessage::ThreadReplies { id, result })),
+                    );
+                    let _ = reply.send(CommandOutcome::Accepted);
+                    drop(permit);
+                });
+                None
+            }
+            Action::SendThreadReply {
+                id,
+                request:
+                    velo_ipc::SendThreadReply {
+                        chat_jid,
+                        message_id,
+                        text,
+                    },
+                answer_to,
+            } => {
+                let Some(permit) = self.permit() else {
+                    let _ = reply.send(too_busy());
+                    return None;
+                };
+                let sent = client.send_thread_reply(chat_jid, message_id, text);
+                // Taken now and answered later, like a vote.
+                let _ = reply.send(CommandOutcome::Accepted);
+                velo_session::spawn(async move {
+                    let answer = match sent.await {
+                        Ok(Ok(())) => Ok(DaemonMessage::Accepted { id: Some(id) }),
+                        Ok(Err(detail)) => Err(ProtocolError::Failed {
+                            detail,
+                            retryable: true,
+                        }),
+                        Err(_) => Err(ProtocolError::NoSession {
+                            detail: "the session stopped before the reply was sent".to_string(),
+                        }),
+                    };
+                    answer_now(&answer_to, answered(id, answer));
+                    drop(permit);
+                });
+                None
+            }
             Action::ListContacts {
                 id,
                 query,
@@ -2401,6 +2462,8 @@ impl Bridge {
             | Action::ForwardMessage { .. }
             | Action::ListContacts { .. }
             | Action::MessageInfo { .. }
+            | Action::ThreadReplies { .. }
+            | Action::SendThreadReply { .. }
             | Action::FindChat { .. }
             | Action::PreviewGroupInvite { .. }
             | Action::PreviewChannelInvite { .. }

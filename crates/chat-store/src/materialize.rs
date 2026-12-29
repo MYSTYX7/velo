@@ -280,6 +280,21 @@ pub(crate) fn plain_reply(msg: &wa::Message) -> Option<(&str, &wa::Message)> {
     (!parent.is_empty() && !is_control_only(body)).then_some((parent, body))
 }
 
+/// The announcement a reply says it is under, sealed or not.
+#[must_use]
+pub fn thread_reply_parent(msg: &wa::Message) -> Option<&str> {
+    let base = normalized_message(msg);
+    let target = base
+        .comment_message
+        .as_option()
+        .map(|reply| &reply.target_message_key)
+        .or_else(|| {
+            let sealed = base.enc_comment_message.as_option()?;
+            Some(&sealed.target_message_key)
+        })?;
+    target.as_option()?.id.as_deref()
+}
+
 /// Classify one decrypted message into its materialization op.
 pub(crate) fn classify(msg: &wa::Message) -> MessageOp {
     let base = normalized_message(msg);

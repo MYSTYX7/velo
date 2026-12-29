@@ -345,7 +345,11 @@ use std::path::PathBuf;
 /// reaction back.
 ///
 /// 65 combines these changes with native tray navigation. Reject partial builds.
-pub const PROTOCOL_VERSION: u32 = 65;
+///
+/// 66 adds `ThreadReplies` and `SendThreadReply`, for the replies under a
+/// community announcement, and `UiEvent::RepliesChanged`, which a v65 window
+/// cannot read.
+pub const PROTOCOL_VERSION: u32 = 66;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

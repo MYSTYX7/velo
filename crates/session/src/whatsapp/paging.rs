@@ -662,6 +662,7 @@ impl WhatsAppClient {
             .await;
         Self::hydrate_reactions(store, client, names, chat, &mut messages).await;
         Self::hydrate_poll_votes(store, client, names, chat, &mut messages).await;
+        Self::hydrate_reply_counts(store, chat, &mut messages).await;
         Self::hydrate_quoted_authors(client, names, &mut messages).await;
         if chat.is_group() || chat.is_status_broadcast() {
             Self::hydrate_sender_names(

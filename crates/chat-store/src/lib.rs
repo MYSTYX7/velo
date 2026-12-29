@@ -56,7 +56,7 @@ pub use error::{ChatStoreError, Result, db_err};
 pub use file_index::FileHit;
 pub use materialize::{
     is_control_only, message_kind, normalized_message, poll_creation_message,
-    sticker_reaction_target, supported_poll_creation_message,
+    sticker_reaction_target, supported_poll_creation_message, thread_reply_parent,
 };
 pub use queries::MessageReadState;
 pub use store::ChatStore;

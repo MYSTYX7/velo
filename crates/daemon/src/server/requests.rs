@@ -426,6 +426,40 @@ pub(super) async fn handle_request(
             )
             .await
         }
+        ClientRequest::ThreadReplies(request) => {
+            let id = match addressed(id, "replies need an id to answer under") {
+                Ok(id) => id,
+                Err(answer) => return answer,
+            };
+            out_of_band(
+                hub,
+                commands,
+                id,
+                Action::ThreadReplies {
+                    id,
+                    request,
+                    answer_to: outbox.clone(),
+                },
+            )
+            .await
+        }
+        ClientRequest::SendThreadReply(request) => {
+            let id = match addressed(id, "a reply needs an id to answer under") {
+                Ok(id) => id,
+                Err(answer) => return answer,
+            };
+            out_of_band(
+                hub,
+                commands,
+                id,
+                Action::SendThreadReply {
+                    id,
+                    request,
+                    answer_to: outbox.clone(),
+                },
+            )
+            .await
+        }
         ClientRequest::SaveContact { jid, full_name } => {
             let id = match addressed(id, "saving a contact needs an id") {
                 Ok(id) => id,

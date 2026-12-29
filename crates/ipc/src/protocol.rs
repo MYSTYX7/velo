@@ -643,6 +643,11 @@ pub enum DaemonMessage {
         id: RequestId,
         result: Result<velo_core::MessageInfo, String>,
     },
+    /// The answer to [`ClientRequest::ThreadReplies`], oldest first.
+    ThreadReplies {
+        id: RequestId,
+        result: Result<Vec<ChatMessage>, String>,
+    },
     /// A module was installed, and the id it claimed.
     ///
     /// Addressed to the client that asked, like a page of history: the id is
@@ -1207,6 +1212,16 @@ pub struct MessageInfoRequest {
     pub message_id: String,
 }
 
+/// A reply under a community announcement. See
+/// [`ClientRequest::SendThreadReply`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SendThreadReply {
+    pub chat_jid: String,
+    /// The announcement it answers.
+    pub message_id: String,
+    pub text: String,
+}
+
 /// The group whose members are being asked for. See
 /// [`ClientRequest::GroupMembers`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1646,6 +1661,13 @@ pub enum ClientRequest {
     /// [`DaemonMessage::MessageInfo`]. A read of the local store, so it
     /// answers offline with whatever receipts had arrived.
     MessageInfo(MessageInfoRequest),
+    /// The replies under a community announcement. Answered with
+    /// [`DaemonMessage::ThreadReplies`], from the local store.
+    ThreadReplies(MessageInfoRequest),
+    /// Reply under a community announcement. Answered with
+    /// [`DaemonMessage::Accepted`] once it is sent, and with an error when it
+    /// was not, so that a window can keep what was typed.
+    SendThreadReply(SendThreadReply),
     /// Which stored conversation, if any, is the one with this person.
     ///
     /// A window knows a chat by the address it is stored under, and a
