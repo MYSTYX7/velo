@@ -2092,6 +2092,10 @@ impl WhatsAppClient {
                         let _ = ui_tx.send(UiEvent::CallEnded(update.call_id.clone()));
                     }
                 }
+                // Sent by each device that starts to ring, to whoever calls it.
+                CallAction::PreAccept { call_id, .. } => {
+                    let _ = ui_tx.send(UiEvent::OutgoingCallRinging(call_id.clone()));
+                }
                 CallAction::Accept { call_id, .. } => {
                     info!("Call {} accepted by peer", call_id);
                     calls.accepted(call, &ui_tx).await;

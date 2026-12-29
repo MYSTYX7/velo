@@ -25,8 +25,8 @@
 pub mod call_ending;
 pub mod devices;
 pub use devices::{
-    RingtonePlayback, play_clip, resample_scaled, start_ringtone, start_ringtone_cancellable,
-    wav_mono_i16,
+    Ringback, RingtonePlayback, play_clip, resample_scaled, start_ringtone,
+    start_ringtone_cancellable, wav_mono_i16,
 };
 mod encoder;
 #[cfg(not(target_family = "wasm"))]

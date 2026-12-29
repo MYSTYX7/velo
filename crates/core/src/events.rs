@@ -213,6 +213,8 @@ pub enum UiEvent {
         /// is the first moment anything knows which of the two happened.
         is_video: bool,
     },
+    /// A phone or computer of theirs says that it rings.
+    OutgoingCallRinging(CallId),
     OutgoingCallFailed {
         recipient_jid: String,
         error: String,
