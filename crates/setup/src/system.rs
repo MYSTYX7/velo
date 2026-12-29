@@ -435,8 +435,8 @@ fn register_whatsapp_handler(dir: &Path) {
     if let Ok(key) = CURRENT_USER.create(format!(r"{classes}\shell\open\command")) {
         let _ = key.set_string("", open);
     }
-    let capabilities = format!(r"Software\Velo\Capabilities");
-    if let Ok(key) = CURRENT_USER.create(&capabilities) {
+    let capabilities = r"Software\Velo\Capabilities";
+    if let Ok(key) = CURRENT_USER.create(capabilities) {
         let _ = key.set_string("ApplicationName", "Velo");
         let _ = key.set_string("ApplicationDescription", "WhatsApp client");
     }
