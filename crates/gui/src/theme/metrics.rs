@@ -473,6 +473,24 @@ tokens! {
     reaction_avatar = scaled(18.0);
     /// A sticker needs a little more than an emoji to be told apart.
     reaction_sticker = scaled(24.0);
+
+    // ---- message menu -------------------------------------------------
+
+    /// The reaction pill, the list and Delete share one width and rounding.
+    menu_width = scaled(208.0);
+    menu_radius = scaled(18.0);
+    /// The row of icons at the top of the list, and the round mark on one.
+    menu_quick_height = dense(38.0);
+    menu_quick_mark = dense(30.0);
+    menu_quick_icon = scaled(16.0);
+    /// The short line between two of those icons.
+    menu_quick_divider = dense(16.0);
+    menu_row_height = dense(28.0);
+    menu_row_radius = scaled(9.0);
+    menu_row_icon = scaled(15.0);
+    /// One emoji of the reaction pill.
+    menu_reaction = dense(27.0);
+
     /// How far beyond the viewport the timeline keeps rows laid out.
     ///
     /// About a screen either way, which is a claim about the rows rather than

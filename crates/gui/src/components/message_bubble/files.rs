@@ -14,13 +14,13 @@ use gpui::{
     StyledImage as _, div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::Button;
-use gpui_component::menu::PopupMenu;
 use gpui_component::{ActiveTheme as _, Icon, IconName, v_flex};
 use unicode_segmentation::UnicodeSegmentation as _;
 use velo_core::{ChatMessage, MediaContent, MediaType};
 
 use crate::app::WhatsAppApp;
 use crate::app::file_tiles::{FileCommand, FileTask, FileTransfer, TransferStage};
+use crate::app::message_menu::{Command, MenuEntry};
 use crate::app::reactors::ReactionFace;
 use crate::components::{ProductIcon, file_badge, parts};
 use crate::platform::download::SUPPORTS_SAVED_FILE_ACTIONS;
@@ -637,33 +637,37 @@ fn corner_control(button: Button, id: &str, metrics: Metrics, cx: &App) -> State
 }
 
 /// The commands a file has beside those of any message.
-pub(super) fn add_commands(menu: PopupMenu, id: &str, saved: bool) -> PopupMenu {
-    let command = |task| {
-        Box::new(FileCommand {
-            id: id.to_owned().into(),
-            task,
-        })
-    };
+pub(super) fn commands(id: &SharedString, saved: bool) -> Vec<MenuEntry> {
     if !SUPPORTS_SAVED_FILE_ACTIONS {
-        return menu;
+        return Vec::new();
     }
-    menu.menu_with_icon(
-        crate::tr!(Open),
-        Icon::new(IconName::ExternalLink),
-        command(FileTask::Open),
-    )
-    .menu_with_icon(
-        crate::tr!(SaveAs),
-        Icon::new(IconName::Folder),
-        command(FileTask::SaveAs),
-    )
-    .when(!saved, |menu| {
-        menu.menu_with_icon(
+    let entry = |command, label, icon, task| {
+        let id = id.clone();
+        MenuEntry::new(command, label, icon, FileCommand { id, task })
+    };
+    let mut entries = vec![
+        entry(
+            Command::OpenFile,
+            crate::tr!(Open),
+            IconName::ExternalLink,
+            FileTask::Open,
+        ),
+        entry(
+            Command::SaveAs,
+            crate::tr!(SaveAs),
+            IconName::Folder,
+            FileTask::SaveAs,
+        ),
+    ];
+    if !saved {
+        entries.push(entry(
+            Command::KeepInVelo,
             crate::tr!(KeepInVelo),
-            Icon::new(IconName::HardDrive),
-            command(FileTask::Keep),
-        )
-    })
+            IconName::HardDrive,
+            FileTask::Keep,
+        ));
+    }
+    entries
 }
 
 /// The file's name without what could make it read as another one: line breaks

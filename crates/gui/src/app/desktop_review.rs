@@ -24,6 +24,9 @@
 //! shows reactions with stickers.
 //! VELO_REVIEW_TYPING ends the first chat with people typing, or recording
 //! with "recording": VELO_REVIEW_TYPISTS of them, in a group unless it is 0.
+//! VELO_REVIEW_MENU opens the menu of the message VELO_REVIEW_MENU_ID, at
+//! VELO_REVIEW_MENU_AT (parts of the window, like `0.5x0.9`), and presses
+//! VELO_REVIEW_MENU_KEYS. VELO_REVIEW_PHOTO=own makes that a photo of ours.
 use super::*;
 use crate::components::{BubbleText, message_bubble::BubbleProps};
 use crate::theme::{self, Preset, ThemeSettings};
@@ -235,6 +238,10 @@ fn seed_chats(app: &mut WhatsAppApp) {
             } else {
                 ChatMessage::new_outgoing(id, body.into())
             };
+            // What was sent has more commands than what is still on its way.
+            if msg.is_from_me && std::env::var_os("VELO_REVIEW_MENU").is_some() {
+                msg.status = velo_core::MessageStatus::Read;
+            }
             msg.timestamp = now
                 - chrono::TimeDelta::minutes(
                     8 + (copies as i64 - 1) * 6 + i as i64 * 15 - j as i64,
@@ -304,7 +311,12 @@ fn seed_chats(app: &mut WhatsAppApp) {
                 photo.height = Some(1000);
                 msg.media = Some(photo);
             }
-            if i == 0 && j == 4 && std::env::var_os("VELO_REVIEW_PHOTO").is_some() {
+            // "own" puts the photo in the message after it, which is ours.
+            let photo_at = match std::env::var("VELO_REVIEW_PHOTO").as_deref() {
+                Ok("own") => 5,
+                _ => 4,
+            };
+            if i == 0 && j == photo_at && std::env::var_os("VELO_REVIEW_PHOTO").is_some() {
                 let mut photo = velo_core::MediaContent::image(
                     Arc::new(include_bytes!("../../assets/wallpapers/sunset-coast.jpg").to_vec()),
                     "image/jpeg".into(),
@@ -1953,13 +1965,20 @@ fn synthetic_desktop() {
                 window.on_next_frame(move |window, cx| {
                     if let Some(builder) = message_menu::REVIEW_MENU.take() {
                         let viewport = window.viewport_size();
+                        let at = std::env::var("VELO_REVIEW_MENU_AT")
+                            .ok()
+                            .and_then(|at| {
+                                let (x, y) = at.split_once('x')?;
+                                Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?))
+                            })
+                            .unwrap_or((0.69, 0.35));
                         target.update(cx, |app, cx| {
                             if let Ok(mode) = std::env::var("VELO_REVIEW_MENU")
                                 && mode == "cycle"
                             {
                                 for _ in 0..12 {
                                     app.open_message_menu(
-                                        "review-0-5",
+                                        message_menu::review_message(),
                                         gpui::point(viewport.width * 0.99, viewport.height * 0.95),
                                         builder.clone(),
                                         window,
@@ -1969,8 +1988,8 @@ fn synthetic_desktop() {
                                 }
                             }
                             app.open_message_menu(
-                                "review-0-5",
-                                gpui::point(viewport.width * 0.69, viewport.height * 0.35),
+                                message_menu::review_message(),
+                                gpui::point(viewport.width * at.0, viewport.height * at.1),
                                 builder,
                                 window,
                                 cx,
@@ -1987,6 +2006,17 @@ fn synthetic_desktop() {
                                 );
                             }
                         });
+                        if let Ok(keys) = std::env::var("VELO_REVIEW_MENU_KEYS") {
+                            // Parsing a keystroke asks for a string that stays.
+                            let keys: &'static str = keys.leak();
+                            window.on_next_frame(move |window, cx| {
+                                for key in keys.split_whitespace() {
+                                    if let Ok(key) = gpui::Keystroke::parse(key) {
+                                        window.dispatch_keystroke(key, cx);
+                                    }
+                                }
+                            });
+                        }
                     }
                 });
             }

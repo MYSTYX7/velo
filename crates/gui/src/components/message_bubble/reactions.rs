@@ -360,11 +360,7 @@ fn spring(t: f32) -> f32 {
 /// How tall the floating reaction pill is, borders and padding included, so
 /// the menu can be placed a gap below it.
 pub fn reaction_pill_height(metrics: Metrics) -> gpui::Pixels {
-    reaction_pill_cell(metrics) + (metrics.space_xs() + metrics.hairline()) * 2.0
-}
-
-fn reaction_pill_cell(metrics: Metrics) -> gpui::Pixels {
-    metrics.touch_target() * 0.75
+    metrics.menu_reaction() + (metrics.space_md() + metrics.hairline()) * 2.0
 }
 
 /// The quick reactions and the "+" as a card of their own, floating above
@@ -378,24 +374,17 @@ fn reaction_pill_cell(metrics: Metrics) -> gpui::Pixels {
 pub fn render_reaction_pill(
     message_id: &str,
     entity: Entity<WhatsAppApp>,
+    width: gpui::Pixels,
     metrics: Metrics,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let cell = reaction_pill_cell(metrics);
-    let accent = cx.theme().primary;
-    div()
+    let cell = metrics.menu_reaction();
+    crate::app::message_menu::piece(width, metrics, cx)
         .id("message-reaction-pill")
-        .w(crate::app::message_menu::action_width(metrics))
         .flex()
         .justify_between()
         .items_center()
-        .px(metrics.space_sm())
-        .py(metrics.space_xs())
-        .rounded_full()
-        .bg(cx.theme().popover.alpha(1.0))
-        .border_1()
-        .border_color(cx.theme().border.opacity(0.65))
-        .shadow_md()
+        .p(metrics.space_md())
         .children(cx.product().quick_reactions.iter().copied().map(|emoji| {
             let press_entity = entity.clone();
             let press_id = message_id.to_string();
@@ -430,9 +419,9 @@ pub fn render_reaction_pill(
                     .justify_center()
                     .child(
                         div()
-                            .text_size(metrics.text_title().min(cell * 0.61))
+                            .text_size(cell * 0.6)
                             .line_height(gpui::relative(1.0))
-                            .child(crate::components::emoji_art::symbol(emoji, cell * 0.75)),
+                            .child(crate::components::emoji_art::symbol(emoji, cell * 0.66)),
                     )
                     .tooltip(crate::tr!(react_emoji, emoji))
                     .on_click(move |_, window, cx| {
@@ -471,11 +460,11 @@ pub fn render_reaction_pill(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(accent.opacity(0.11))
+                    .bg(crate::app::message_menu::mark(cx))
                     .child(
                         Icon::new(IconName::Plus)
-                            .small()
-                            .text_color(cx.theme().popover_foreground),
+                            .size(metrics.menu_row_icon())
+                            .text_color(cx.theme().muted_foreground),
                     )
                     .tooltip(crate::tr!(More))
                     .on_click(move |_, window, cx| {
