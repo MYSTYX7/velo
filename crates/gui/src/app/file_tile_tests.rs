@@ -91,6 +91,7 @@ impl Files {
         self.settle();
     }
 
+    #[cfg(target_os = "linux")]
     fn reactions(&mut self, ix: usize) -> usize {
         self.update(|app, _, _| app.chats[0].messages[ix].reactions.len())
     }
