@@ -56,6 +56,7 @@ pub enum Command {
     Download,
     Select,
     // From here on, only ever in the list.
+    ReplyPrivately,
     OpenFile,
     SaveAs,
     KeepInVelo,

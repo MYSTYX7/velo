@@ -679,6 +679,11 @@ fn render_row(
                 playing_message_id: app.playing_message_id().map(|s| s.to_string()),
                 is_group,
                 is_own_number,
+                quoted_group: msg
+                    .quoted
+                    .as_ref()
+                    .and_then(|quote| app.find_chat(quote.from_chat.as_deref()?))
+                    .map(|chat| chat.name.clone().into()),
                 quoted_sender_is_self: msg
                     .quoted
                     .as_ref()

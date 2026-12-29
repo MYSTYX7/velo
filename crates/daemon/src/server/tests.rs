@@ -779,6 +779,7 @@ async fn a_picked_file_reaches_the_session_as_it_was_described() {
             preview: "a linha citada".into(),
             kind: None,
             from_status: false,
+            from_chat: None,
         }),
     };
     let answer = handle_request(

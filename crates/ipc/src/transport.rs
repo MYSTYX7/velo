@@ -355,7 +355,10 @@ use std::path::PathBuf;
 ///
 /// 68 adds `NotifyElsewhere`. An older window would drop it, and the message
 /// would be announced nowhere.
-pub const PROTOCOL_VERSION: u32 = 68;
+///
+/// 69 adds `QuotedMessage.from_chat`. An older daemon would drop it, and the
+/// answer would point at a message that is not in its chat.
+pub const PROTOCOL_VERSION: u32 = 69;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

@@ -303,6 +303,8 @@ pub(super) fn quote_context(quoted: &velo_core::QuotedMessage) -> wa::ContextInf
     // Where the original is, when it is not in the chat the answer goes to.
     if quoted.from_status {
         context.remote_jid = Some(velo_core::STATUS_BROADCAST_JID.to_owned());
+    } else if quoted.from_chat.is_some() {
+        context.remote_jid = quoted.from_chat.clone();
     }
     context
 }
@@ -335,6 +337,7 @@ mod tests {
             preview: "At the beach".into(),
             kind: None,
             from_status: true,
+            from_chat: None,
         };
         let read_back = |quote: &velo_core::QuotedMessage| {
             let mut message = wa::Message::default();
@@ -344,6 +347,8 @@ mod tests {
         };
         assert_eq!(read_back(&quote), quote);
         quote.from_status = false;
+        assert_eq!(read_back(&quote), quote);
+        quote.from_chat = Some("120363000000000001@g.us".into());
         assert_eq!(read_back(&quote), quote);
     }
 
@@ -595,6 +600,7 @@ mod tests {
             preview: "Onde jantamos?".into(),
             kind: Some(velo_core::QuotedKind::Poll),
             from_status: false,
+            from_chat: None,
         };
         let mut reply: wa::Message = Default::default();
         reply.extended_text_message = MessageField::some({

@@ -372,6 +372,7 @@ hindi_catalog! {
     React => "प्रतिक्रिया दें";
     Reactions => "रिएक्शन";
     Reply => "जवाब दें";
+    ReplyPrivately => "निजी तौर पर जवाब दें";
     NotificationNow => "अभी";
     OneMoreMessage => "1 और संदेश";
     TestNotificationWorks => "आपके नोटिफ़िकेशन काम कर रहे हैं।";

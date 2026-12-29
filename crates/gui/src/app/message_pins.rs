@@ -15,6 +15,30 @@ impl WhatsAppApp {
 
     /// Go to the message a reply answers, which can be older than what is
     /// loaded.
+    /// Show the message a reply answers, in the group it is in if that is
+    /// another chat.
+    pub(crate) fn reveal_quoted(
+        &mut self,
+        id: &str,
+        from_chat: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(group) = from_chat else {
+            self.reveal_quoted_message(id, cx);
+            return;
+        };
+        if self.find_chat(group).is_none() {
+            self.notify_user(
+                "This message is not on this computer.",
+                notices::Tone::Info,
+                cx,
+            );
+            return;
+        }
+        self.open_search_hit(group.to_owned(), id.to_owned(), window, cx);
+    }
+
     pub(crate) fn reveal_quoted_message(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(chat) = self.selected_chat_data() else {
             return;

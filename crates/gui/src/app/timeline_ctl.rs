@@ -156,12 +156,38 @@ impl WhatsAppApp {
             return;
         }
         self.cancel_message_edit(window, cx);
-        let Some(chat) = self.selected_chat_data() else {
+        let Some(draft) = self.reply_draft(message_id) else {
             return;
         };
-        let Some(message) = chat.messages.iter().find(|m| m.id == message_id) else {
+        self.set_reply(draft, window, cx);
+    }
+
+    /// Answer a group's message in the chat with whoever wrote it.
+    pub fn begin_private_reply(
+        &mut self,
+        message_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.edit_is_pending() {
+            return;
+        }
+        let Some(mut draft) = self.reply_draft(message_id) else {
             return;
         };
+        if draft.sender_is_self || draft.sender.is_empty() {
+            return;
+        }
+        draft.from_chat = self.selected_chat.clone();
+        let person = draft.sender.clone();
+        let name = Some(draft.sender_name.clone());
+        self.message_person_about(person, name, Some(draft), window, cx);
+    }
+
+    /// The reply bar for a message of the open chat.
+    fn reply_draft(&self, message_id: &str) -> Option<ReplyDraft> {
+        let chat = self.selected_chat_data()?;
+        let message = chat.messages.iter().find(|m| m.id == message_id)?;
 
         let sender_name = if message.is_from_me {
             self.account_name.clone().unwrap_or_default()
@@ -186,15 +212,23 @@ impl WhatsAppApp {
             message.sender.clone()
         };
 
-        let draft = ReplyDraft {
+        Some(ReplyDraft {
             message_id: message_id.to_string(),
             sender,
             sender_name,
             sender_is_self: message.is_from_me,
             preview,
             kind,
-        };
+            from_chat: None,
+        })
+    }
 
+    pub(super) fn set_reply(
+        &mut self,
+        draft: ReplyDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.reply_to = Some(draft.clone());
         if let Some(input) = &self.input_area {
             input.update(cx, |view, cx| view.set_reply(Some(draft), cx));

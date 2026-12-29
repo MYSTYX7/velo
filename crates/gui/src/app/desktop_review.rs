@@ -27,6 +27,7 @@
 //! shows reactions with stickers.
 //! VELO_REVIEW_CHAT=announcements shows a community's posts, and
 //! announcement-replies the replies under one of them.
+//! VELO_REVIEW_CHAT=private-reply answers a group's message in private.
 //! VELO_REVIEW_CHAT=status shows a status being watched.
 //! VELO_REVIEW_TYPING ends the first chat with people typing, or recording
 //! with "recording": VELO_REVIEW_TYPISTS of them, in a group unless it is 0.
@@ -945,6 +946,20 @@ fn review_chat_polish(
             seed_runs_review_chat(app, mode);
             app.select_chat("review-runs@g.us".into(), ChatOpen::ToCompose, window, cx);
         }
+        "private-reply" => {
+            seed_runs_review_chat(app, "runs");
+            let group = "review-runs@g.us";
+            app.select_chat(group.into(), ChatOpen::ToCompose, window, cx);
+            app.begin_private_reply("review-runs-11", window, cx);
+            let person = app.selected_chat.clone().expect("a private chat");
+            let mut answer = velo_core::ChatMessage::new_outgoing(
+                "review-private".into(),
+                "No problem at all".into(),
+            );
+            answer.status = velo_core::MessageStatus::Read;
+            answer.quoted = app.reply_to.clone().map(Into::into);
+            app.add_message_to_chat(&person, answer, cx);
+        }
         _ => {}
     }
 }
@@ -1110,6 +1125,7 @@ fn seed_files_review_chat(app: &mut WhatsAppApp, mode: &str, cx: &mut App) -> St
                 preview: "This is the poster".into(),
                 kind: None,
                 from_status: false,
+                from_chat: None,
             });
         }
         _ => {
@@ -1339,6 +1355,7 @@ fn seed_poll_review_chat(app: &mut WhatsAppApp) {
             preview: preview.into(),
             kind,
             from_status: false,
+            from_chat: None,
         });
         group.messages.push(message);
     }
@@ -1462,6 +1479,7 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, mode: &str) {
                     preview: "Lunch?".into(),
                     kind: None,
                     from_status: false,
+                    from_chat: None,
                 });
             }
             "business" => {
@@ -1492,6 +1510,7 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, mode: &str) {
                     preview: "Lunch?".into(),
                     kind: None,
                     from_status: false,
+                    from_chat: None,
                 });
             }
             "🔥" => {
@@ -2978,6 +2997,7 @@ impl PhotoSheet {
                 preview: "Which one shall we print for the entrance?".into(),
                 kind: None,
                 from_status: false,
+                from_chat: None,
             });
         };
 
@@ -3102,6 +3122,7 @@ impl Render for PhotoSheet {
                             is_group: row.is_group,
                             is_own_number: false,
                             quoted_sender_is_self: false,
+                            quoted_group: None,
                             starts_run: ix == 0 || from(ix - 1) != from(ix),
                             picture_place: None,
                             in_sight: Default::default(),

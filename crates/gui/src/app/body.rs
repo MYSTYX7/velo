@@ -933,6 +933,52 @@ pub(super) mod tests {
         visual.update(|window, cx| window.draw(cx).clear(cx));
     }
 
+    /// The answer goes to the person, and says which group it is about.
+    #[gpui::test]
+    fn a_groups_message_is_answered_in_private(cx: &mut gpui::TestAppContext) {
+        let (mut visual, app) = connected_app_fixture(cx);
+        visual.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                let group = "999000@g.us";
+                let mut chat = Chat::with_name(group.into(), "Book club".into());
+                chat.is_group = true;
+                let theirs = |id: &str| {
+                    let person = "peer@example.invalid".to_owned();
+                    velo_core::ChatMessage::new_incoming(id.into(), person, "Which day?".into())
+                };
+                chat.messages.push(theirs("ASKED"));
+                app.chats.insert(0, Arc::new(chat));
+                app.invalidate_chat_cache();
+                app.select_chat(group.into(), ChatOpen::ToCompose, window, cx);
+                app.begin_private_reply("ASKED", window, cx);
+
+                assert_eq!(app.selected_chat.as_deref(), Some("peer@example.invalid"));
+                let quote: velo_core::QuotedMessage = app.reply_to.clone().unwrap().into();
+                assert_eq!(quote.preview, "Which day?");
+                assert_eq!(quote.from_chat.as_deref(), Some(group));
+
+                let mut answer =
+                    velo_core::ChatMessage::new_outgoing("ANSWER".into(), "Sunday".into());
+                answer.quoted = Some(quote);
+                app.add_message_to_chat("peer@example.invalid", answer, cx);
+            });
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        // Pressing the quote goes back to the message in the group.
+        visual.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.reveal_quoted("ASKED", Some("999000@g.us"), window, cx);
+                assert_eq!(app.selected_chat.as_deref(), Some("999000@g.us"));
+                assert!(
+                    app.pointed_out
+                        .as_ref()
+                        .is_some_and(|(_, id, _)| id == "ASKED")
+                );
+            });
+        });
+    }
+
     pub(crate) fn connected_app_fixture(
         cx: &mut gpui::TestAppContext,
     ) -> (gpui::VisualTestContext, Entity<WhatsAppApp>) {
@@ -1788,6 +1834,7 @@ pub(super) mod tests {
                 preview: "Quoted prompt".into(),
                 kind: None,
                 from_status: false,
+                from_chat: None,
             });
 
             app.find_chat_mut("peer@example.invalid")

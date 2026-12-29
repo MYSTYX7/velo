@@ -390,6 +390,7 @@ catalog! {
     React => ("React", "Reagir");
     Reactions => ("Reactions", "Reações");
     Reply => ("Reply", "Responder");
+    ReplyPrivately => ("Reply privately", "Responder em particular");
     ImageTapToDownload => ("Photo", "Foto");
     Image => ("[Image]", "[Imagem]");
     StickerTapToDownload => ("Sticker", "Figurinha");

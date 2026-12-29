@@ -493,6 +493,7 @@ impl WhatsAppApp {
             preview,
             kind,
             from_status: true,
+            from_chat: None,
         };
         let Some(client) = self.client.as_ref().filter(|_| self.can_send()) else {
             // The words stay in the box.
