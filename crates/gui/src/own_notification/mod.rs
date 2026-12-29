@@ -85,7 +85,10 @@ pub fn start(app: WeakEntity<WhatsAppApp>, window: AnyWindowHandle, cx: &mut App
 /// Show `message`, soon. `false` when it is for Windows to show, or to keep
 /// quiet about.
 pub fn show(message: Message, cx: &mut App) -> bool {
-    if !cx.has_global::<Notifications>() || !velo_platform::windows_desktop::may_show_own() {
+    if !crate::labs::tries(crate::labs::Trial::OwnNotifications)
+        || !cx.has_global::<Notifications>()
+        || !velo_platform::windows_desktop::may_show_own()
+    {
         return false;
     }
     // Outside of whatever update this is called from: making a window makes

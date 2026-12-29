@@ -96,6 +96,7 @@ pub fn render_status_view(
     let answer = props
         .reply
         .clone()
+        .filter(|_| crate::labs::tries(crate::labs::Trial::StatusReplies))
         .map(|input| render_answer(&input, props.liked, entity, metrics, cx));
 
     base.track_focus(&props.focus)
