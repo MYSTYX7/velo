@@ -286,7 +286,7 @@ pub fn render_message_list(
             // a gutter there hung the scrollbar a gutter's width inside the
             // pane, floating over the conversation rather than at its edge.
             list(state.clone(), move |ix, _window, cx| {
-                let picture_place = is_group
+                let picture_place = (is_group && !announcements)
                     .then(|| {
                         run_pictures::place_in(ix, &items, &messages, &ids, &chat_jid, &entity, cx)
                     })
@@ -304,6 +304,7 @@ pub fn render_message_list(
                         &entity,
                         &chat_jid,
                         is_group,
+                        announcements,
                         is_own_number,
                         picture_place.clone(),
                         layout,
@@ -464,6 +465,7 @@ fn render_row(
     entity: &Entity<WhatsAppApp>,
     chat_jid: &SharedString,
     is_group: bool,
+    announcements: bool,
     is_own_number: bool,
     picture_place: Option<PicturePlace>,
     layout: ResponsiveLayout,
@@ -663,9 +665,7 @@ fn render_row(
                 chat_jid: chat_jid.clone(),
                 selection_order: *ix as u64,
                 poll_marks: app.poll_marks(chat_jid, msg),
-                announcements: app
-                    .selected_chat_data()
-                    .is_some_and(|chat| crate::app::thread_replies::is_announcements(chat)),
+                announcements,
                 playing_message_id: app.playing_message_id().map(|s| s.to_string()),
                 is_group,
                 is_own_number,

@@ -866,6 +866,8 @@ pub struct WhatsAppApp {
     /// Phone numbers learned for privacy-ID chats, digits only; `None` once
     /// asked and found unknown, so the panel asks only once.
     pub(crate) phones: std::collections::HashMap<String, Option<String>>,
+    /// Whether a person is blocked, where WhatsApp has said.
+    pub(crate) blocked: std::collections::HashMap<String, bool>,
     /// The width the chat list was dragged to, read from the theme file at
     /// start and written back when a drag ends.
     pub(crate) sidebar_preference_rem: Option<f32>,
@@ -2006,6 +2008,7 @@ impl WhatsAppApp {
             member_search: None,
             group_panel: None,
             phones: std::collections::HashMap::new(),
+            blocked: std::collections::HashMap::new(),
             sidebar_preference_rem: saved_look.chat_list_width,
             rail_expanded: saved_look.rail_expanded,
             backdrop: Default::default(),
@@ -2597,6 +2600,7 @@ impl WhatsAppApp {
 
             if let Some(jid) = self.selected_chat.clone() {
                 self.learn_phone(jid.clone(), cx);
+                self.learn_blocked(jid.clone(), cx);
                 self.request_group_members(&jid);
                 self.request_channel_info(&jid, cx);
             }
@@ -2622,6 +2626,32 @@ impl WhatsAppApp {
             let _ = entity.update(cx, |app, cx| {
                 app.phones.insert(jid, phone);
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Ask whether a person is blocked, for Contact info. Every time it opens,
+    /// since the phone can have changed it.
+    fn learn_blocked(&mut self, jid: String, cx: &mut Context<Self>) {
+        let person = jid.ends_with("@lid") || jid.ends_with("@s.whatsapp.net");
+        if !person || self.is_own_number(&jid) || !self.is_connected() {
+            return;
+        }
+        let Some(client) = self.client.as_ref() else {
+            return;
+        };
+        let answer = client.find_blocked(jid.clone());
+        let account = self.account_scope();
+        cx.spawn(async move |entity: WeakEntity<Self>, cx| {
+            let Ok(Ok(found)) = answer.await else {
+                return;
+            };
+            let _ = entity.update(cx, |app, cx| {
+                if app.account_scope() == account {
+                    app.blocked.insert(jid, found.is_some());
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -3619,6 +3649,7 @@ impl WhatsAppApp {
         self.reactors = None;
         self.poll_votes = None;
         self.thread_replies = None;
+        self.blocked.clear();
         self.group_rosters.clear();
         self.channel_details.clear();
         self.channel_details_in_flight.clear();

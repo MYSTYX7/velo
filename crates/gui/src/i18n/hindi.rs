@@ -377,6 +377,13 @@ hindi_catalog! {
     SelectOneOrMore => "एक या ज़्यादा चुनें";
     TakeBackVote => "अपना वोट वापस लें";
     ViewVotes => "वोट देखें";
+    Block => "ब्लॉक करें";
+    Unblock => "अनब्लॉक करें";
+    ContactBlocked => "संपर्क ब्लॉक किया गया";
+    ContactUnblocked => "संपर्क अनब्लॉक किया गया";
+    BlockFailed => "इस संपर्क को ब्लॉक नहीं किया जा सका।";
+    UnblockFailed => "इस संपर्क को अनब्लॉक नहीं किया जा सका।";
+    BlockExplained => "वे अब आपको कॉल या संदेश नहीं भेज सकेंगे। चैट बनी रहेगी, और आप उन्हें यहाँ कभी भी अनब्लॉक कर सकते हैं।";
     LikeStatus => "पसंद करें";
     RemoveLike => "पसंद हटाएँ";
     RepliesTitle => "जवाब";

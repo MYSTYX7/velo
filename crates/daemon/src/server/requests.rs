@@ -322,6 +322,23 @@ pub(super) async fn handle_request(
             )
             .await
         }
+        ClientRequest::FindBlocked { jid } => {
+            let id = match addressed(id, "a block lookup needs an id to answer under") {
+                Ok(id) => id,
+                Err(answer) => return answer,
+            };
+            out_of_band(
+                hub,
+                commands,
+                id,
+                Action::FindBlocked {
+                    id,
+                    jid,
+                    answer_to: outbox.clone(),
+                },
+            )
+            .await
+        }
         // No session needed: the page is the site's, not WhatsApp's. On a task
         // of its own, because a slow site must not hold up the next request on
         // this connection, which may well be the send.

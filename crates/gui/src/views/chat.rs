@@ -604,6 +604,7 @@ pub fn render_connected_view(
                     app.is_own_number(&chat.jid),
                     app.is_connected(),
                     app.known_phone(&chat.jid),
+                    app.blocked.get(&chat.jid).copied(),
                     app.channel_info(&chat.jid),
                     chat.messages
                         .iter()

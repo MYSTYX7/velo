@@ -1328,6 +1328,9 @@ pub enum ChatAction {
     MarkUnread,
     Clear,
     Delete,
+    /// Stop this person's messages and calls, or let them through again. The
+    /// phone and every linked device follow.
+    Block(bool),
     /// Responds with [`DaemonMessage::GroupResult`] only to the requesting client.
     Group {
         actor: String,
@@ -1604,6 +1607,12 @@ pub enum ClientRequest {
     /// been messaged. Answered with [`DaemonMessage::ChatFound`], whose
     /// `Some` is the number's digits.
     ResolvePhone {
+        jid: String,
+    },
+    /// Whether this account has blocked a person. Asked of WhatsApp each time,
+    /// since the phone can change it. Answered with
+    /// [`DaemonMessage::ChatFound`], whose `Some` is the blocked address.
+    FindBlocked {
         jid: String,
     },
     /// Send `text` to `jid` at `at_ms`, by the daemon, window open or not.

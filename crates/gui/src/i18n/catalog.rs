@@ -391,6 +391,13 @@ catalog! {
     SelectOneOrMore => ("Select one or more", "Selecione uma ou mais opções");
     TakeBackVote => ("Take back your vote", "Retirar seu voto");
     ViewVotes => ("View votes", "Ver votos");
+    Block => ("Block", "Bloquear");
+    Unblock => ("Unblock", "Desbloquear");
+    ContactBlocked => ("Contact blocked", "Contato bloqueado");
+    ContactUnblocked => ("Contact unblocked", "Contato desbloqueado");
+    BlockFailed => ("Couldn't block this contact.", "Não foi possível bloquear este contato.");
+    UnblockFailed => ("Couldn't unblock this contact.", "Não foi possível desbloquear este contato.");
+    BlockExplained => ("They can no longer call you or send you messages. The chat stays, and you can unblock them here at any time.", "Essa pessoa não poderá mais ligar nem enviar mensagens para você. A conversa continua aqui, e você pode desbloquear quando quiser.");
     LikeStatus => ("Like", "Curtir");
     RemoveLike => ("Remove like", "Remover curtida");
     RepliesTitle => ("Replies", "Respostas");

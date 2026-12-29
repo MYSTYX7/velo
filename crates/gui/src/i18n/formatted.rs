@@ -22,6 +22,7 @@ formatted_catalog! {
     react_emoji(emoji) => ("React {emoji}", "Reagir com {emoji}");
     vote_for(option) => ("Vote for {option}", "Votar em {option}");
     select_up_to(count) => ("Select up to {count}", "Selecione até {count}", "ज़्यादा से ज़्यादा {count} चुनें");
+    confirm_block(name) => ("Block {name}?", "Bloquear {name}?", "{name} को ब्लॉक करें?");
     reply_to_name(name) => ("Reply to {name}", "Responder a {name}", "{name} को जवाब दें");
     reply_sent_to(name) => ("Reply sent to {name}", "Resposta enviada a {name}", "{name} को जवाब भेजा गया");
     replies_count(count) => ("{count} replies", "{count} respostas", "{count} जवाब");

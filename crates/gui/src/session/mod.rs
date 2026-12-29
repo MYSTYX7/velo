@@ -2343,6 +2343,13 @@ impl SessionHandle {
         rx
     }
 
+    /// `jid` if this account has blocked it.
+    pub fn find_blocked(&self, jid: String) -> oneshot::Receiver<Result<Option<String>, String>> {
+        let (tx, rx) = oneshot::channel();
+        self.ask(ClientRequest::FindBlocked { jid }, Awaiting::ChatFound(tx));
+        rx
+    }
+
     /// The phone number behind `jid`, digits only, where this account knows it.
     pub fn resolve_phone(&self, jid: String) -> oneshot::Receiver<Result<Option<String>, String>> {
         let (tx, rx) = oneshot::channel();

@@ -116,6 +116,12 @@ pub enum Action {
         jid: String,
         answer_to: Outbox,
     },
+    /// `jid` if this account has blocked it, answered on `answer_to`.
+    FindBlocked {
+        id: RequestId,
+        jid: String,
+        answer_to: Outbox,
+    },
     /// A sent message's receipts, answered on `answer_to`.
     MessageInfo {
         id: RequestId,
