@@ -408,6 +408,9 @@ tokens! {
     filter_chip_height = dense(26.0);
     /// A quiet icon button in a header or toolbar.
     icon_button = dense(34.0);
+    /// One of the two icons beside the message under the pointer, lower than
+    /// a message of one line.
+    hover_target = dense(26.0);
     /// A destination in the side rail: roomier than a header icon, since
     /// the rail is how every screen is reached.
     rail_target = dense(44.0);

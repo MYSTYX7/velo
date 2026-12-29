@@ -144,8 +144,8 @@ pub struct BubbleIds {
     /// Shared selection identity, built with the row cache rather than on each
     /// bubble repaint.
     pub selection_key: Arc<str>,
-    /// The three controls in the action bar beside it, which is built on
-    /// every frame whether or not the pointer is over the row: it is
+    /// The controls beside it. On a phone they are a bar with all three, built
+    /// on every frame whether or not the pointer is over the row: it is
     /// `invisible()` until a hover reveals it, not absent.
     pub react: SharedString,
     pub reply: SharedString,
@@ -620,6 +620,7 @@ mod tests {
                         quoted_sender_is_self: false,
                         starts_run: true,
                         picture_place: None,
+                        in_sight: Default::default(),
                         meets_above: false,
                         meets_below: false,
                         video_poster: None,
@@ -638,6 +639,7 @@ mod tests {
                         reaction_picker_query: String::new(),
                         reaction_picker_search: None,
                         reaction_picker_stickers: None,
+                        posting_blocked: None,
                         pinned: false,
                         selecting: false,
                         selected: false,

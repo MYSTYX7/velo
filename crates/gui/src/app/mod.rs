@@ -35,6 +35,8 @@ pub(crate) mod command_palette;
 mod frame_cost;
 pub(crate) mod global_search;
 pub(crate) mod group_actions;
+#[cfg(test)]
+mod hover_icon_tests;
 pub(crate) mod invite_prompt;
 pub(crate) mod link_pictures;
 mod media;
@@ -1147,6 +1149,9 @@ pub struct WhatsAppApp {
     /// down. Set from how the timeline was last laid out, and only when it
     /// flips, so scrolling costs no extra frames.
     pub(crate) away_from_latest: bool,
+    /// Where the open conversation is seen: the list without what lies behind
+    /// the message box. Written as it is laid out.
+    pub(crate) timeline_in_sight: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// Messages that arrived after the reader left the latest row.
     jump_new_count: u32,
     /// The newest message when the reader last sat on the latest row. None
@@ -1325,12 +1330,12 @@ pub struct WhatsAppApp {
     edit_revision: u64,
     edit_generation: u64,
     pending_edits: std::collections::HashSet<(String, String)>,
-    /// The message whose quick-react strip is open, if any. One at a time:
-    /// the strip is drawn inline under its bubble, and two open strips would
-    /// each move the timeline the other measured against.
+    /// The message whose quick-react strip or full grid is open, if any. One
+    /// at a time: what is drawn under a bubble moves the timeline, and two of
+    /// them would each move what the other measured against.
     reaction_picker_for: Option<String>,
     /// Whether the open picker is the full grid behind the menu's "+"
-    /// rather than the six-emoji strip under the bubble.
+    /// rather than the six-emoji strip.
     reaction_picker_full: bool,
     reaction_picker_query: String,
     /// The sticker page of that grid, while it is the one showing.
@@ -2090,6 +2095,7 @@ impl WhatsAppApp {
             // out; the reference scale is what it starts from.
             message_list: new_timeline_state(0, crate::theme::Metrics::default()),
             away_from_latest: false,
+            timeline_in_sight: Default::default(),
             jump_new_count: 0,
             newest_seen: None,
             open_unread: None,

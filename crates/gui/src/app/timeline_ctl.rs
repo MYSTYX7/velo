@@ -283,8 +283,8 @@ impl WhatsAppApp {
         self.reaction_picker_for = (!open).then(|| message_id.to_string());
         self.reaction_picker_full = false;
         self.reaction_picker_stickers = None;
-        // The strip moves every row below it, so the cached measurements the
-        // list laid out against are laid out against a timeline without it.
+        // On a phone the strip moves every row below it, so the cached
+        // measurements the list laid out against are of a timeline without it.
         if let Some(jid) = self.selected_chat_jid() {
             self.invalidate_message_cache(&jid, cx);
         }

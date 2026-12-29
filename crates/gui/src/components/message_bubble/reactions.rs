@@ -209,12 +209,9 @@ pub(super) fn reaction_chips(
         .collect()
 }
 
-/// The quick-react strip drawn under a bubble while it is open.
-///
-/// Inline rather than a popup: the timeline already moves rows for content,
-/// and a surface positioned against the bubble would need an anchor the
-/// virtual list does not give back. One tap sends — or takes back, when it
-/// names the reaction already drawn as ours.
+/// The quick-react strip. It floats over the icons beside a message, and is
+/// drawn under the bubble on a phone, which has no such icons. One tap sends —
+/// or takes back, when it names the reaction already drawn as ours.
 ///
 /// It springs open the way the phone's does: the strip rises in, then each
 /// emoji pops up a beat after the one before it, overshooting a little and
@@ -760,7 +757,8 @@ fn render_sticker_page(
         )
 }
 
-/// React, reply and copy, revealed on hover.
+/// React, reply and copy, revealed on hover, on a phone's width. Wider windows
+/// have the icons in [`super::hover_icons`].
 ///
 /// Hover-only is acceptable here because none of the three is the only route
 /// to its command: each is also on the message's context menu, which is what
