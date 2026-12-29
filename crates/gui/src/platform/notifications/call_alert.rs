@@ -128,6 +128,11 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
         #[test]
         fn call_alert_ringtone_failure_keeps_the_notification_owner() {
             use std::sync::{
