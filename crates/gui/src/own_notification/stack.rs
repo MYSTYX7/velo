@@ -70,8 +70,9 @@ pub struct Words {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
-    /// The address of the chat. Empty for the test from Settings, which
-    /// belongs to none.
+    /// The address of the chat, after the account's number and a slash for
+    /// an account the window is not showing. Empty for the test from
+    /// Settings, which belongs to none.
     pub chat: String,
     pub title: String,
     pub group: bool,

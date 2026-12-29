@@ -1667,6 +1667,7 @@ pub(crate) fn exercise_call_frame_adoption(
             | FromDaemon::Summaries(_)
             | FromDaemon::Summary(_)
             | FromDaemon::SummaryGone(_)
+            | FromDaemon::NotifyElsewhere { .. }
             | FromDaemon::FocusAccount(_) => {}
             FromDaemon::CallFrames => {
                 app.update(&mut cx, |app, cx| {

@@ -44,6 +44,8 @@ pub use action::{
     AccountDisposition, AccountExit, Action, CommandOutcome, Commands, Outbox, SessionCommand,
 };
 pub(crate) use externalize::externalize_media;
+#[cfg(any(windows, test))]
+pub(crate) use externalize::externalize_messages;
 pub(crate) use wire_events::{connection_status_of, translate_wire_frame};
 
 use act::MAX_IN_FLIGHT;
@@ -292,6 +294,17 @@ pub enum DispositionOutcome {
     Conflict,
 }
 
+/// Sound the ring tone for as long as a call placed here rings at the far end.
+fn follow_ringing(sound: &mut Option<velo_audio::Ringback>, calls: &velo_core::CallState) {
+    let rings = calls
+        .outgoing()
+        .is_some_and(|call| call.state == velo_core::OutgoingCallState::Ringing);
+    if rings != sound.is_some() {
+        *sound = rings
+            .then(|| velo_audio::Ringback::start(velo_audio::devices::call_preferences().speaker));
+    }
+}
+
 /// Run the session until it ends or `shutdown` resolves.
 ///
 /// Shutdown is a parameter rather than something the caller races this future
@@ -340,10 +353,15 @@ pub async fn run(
     // running is a fault worth at least reporting as recoverable.
     let mut stopping = false;
 
+    // What the caller hears while the other side rings. Follows the state
+    // rather than the events, so that no way out of a call leaves it on.
+    let mut ringback = None;
+
     tokio::pin!(shutdown);
     let mute_timer = wait_for_mute_expiry(bridge.hub.clone());
     tokio::pin!(mute_timer);
     loop {
+        follow_ringing(&mut ringback, &bridge.hub.call_state());
         tokio::select! {
             () = &mut mute_timer => {
                 mute_timer.set(wait_for_mute_expiry(bridge.hub.clone()));
@@ -401,6 +419,8 @@ pub async fn run(
             }
         }
     }
+
+    drop(ringback);
 
     // Read once and carried by value from here on: nothing after this can
     // change it (the command channel is about to be dropped), and a `Copy`

@@ -48,6 +48,10 @@ pub enum ProductIcon {
     Lock,
     Grid,
     MessageSquare,
+    Messages,
+    MessageDot,
+    Person,
+    Archive,
     WifiOff,
     MinimizeCard,
     /// The status ring: a circle drawn as segments, one per update.
@@ -95,7 +99,7 @@ pub enum ProductIcon {
 
 impl ProductIcon {
     /// Every icon, so a test can prove each one actually loads.
-    pub const ALL: [Self; 62] = [
+    pub const ALL: [Self; 66] = [
         Self::Phone,
         Self::PhoneOff,
         Self::Video,
@@ -128,6 +132,10 @@ impl ProductIcon {
         Self::Lock,
         Self::Grid,
         Self::MessageSquare,
+        Self::Messages,
+        Self::MessageDot,
+        Self::Person,
+        Self::Archive,
         Self::WifiOff,
         Self::MinimizeCard,
         Self::CircleDashed,
@@ -198,6 +206,10 @@ impl ProductIcon {
             Self::BellOff => "icons/bell-off.svg",
             Self::Grid => "icons/grid.svg",
             Self::MessageSquare => "icons/message-square.svg",
+            Self::Messages => "icons/messages.svg",
+            Self::MessageDot => "icons/message-dot.svg",
+            Self::Person => "icons/person.svg",
+            Self::Archive => "icons/archive.svg",
             Self::WifiOff => "icons/wifi-off.svg",
             Self::MinimizeCard => "icons/minimize-card.svg",
             Self::CircleDashed => "icons/circle-dashed.svg",

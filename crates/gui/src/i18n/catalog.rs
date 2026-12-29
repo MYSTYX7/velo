@@ -81,6 +81,9 @@ catalog! {
     TrialBlockHint => ("Adds Block to Contact info. You can always unblock somebody there.", "Adiciona Bloquear aos dados do contato. Desbloquear está sempre disponível ali.");
     TrialNotices => ("Answer from the notification", "Responder pela notificação");
     TrialNoticesHint => ("Velo's own notifications, where you can write or react. Off uses the ones from Windows.", "Notificações do próprio Velo, onde você pode escrever ou reagir. Desativado, usa as do Windows.");
+    TrialCards => ("See new messages inside Velo", "Ver novas mensagens dentro do Velo");
+    TrialCardsHint => ("While you use Velo, messages of other chats come as small cards at the top. Off uses the notifications of your system.", "Enquanto você usa o Velo, as mensagens de outras conversas chegam em pequenos cartões no topo. Desativado, usa as notificações do sistema.");
+    CloseAllCards => ("Close all", "Fechar tudo");
     LabsDevice => ("Sender's device", "Aparelho de quem envia");
     LabsDeviceHint => ("Android, Apple or a computer, beside the time.", "Android, Apple ou computador, ao lado da hora.");
     LabsDeviceMark => ("Show what messages were sent from", "Mostrar de onde as mensagens foram enviadas");

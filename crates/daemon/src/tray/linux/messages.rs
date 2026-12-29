@@ -35,7 +35,13 @@ impl Notice {
     }
 }
 
-pub(crate) fn deliver(hub: Weak<StateHub>, jid: &str, title: String, body: String) {
+pub(crate) fn deliver(
+    hub: Weak<StateHub>,
+    jid: &str,
+    title: String,
+    body: String,
+    _message: Option<Box<velo_core::ChatMessage>>,
+) {
     let Some(sender) = NOTICES.get() else { return };
     let Some(account) = hub.upgrade() else { return };
     let notice = Notice {

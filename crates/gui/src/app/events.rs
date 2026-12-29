@@ -597,6 +597,8 @@ impl WhatsAppApp {
                 // state the daemon publishes beside this, the same way mute
                 // does. The event is what says it out loud.
             }
+            // The call state says it, as with everything drawn about a call.
+            UiEvent::OutgoingCallRinging(_) => {}
             UiEvent::OutgoingCallStarted {
                 call_id,
                 recipient_jid,

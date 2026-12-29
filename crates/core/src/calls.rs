@@ -219,6 +219,10 @@ pub struct CallState {
     // Video signaling is consumed independently of the call acceptance event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     remote_before_connect: Option<(CallId, bool)>,
+    /// A call that rang at the far end before the answer with its id was
+    /// here. The two travel separately, and either can be first.
+    #[serde(skip)]
+    rang_early: Option<CallId>,
     /// What to write down for the call that has just left this state.
     ///
     /// A front end learns a call is over by watching the stage disappear, and
@@ -367,6 +371,7 @@ impl CallState {
     /// We placed a call.
     pub fn set_outgoing(&mut self, call: OutgoingCall) {
         self.remote_before_connect = None;
+        self.rang_early = None;
         if let Some(prev) = &self.stage {
             log::warn!(
                 "replacing call {} with outgoing {}",
@@ -823,12 +828,19 @@ impl CallState {
         self.waiting.take()
     }
 
-    /// The outgoing call reached the peer's device.
+    /// A device of theirs says that it rings.
+    ///
+    /// Remembered when no such call is here: it may be the one that is being
+    /// placed, and its id arrives in [`Self::update_outgoing_call_id`].
     pub fn set_outgoing_ringing(&mut self, call_id: &CallId) -> bool {
         match &mut self.stage {
             Some(Stage::Outgoing(call)) if call.call_id == *call_id => {
                 call.set_state(OutgoingCallState::Ringing);
                 true
+            }
+            Some(Stage::Outgoing(_)) => {
+                self.rang_early = Some(call_id.clone());
+                false
             }
             _ => false,
         }
@@ -876,6 +888,9 @@ impl CallState {
                 }
                 call.call_id = new_call_id;
                 call.is_video = is_video;
+                if self.rang_early.take().as_ref() == Some(&call.call_id) {
+                    call.set_state(OutgoingCallState::Ringing);
+                }
                 true
             }
             _ => false,
@@ -1546,6 +1561,40 @@ mod tests {
         state.set_incoming(incoming("CALL"));
         assert!(!state.end(&"OTHER".to_string()));
         assert!(state.is_busy());
+    }
+
+    #[test]
+    fn a_call_rings_when_their_device_says_so() {
+        let place = || {
+            let mut state = CallState::new();
+            state.set_outgoing(OutgoingCall::new(
+                "ui-1",
+                "1@s.whatsapp.net".into(),
+                "Alice".into(),
+                false,
+            ));
+            state
+        };
+        let shown = |state: &CallState| state.outgoing().unwrap().state;
+        let mut state = place();
+        assert!(state.update_outgoing_call_id("ui-1", "CALL".into(), false));
+        // The server has the call. Their phone may be off.
+        assert_eq!(shown(&state), OutgoingCallState::Initiating);
+        assert!(state.set_outgoing_ringing(&"CALL".into()));
+        assert_eq!(shown(&state), OutgoingCallState::Ringing);
+
+        // Their phone was faster than the server's answer to us.
+        let mut state = place();
+        assert!(!state.set_outgoing_ringing(&"CALL".into()));
+        assert_eq!(shown(&state), OutgoingCallState::Initiating);
+        assert!(state.update_outgoing_call_id("ui-1", "CALL".into(), false));
+        assert_eq!(shown(&state), OutgoingCallState::Ringing);
+
+        // What rang was an earlier call, given up on.
+        let mut state = place();
+        state.set_outgoing_ringing(&"OLD".into());
+        state.update_outgoing_call_id("ui-1", "CALL".into(), false);
+        assert_eq!(shown(&state), OutgoingCallState::Initiating);
     }
 
     #[test]

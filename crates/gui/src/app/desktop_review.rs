@@ -36,6 +36,8 @@
 //! VELO_REVIEW_NOTIFICATION shows the notification Velo draws itself on Windows:
 //! `one`, `long`, `photo`, `photo-alone`, `group`, `busy`, `two` or `pile`, and
 //! with VELO_REVIEW_NOTIFICATION_REAL also in the corner of the screen.
+//! VELO_REVIEW_PILE shows messages of other chats as cards in the window: `one`,
+//! `flood`, `two`, `eight` or `kinds`, laid out with VELO_REVIEW_PILE_OPEN.
 //! VELO_REVIEW_WAITING puts invented files at the message box: `one`,
 //! `rotated`, `cropped`, `several`, `many`, `file`, `reply`, `offline`,
 //! `large`, `large-several` or `crop`. VELO_REVIEW_CLIP adds an MP4 file.
@@ -503,6 +505,108 @@ fn review_member_picture(app: &mut WhatsAppApp, jid: &str) {
     let picture = gpui::RenderImage::new(smallvec::smallvec![image::Frame::new(pixels)]);
     crate::session::put_avatar_image(key.clone(), Arc::new(picture), 96 * 96 * 4);
     app.people_pictures.keep(jid, key);
+}
+
+fn review_pile(app: &mut WhatsAppApp, mode: &str, cx: &mut Context<WhatsAppApp>) {
+    const PEOPLE: [&str; 4] = ["Mira", "Kai", "Arun", "Lea"];
+    // Chat, whether it is a group, who writes, what, and how many times.
+    let script: Vec<(&str, bool, usize, &str, usize)> = match mode {
+        "one" => vec![
+            ("Mira", false, 0, "Bring the tripod too", 11),
+            ("Mira", false, 0, "And the spare battery, please", 1),
+        ],
+        "flood" => (0..48)
+            .map(|n| ("Weekend hikes", true, n % 4, "I can drive four people", 1))
+            .collect(),
+        "two" => vec![
+            ("Kai", false, 1, "See you at four", 1),
+            (
+                "Weekend hikes",
+                true,
+                0,
+                "Shall we take the early train on Sunday?",
+                5,
+            ),
+        ],
+        "kinds" => vec![
+            ("Lea", false, 3, "voice", 1),
+            ("Design notes", true, 2, "poll", 1),
+            ("Arun", false, 2, "file", 1),
+            ("Book club", true, 0, "sticker", 1),
+            ("Kai", false, 1, "video:From the roof", 1),
+            ("Mira", false, 0, "photo:The light at four", 1),
+        ],
+        _ => vec![
+            ("Design notes", true, 2, "Try the blue version", 3),
+            ("Arun", false, 2, "Sent the guest list", 1),
+            ("Lea", false, 3, "Dinner at eight?", 9),
+            ("Book club", true, 0, "Saturday works for me", 1),
+            ("North Loop", true, 2, "The map looks good", 2),
+            ("Mira", false, 0, "Bring the tripod too", 12),
+            ("Kai", false, 1, "See you at four", 1),
+            ("Weekend hikes", true, 0, "Up there!", 5),
+        ],
+    };
+    let address = |name: &str| format!("{}@example.invalid", name.replace(' ', "-"));
+    for name in ["Mira", "Lea", "Weekend hikes", "North Loop"] {
+        review_member_picture(app, &address(name));
+    }
+    for (chat, group, who, text, times) in script {
+        let mut message =
+            ChatMessage::new_incoming("m".into(), address(PEOPLE[who]), String::new());
+        message.sender_name = Some(PEOPLE[who].into());
+        let picture = |bytes: &[u8], mime: &str| {
+            velo_core::MediaContent::image(Arc::new(bytes.to_vec()), mime.into(), true)
+        };
+        let view = include_bytes!("../../assets/wallpapers/sunset-coast.jpg");
+        let sticker = include_bytes!("../../assets/stickers/english-00.webp");
+        let (kind, words) = text.split_once(':').unwrap_or((text, ""));
+        let mut media = match kind {
+            "photo" | "video" => picture(view, "image/jpeg"),
+            "sticker" => picture(sticker, "image/webp"),
+            _ => picture(&[], ""),
+        };
+        media.media_type = match kind {
+            "photo" => velo_core::MediaType::Image,
+            "video" => velo_core::MediaType::Video,
+            "sticker" => velo_core::MediaType::Sticker,
+            "voice" => velo_core::MediaType::Audio,
+            _ => velo_core::MediaType::Document,
+        };
+        media.duration_secs = Some(24);
+        media.waveform = Some(Arc::new(
+            (0..64_usize)
+                .map(|n| [30, 70, 45, 95, 60, 25, 80][n % 7])
+                .collect(),
+        ));
+        media.file_name = Some("Train tickets.pdf".into());
+        if ["photo", "video", "sticker", "voice", "file"].contains(&kind) {
+            message.content = words.into();
+            message.media = Some(media);
+        } else {
+            message.content = text.into();
+        }
+        let mut said = message_pile::said(&message);
+        if kind == "poll" {
+            said.text = "Which day suits you?".into();
+            said.look = message_pile::Look::Poll;
+        }
+        for _ in 0..times {
+            app.message_pile.update(cx, |pile, cx| {
+                let incoming = message_pile::Incoming {
+                    chat: address(chat),
+                    title: chat.into(),
+                    group,
+                    said: said.clone(),
+                };
+                pile.receive(incoming, cx);
+                pile.stay();
+            });
+        }
+    }
+    if std::env::var_os("VELO_REVIEW_PILE_OPEN").is_some() {
+        app.message_pile.update(cx, |pile, cx| pile.hover(true, cx));
+    }
 }
 
 fn review_group(app: &mut WhatsAppApp, window: &mut Window, cx: &mut Context<WhatsAppApp>) {
@@ -2132,6 +2236,9 @@ fn synthetic_desktop() {
                 }
                 if let Ok(mode) = std::env::var("VELO_REVIEW_CHAT") {
                     review_chat_polish(app, window, cx, &mode);
+                }
+                if let Ok(mode) = std::env::var("VELO_REVIEW_PILE") {
+                    review_pile(app, &mode, cx);
                 }
                 if let Ok(mode) = std::env::var("VELO_REVIEW_TYPING") {
                     let kind = match mode.as_str() {

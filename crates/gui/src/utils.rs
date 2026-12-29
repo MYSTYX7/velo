@@ -192,6 +192,14 @@ pub fn capped_name(name: &str) -> String {
     }
 }
 
+/// The letter that stands for somebody without a picture.
+#[must_use]
+pub fn first_letter(name: &str) -> String {
+    name.chars()
+        .find(|c| c.is_alphanumeric())
+        .map_or_else(|| "?".to_owned(), |c| c.to_uppercase().to_string())
+}
+
 /// A byte count as a person reads one.
 ///
 /// MiB rather than MB, because every ceiling this is used on is a power of

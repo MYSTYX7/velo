@@ -3,8 +3,8 @@ use anyhow::Result;
 use velo_core::{CallDevice, Ringtone};
 
 pub use imp::{
-    RingtonePlayback, call_audio_status, enumerate_audio_devices, open_test_microphone, play_clip,
-    prepare_devices, start_ringtone, start_ringtone_cancellable,
+    Ringback, RingtonePlayback, call_audio_status, enumerate_audio_devices, open_test_microphone,
+    play_clip, prepare_devices, start_ringtone, start_ringtone_cancellable,
 };
 
 /// The samples of a 16-bit PCM WAV, mixed down to mono, and its rate.
@@ -297,6 +297,52 @@ const KALIMBA: Voice = Voice {
         },
     ],
 };
+
+/// The tone a caller hears while the other side rings: one second of a soft
+/// low hum in every four, as telephones do it.
+const RINGBACK_CYCLE: u64 = 4;
+const RINGBACK_TONE: f64 = 1.;
+/// Well below a ringtone: it is played to somebody who is listening.
+const RINGBACK_PEAK: f64 = 2400.;
+
+pub fn ringback_sample(frame: u64, rate: u32) -> i16 {
+    use std::f64::consts::TAU;
+    if rate == 0 {
+        return 0;
+    }
+    let t = (frame % (RINGBACK_CYCLE * u64::from(rate))) as f64 / f64::from(rate);
+    if t >= RINGBACK_TONE {
+        return 0;
+    }
+    // In and out over 40 ms, so neither end clicks.
+    let edge = (t.min(RINGBACK_TONE - t) / 0.04).min(1.);
+    let wave = 0.9 * (TAU * 425. * t).sin() + 0.1 * (TAU * 850. * t).sin();
+    (wave * edge * RINGBACK_PEAK) as i16
+}
+
+/// What a steady stream of sound is made of.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[derive(Clone, Copy)]
+pub(crate) enum Tone {
+    Ring(Ringtone),
+    Back,
+}
+
+impl From<Ringtone> for Tone {
+    fn from(tone: Ringtone) -> Self {
+        Self::Ring(tone)
+    }
+}
+
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+impl Tone {
+    fn sample(self, frame: u64, rate: u32) -> i16 {
+        match self {
+            Self::Ring(tone) => ringtone_sample(tone, frame, rate),
+            Self::Back => ringback_sample(frame, rate),
+        }
+    }
+}
 
 /// The longest any note sounds before its fade has taken it to silence.
 const NOTE_LENGTH: f64 = 0.8;
@@ -617,63 +663,121 @@ mod imp {
         start_worker(
             stop,
             Duration::from_secs(5),
-            move |stop| {
-                let device = select(output.as_deref(), false)?;
-                let (config, format) = crate::call_device::default_config(&device, false)?;
-                let (mut producer, consumer) =
-                    ringbuf::HeapRb::<i16>::new(config.sample_rate as usize).split();
-                // Queued before the stream starts, so its first callback has
-                // a ring to play rather than silence: a stream started empty
-                // underran on its first buffers, a click at every ring.
-                let mut frame = 0;
-                top_up(
-                    &mut producer,
-                    tone,
-                    &mut frame,
-                    config.sample_rate,
-                    PREFILL_SECONDS,
-                );
-                let on_error = {
-                    let stop = stop.clone();
-                    Arc::new(move || stop.store(true, Ordering::Release))
-                };
-                let underruns = Arc::new(AtomicU64::new(0));
-                let stream = crate::call_device::build_output_stream(
-                    &device,
-                    &config,
-                    format,
-                    config.channels as usize,
-                    consumer,
-                    crate::call_device::SpeakerCounters {
-                        pops: Arc::new(AtomicU64::new(0)),
-                        underruns: underruns.clone(),
-                    },
-                    on_error,
-                )?;
-                if stop.load(Ordering::Acquire) {
-                    anyhow::bail!("ringtone cancelled");
-                }
-                stream.play()?;
-                Ok((stream, config.sample_rate, producer, frame, underruns))
-            },
-            move |(_stream, rate, mut producer, mut frame, underruns), stop| {
-                // Everything the queue has room for, every pass. The loop used
-                // to push a fixed 10 ms and then sleep "5 ms", but Windows'
-                // default timer sleeps about 15.6 ms, so it fed 10 ms of ring
-                // per 15.6 ms of playback: the queue ran dry over and over,
-                // the callback filled the gaps with silence, and the ring
-                // stuttered. Topping up to capacity makes the feed independent
-                // of how long the sleep really was.
-                while !stop.load(Ordering::Acquire) {
-                    top_up(&mut producer, tone, &mut frame, rate, f64::INFINITY);
-                    std::thread::park_timeout(Duration::from_millis(20));
-                }
-                let gaps = underruns.load(Ordering::Relaxed);
-                if gaps > 0 {
-                    log::debug!("the ringtone underran {gaps} times");
-                }
-            },
+            move |stop| Playing::open(output.as_deref(), tone.into(), &stop),
+            |playing, stop| playing.run(&stop),
         )
+    }
+
+    /// The tone of a call that rings at the far end, until it is dropped.
+    pub struct Ringback(Arc<AtomicBool>);
+    impl Drop for Ringback {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+    impl Ringback {
+        /// Returns at once: a device may take its time to open, and a call
+        /// without this tone is still a call.
+        pub fn start(output: Option<String>) -> Self {
+            let stop = Arc::new(AtomicBool::new(false));
+            let stopped = stop.clone();
+            let spawned = std::thread::Builder::new()
+                .name("ringback".into())
+                .spawn(move || {
+                    let open = |output| Playing::open(output, Tone::Back, &stopped);
+                    match open(output.as_deref()).or_else(|_| open(None)) {
+                        Ok(playing) => playing.run(&stopped),
+                        Err(error) => log::debug!("no tone while they ring: {error:#}"),
+                    }
+                });
+            if let Err(error) = spawned {
+                log::debug!("no thread for the tone while they ring: {error}");
+            }
+            Self(stop)
+        }
+    }
+
+    /// A tone on an output of its own.
+    struct Playing<P> {
+        _stream: cpal::Stream,
+        tone: Tone,
+        rate: u32,
+        producer: P,
+        frame: u64,
+        underruns: Arc<AtomicU64>,
+    }
+
+    impl Playing<ringbuf::HeapProd<i16>> {
+        fn open(output: Option<&str>, tone: Tone, stop: &Arc<AtomicBool>) -> Result<Self> {
+            let device = select(output, false)?;
+            let (config, format) = crate::call_device::default_config(&device, false)?;
+            let (mut producer, consumer) =
+                ringbuf::HeapRb::<i16>::new(config.sample_rate as usize).split();
+            // Queued before the stream starts, so its first callback has
+            // a ring to play rather than silence: a stream started empty
+            // underran on its first buffers, a click at every ring.
+            let mut frame = 0;
+            top_up(
+                &mut producer,
+                tone,
+                &mut frame,
+                config.sample_rate,
+                PREFILL_SECONDS,
+            );
+            let on_error = {
+                let stop = stop.clone();
+                Arc::new(move || stop.store(true, Ordering::Release))
+            };
+            let underruns = Arc::new(AtomicU64::new(0));
+            let stream = crate::call_device::build_output_stream(
+                &device,
+                &config,
+                format,
+                config.channels as usize,
+                consumer,
+                crate::call_device::SpeakerCounters {
+                    pops: Arc::new(AtomicU64::new(0)),
+                    underruns: underruns.clone(),
+                },
+                on_error,
+            )?;
+            if stop.load(Ordering::Acquire) {
+                anyhow::bail!("ringtone cancelled");
+            }
+            stream.play()?;
+            Ok(Self {
+                _stream: stream,
+                tone,
+                rate: config.sample_rate,
+                producer,
+                frame,
+                underruns,
+            })
+        }
+
+        fn run(mut self, stop: &AtomicBool) {
+            // Everything the queue has room for, every pass. The loop used
+            // to push a fixed 10 ms and then sleep "5 ms", but Windows'
+            // default timer sleeps about 15.6 ms, so it fed 10 ms of ring
+            // per 15.6 ms of playback: the queue ran dry over and over,
+            // the callback filled the gaps with silence, and the ring
+            // stuttered. Topping up to capacity makes the feed independent
+            // of how long the sleep really was.
+            while !stop.load(Ordering::Acquire) {
+                top_up(
+                    &mut self.producer,
+                    self.tone,
+                    &mut self.frame,
+                    self.rate,
+                    f64::INFINITY,
+                );
+                std::thread::park_timeout(Duration::from_millis(20));
+            }
+            let gaps = self.underruns.load(Ordering::Relaxed);
+            if gaps > 0 {
+                log::debug!("the ringtone underran {gaps} times");
+            }
+        }
     }
 
     /// Seconds of ring queued before the stream starts.
@@ -683,18 +787,15 @@ mod imp {
     /// of them have gone in; `frame` advances past what went in.
     pub(crate) fn top_up(
         producer: &mut impl Producer<Item = i16>,
-        tone: Ringtone,
+        tone: impl Into<Tone>,
         frame: &mut u64,
         rate: u32,
         seconds: f64,
     ) {
         let limit = (seconds * f64::from(rate)).min(u32::MAX as f64) as u64;
+        let tone = tone.into();
         let mut pushed = 0;
-        while pushed < limit
-            && producer
-                .try_push(ringtone_sample(tone, *frame, rate))
-                .is_ok()
-        {
+        while pushed < limit && producer.try_push(tone.sample(*frame, rate)).is_ok() {
             *frame += 1;
             pushed += 1;
         }
@@ -859,6 +960,13 @@ mod imp {
 mod imp {
     use super::*;
     pub struct RingtonePlayback;
+    /// A page has no output stream of its own to play the tone on.
+    pub struct Ringback;
+    impl Ringback {
+        pub fn start(_output: Option<String>) -> Self {
+            Self
+        }
+    }
     /// This backend has no selectable device inventory.
     pub fn prepare_devices(_: Option<&str>, _: Option<&str>) -> Result<impl FnOnce() + use<>> {
         Ok(|| ())
@@ -936,6 +1044,24 @@ mod tests {
             "and the ring continues where it left off"
         );
     }
+    #[test]
+    fn the_tone_of_a_ringing_call_is_soft_and_has_pauses() {
+        let rate = 48_000;
+        let second = |n: u64| (n * 48_000..(n + 1) * 48_000).map(|f| ringback_sample(f, rate));
+        let peak = second(0).map(i16::unsigned_abs).max().unwrap();
+        assert!((1500..RING_PEAK as u16 / 2).contains(&peak), "{peak}");
+        assert!((1..4).all(|n| second(n).all(|sample| sample == 0)));
+        assert!(second(4).eq(second(0)));
+        // It neither starts nor stops with a click.
+        assert!(
+            second(0)
+                .take(48)
+                .chain(second(0).skip(47_950))
+                .all(|s| s.abs() < 200)
+        );
+        assert_eq!(ringback_sample(100, 0), 0);
+    }
+
     #[test]
     fn tones_are_bounded_and_have_silent_gaps() {
         let rate = 16_000;

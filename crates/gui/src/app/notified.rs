@@ -77,16 +77,31 @@ impl WhatsAppApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_system_notification(&notification_tag(chat), window, cx);
+        if self.elsewhere(chat).is_some() {
+            self.open_elsewhere(chat, window, cx);
+        } else {
+            self.open_system_notification(&notification_tag(chat), window, cx);
+        }
     }
 
     pub(crate) fn notified_chat_is_unread(&self, chat: &str) -> bool {
-        self.find_chat(chat)
+        self.notified_chat(chat)
             .is_some_and(|chat| chat.unread_count > 0 || chat.manually_unread)
+    }
+
+    /// The picture of the chat a card is about.
+    pub(crate) fn notified_picture(&self, chat: &str) -> Option<String> {
+        if self.elsewhere(chat).is_some() {
+            return self.notified_chat(chat)?.avatar_cache_key.clone();
+        }
+        self.person_picture(chat)
     }
 
     /// Your reaction to `message`, if there is one.
     pub(crate) fn notified_reaction(&self, chat: &str, message: &str) -> Option<String> {
+        if self.elsewhere(chat).is_some() {
+            return self.reaction_elsewhere(chat, message);
+        }
         let chat = self.find_chat(chat)?;
         let message = chat.messages.iter().rev().find(|m| m.id == message)?;
         let own = self.own_addresses();
@@ -99,6 +114,9 @@ impl WhatsAppApp {
 
     /// How many messages saying `text` did not get out to `chat`.
     pub(crate) fn failed_replies(&self, chat: &str, text: &str) -> usize {
+        if self.elsewhere(chat).is_some() {
+            return self.failed_replies_elsewhere(chat, text);
+        }
         self.find_chat(chat).map_or(0, |chat| {
             let failed = |m: &&ChatMessage| {
                 m.is_from_me && m.status == MessageStatus::Failed && m.content == text
@@ -115,6 +133,9 @@ impl WhatsAppApp {
         text: &str,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.elsewhere(chat).is_some() {
+            return self.reply_elsewhere(chat, text);
+        }
         if !self.can_send() {
             return false;
         }
@@ -163,6 +184,10 @@ impl WhatsAppApp {
         emoji: &str,
         cx: &mut Context<Self>,
     ) {
+        if self.elsewhere(&chat).is_some() {
+            self.react_elsewhere(chat, message, emoji, cx);
+            return;
+        }
         let own = self.own_addresses();
         let Some(me) = own.first().filter(|_| self.can_send()) else {
             return;
@@ -196,6 +221,10 @@ impl WhatsAppApp {
     /// The bell on a busy group's card.
     pub(crate) fn mute_from_notification(&mut self, chat: String, cx: &mut Context<Self>) {
         let action = ChatAction::Mute(Some(super::chat_actions::MUTE_EIGHT_HOURS));
+        if self.elsewhere(&chat).is_some() {
+            self.act_elsewhere(&chat, action, cx);
+            return;
+        }
         self.run_chat_action(chat, action, cx);
     }
 }

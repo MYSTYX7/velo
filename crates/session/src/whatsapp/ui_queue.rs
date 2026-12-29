@@ -778,6 +778,7 @@ fn event_strings(event: &UiEvent) -> usize {
             error,
         } => string_bytes(recipient_jid) + string_bytes(error),
         UiEvent::CallAccepted(call_id)
+        | UiEvent::OutgoingCallRinging(call_id)
         | UiEvent::CallEnded(call_id)
         | UiEvent::CallEndedElsewhere(call_id)
         | UiEvent::CallUnrecorded(call_id) => string_bytes(call_id),
