@@ -1047,6 +1047,7 @@ fn render_chat_area(
                                     entity.clone(),
                                     SharedString::from(chat.jid.clone()),
                                     is_group,
+                                    crate::app::thread_replies::is_announcements(chat),
                                     is_own_number,
                                     awaiting,
                                     layout,

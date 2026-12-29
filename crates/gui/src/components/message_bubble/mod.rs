@@ -230,7 +230,8 @@ pub fn render_message_bubble(
         .then(|| SharedString::from(message.author_label().into_owned()));
     let has_sender_name = sender_name.is_some();
     let corners = bubble_corners(is_from_me, !props.meets_above, !props.meets_below, metrics);
-    let group_avatar = props.is_group && !is_from_me;
+    // Announcements stand in the middle, away from the pictures' column.
+    let group_avatar = props.is_group && !is_from_me && !props.announcements;
     let layout = if group_avatar {
         layout.with_sender_avatar()
     } else {
@@ -341,6 +342,7 @@ pub fn render_message_bubble(
 
     // A finger has no hover: a phone keeps the bar with its three buttons.
     let on_phone = layout.is_mobile();
+    let announcements = props.announcements;
     let gutter = || div().flex_shrink_0().w(gutter_width(metrics));
     let bubble_bounds = Rc::new(Cell::new(None));
     let measured = Rc::clone(&bubble_bounds);
@@ -459,9 +461,10 @@ pub fn render_message_bubble(
             metrics.bubble_gap_authored()
         })
         // What hangs under a bubble needs more air than the gap inside a run.
-        .when(props.meets_below && (can_retry || has_reactions), |el| {
-            el.pb(metrics.space_sm())
-        })
+        .when(
+            props.meets_below && (can_retry || has_reactions || replies.is_some()),
+            |el| el.pb(metrics.space_sm()),
+        )
         .items_end()
         .gap(metrics.space_md())
         // The actions sit outside the bubble on the side the reader's eye is
@@ -470,9 +473,11 @@ pub fn render_message_bubble(
         // While messages are being chosen a click anywhere on the row chooses
         // it, so the actions give their room to the circles. A block of files
         // has none: they could only act upon one of them, and not say which.
-        .when(is_from_me && !selecting && !is_block && !on_phone, |el| {
-            el.child(gutter())
-        })
+        // In the middle, the room is on both sides.
+        .when(
+            (is_from_me || announcements) && !selecting && !is_block && !on_phone,
+            |el| el.child(gutter()),
+        )
         .when(is_from_me && !selecting && !is_block && on_phone, |el| {
             el.child(
                 div()
@@ -1108,9 +1113,10 @@ pub fn render_message_bubble(
                     }
                 }),
         )
-        .when(!is_from_me && !selecting && !is_block && !on_phone, |el| {
-            el.child(gutter())
-        })
+        .when(
+            (!is_from_me || announcements) && !selecting && !is_block && !on_phone,
+            |el| el.child(gutter()),
+        )
         .when(!is_from_me && !selecting && !is_block && on_phone, |el| {
             el.child(
                 div()

@@ -127,6 +127,8 @@ pub fn render_message_list(
     entity: Entity<WhatsAppApp>,
     chat_jid: SharedString,
     is_group: bool,
+    // Posts in the middle, without the senders' pictures.
+    announcements: bool,
     is_own_number: bool,
     // There are messages, and they are on their way: said by drawing nothing,
     // because "No messages yet" would be wrong for the moment it shows.
@@ -190,7 +192,7 @@ pub fn render_message_list(
     let newest_row = items
         .iter()
         .rposition(|item| matches!(item, TimelineItem::Message { .. }));
-    let sender_pictures = is_group.then(|| {
+    let sender_pictures = (is_group && !announcements).then(|| {
         run_pictures::layer(
             &cache,
             state.clone(),
