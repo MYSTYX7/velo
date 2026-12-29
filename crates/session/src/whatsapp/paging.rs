@@ -95,6 +95,23 @@ impl WhatsAppClient {
     /// always loaded at once.
     pub const CHAT_PAGE: i64 = 100;
 
+    pub fn load_wrapped(
+        &self,
+        year: i32,
+        hidden: Vec<String>,
+    ) -> Task<Result<velo_core::Wrapped, String>> {
+        let session = self.session.clone();
+        self.exec.spawn(async move {
+            let Some(live) = session.lock().await.clone() else {
+                return Err("Account not loaded.".into());
+            };
+            live.chat_store
+                .wrapped(year, hidden)
+                .await
+                .map_err(|error| error.to_string())
+        })
+    }
+
     /// Read the linked account's call history, optionally refreshing the server collection.
     pub fn load_call_history(
         &self,

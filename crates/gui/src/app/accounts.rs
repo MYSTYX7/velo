@@ -60,6 +60,8 @@ pub(super) struct Accounts {
     list: Vec<AccountOverview>,
     /// Unsent text of the accounts this window has left, by chat.
     drafts: HashMap<AccountId, HashMap<String, InputContent>>,
+    /// Files waiting to be sent from them, by chat as well.
+    waiting_files: HashMap<AccountId, HashMap<String, crate::components::WaitingFiles>>,
     /// The supervisor accepted removal but may still be draining the session.
     removing: HashSet<AccountId>,
     pub(super) confirming: Option<AccountConfirmation>,
@@ -749,7 +751,6 @@ impl WhatsAppApp {
         self.cancel_chat_confirmation(cx);
         self.cancel_invite_prompt(cx);
         self.cancel_forward_picker(cx);
-        self.cancel_paste_preview(cx);
     }
 
     /// Let go of the shown account, keeping what was being written in it.
@@ -788,6 +789,11 @@ impl WhatsAppApp {
         let drafts = std::mem::take(&mut self.drafts);
         if !drafts.is_empty() {
             self.accounts.drafts.insert(leaving, drafts);
+        }
+        self.stash_waiting_reply();
+        let waiting = std::mem::take(&mut self.waiting_files);
+        if !waiting.is_empty() {
+            self.accounts.waiting_files.insert(leaving, waiting);
         }
         // The task before the connection, for the reason `reconnect` gives.
         self.event_task.take();
@@ -837,6 +843,8 @@ impl WhatsAppApp {
         self.account_selection.retained = None;
         self.save_account_selection(cx);
         self.drafts = self.accounts.drafts.remove(&id).unwrap_or_default();
+        let waiting = self.accounts.waiting_files.remove(&id);
+        self.return_waiting_files(waiting.unwrap_or_default(), cx);
         if abandoned && let Some(control) = self.control() {
             // Nobody is waiting on the answer: a slot that could not be
             // cleared is still there to be used by the next "Add account".
@@ -1000,6 +1008,7 @@ impl WhatsAppApp {
                 return row.status != AccountStatus::Error;
             }
             accounts.drafts.remove(id);
+            accounts.waiting_files.remove(id);
             save |= self.account_selection.pictures.remove(&id.get()).is_some();
             false
         });
@@ -1212,6 +1221,37 @@ mod tests {
                         assert_eq!(app.drafts[jid].text(), "half a thought");
                         app.request_account(id(2), window, cx);
                         assert_eq!(app.drafts[jid].text(), "something else");
+                    });
+                })
+                .unwrap();
+        });
+    }
+
+    #[test]
+    fn files_wait_in_the_account_they_were_added_in() {
+        with_window(|cx, window, app| {
+            window
+                .update(cx, |_, window, cx| {
+                    app.update(cx, |app, cx| {
+                        let jid = "999000@s.whatsapp.net";
+                        app.chats.push(Arc::new(Chat::new(jid.into())));
+                        let file = crate::platform::picker::Picked::automatic(
+                            "notes.txt".into(),
+                            "text/plain".into(),
+                            b"notes".to_vec(),
+                        );
+                        let chosen = crate::platform::picker::Chosen {
+                            files: vec![file],
+                            refused: Vec::new(),
+                        };
+                        assert!(app.add_waiting_files(jid.into(), None, chosen, cx));
+
+                        // The same person in the other account is offered nothing.
+                        app.request_account(id(2), window, cx);
+                        assert_eq!(app.account_selection.active, id(2));
+                        assert!(app.waiting_files.is_empty());
+                        app.request_account(id(1), window, cx);
+                        assert_eq!(app.waiting_files[jid].files.len(), 1);
                     });
                 })
                 .unwrap();

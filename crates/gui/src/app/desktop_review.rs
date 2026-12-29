@@ -9,6 +9,13 @@
 //! VELO_REVIEW_DEVICES marks what messages were sent from: `group`, `direct`,
 //! `info` for Message info, or with VELO_REVIEW_LABS the switch itself.
 //! VELO_REVIEW_CHAT=mentions shows tags of long names, sent and received.
+//! VELO_REVIEW_CHAT=files shows files as pages, files-types those without a
+//! page picture, files-busy transfers, and files-group a group's.
+//! VELO_REVIEW_POINT=x,y keeps the pointer there, and with
+//! VELO_REVIEW_PRESS presses the right button.
+//! VELO_REVIEW_HOVER keeps the icons beside the messages with these ids, with
+//! spaces between: "review-runs-0 review-runs-7" with VELO_REVIEW_CHAT=runs,
+//! for one received and one sent.
 //! VELO_REVIEW_PHOTOS=1 and =2 show photos and videos in every kind of bubble
 //! side by side: 1 has the ordinary messages, 2 loading, failure and controls.
 //! VELO_REVIEW_MENTIONS=1 puts the "@" mark on the two chats with unread
@@ -20,6 +27,15 @@
 //! shows reactions with stickers.
 //! VELO_REVIEW_TYPING ends the first chat with people typing, or recording
 //! with "recording": VELO_REVIEW_TYPISTS of them, in a group unless it is 0.
+//! VELO_REVIEW_MENU opens the menu of the message VELO_REVIEW_MENU_ID, at
+//! VELO_REVIEW_MENU_AT (parts of the window, like `0.5x0.9`), and presses
+//! VELO_REVIEW_MENU_KEYS. VELO_REVIEW_PHOTO=own makes that a photo of ours.
+//! VELO_REVIEW_NOTIFICATION shows the notification Velo draws itself on Windows:
+//! `one`, `long`, `photo`, `photo-alone`, `group`, `busy`, `two` or `pile`, and
+//! with VELO_REVIEW_NOTIFICATION_REAL also in the corner of the screen.
+//! VELO_REVIEW_WAITING puts invented files at the message box: `one`,
+//! `rotated`, `cropped`, `several`, `many`, `file`, `reply`, `offline`,
+//! `large`, `large-several` or `crop`. VELO_REVIEW_CLIP adds an MP4 file.
 use super::*;
 use crate::components::{BubbleText, message_bubble::BubbleProps};
 use crate::theme::{self, Preset, ThemeSettings};
@@ -231,6 +247,10 @@ fn seed_chats(app: &mut WhatsAppApp) {
             } else {
                 ChatMessage::new_outgoing(id, body.into())
             };
+            // What was sent has more commands than what is still on its way.
+            if msg.is_from_me && std::env::var_os("VELO_REVIEW_MENU").is_some() {
+                msg.status = velo_core::MessageStatus::Read;
+            }
             msg.timestamp = now
                 - chrono::TimeDelta::minutes(
                     8 + (copies as i64 - 1) * 6 + i as i64 * 15 - j as i64,
@@ -300,7 +320,12 @@ fn seed_chats(app: &mut WhatsAppApp) {
                 photo.height = Some(1000);
                 msg.media = Some(photo);
             }
-            if i == 0 && j == 4 && std::env::var_os("VELO_REVIEW_PHOTO").is_some() {
+            // "own" puts the photo in the message after it, which is ours.
+            let photo_at = match std::env::var("VELO_REVIEW_PHOTO").as_deref() {
+                Ok("own") => 5,
+                _ => 4,
+            };
+            if i == 0 && j == photo_at && std::env::var_os("VELO_REVIEW_PHOTO").is_some() {
                 let mut photo = velo_core::MediaContent::image(
                     Arc::new(include_bytes!("../../assets/wallpapers/sunset-coast.jpg").to_vec()),
                     "image/jpeg".into(),
@@ -792,12 +817,214 @@ fn review_chat_polish(
                 app.open_poll_votes("review-poll@g.us", "review-poll-several", cx);
             }
         }
+        "files" | "files-types" | "files-busy" | "files-group" => {
+            let jid = seed_files_review_chat(app, mode, cx);
+            app.select_chat(jid, ChatOpen::ToCompose, window, cx);
+        }
         "runs" | "runs-media" | "emoji" | "emoji-marks" => {
             seed_runs_review_chat(app, mode);
             app.select_chat("review-runs@g.us".into(), ChatOpen::ToCompose, window, cx);
         }
         _ => {}
     }
+}
+
+/// A made-up first page, small as WhatsApp sends one: a list, a plan, a poster
+/// or a letter.
+fn review_page(kind: usize) -> Vec<u8> {
+    use image::{ImageEncoder as _, Rgb};
+    let (width, height) = (400u32, 566u32);
+    let mut page = image::RgbImage::from_pixel(width, height, Rgb([252, 252, 250]));
+    let mut fill = |x: u32, y: u32, w: u32, h: u32, colour: [u8; 3]| {
+        for y in y..(y + h).min(height) {
+            for x in x..(x + w).min(width) {
+                page.put_pixel(x, y, Rgb(colour));
+            }
+        }
+    };
+    let ink = [70, 74, 82];
+    let pale = [196, 200, 206];
+    match kind % 4 {
+        0 => {
+            fill(48, 44, 170, 16, ink);
+            for row in 0..14 {
+                let y = 88 + row * 32;
+                fill(48, y, 14, 14, [120, 170, 140]);
+                fill(76, y + 2, 120 + (row * 37) % 70, 9, pale);
+                fill(290, y + 2, 60, 9, pale);
+            }
+        }
+        1 => {
+            fill(48, 40, 130, 14, ink);
+            for (x, y, w, h) in [
+                (48, 80, 304, 6),
+                (48, 80, 6, 300),
+                (346, 80, 6, 300),
+                (48, 374, 304, 6),
+                (190, 80, 6, 150),
+                (48, 224, 100, 6),
+                (240, 224, 112, 6),
+            ] {
+                fill(x, y, w, h, [96, 104, 118]);
+            }
+            fill(220, 110, 90, 60, [214, 226, 240]);
+        }
+        2 => {
+            fill(0, 0, 400, 250, [223, 122, 84]);
+            fill(48, 60, 220, 26, [255, 244, 232]);
+            fill(48, 104, 140, 14, [255, 226, 206]);
+            fill(280, 130, 80, 80, [250, 206, 120]);
+            for row in 0..8 {
+                fill(48, 290 + row * 28, 300 - (row * 43) % 90, 9, pale);
+            }
+        }
+        _ => {
+            fill(130, 60, 140, 16, ink);
+            for row in 0..16 {
+                fill(60, 110 + row * 24, 280 - (row * 61) % 110, 8, pale);
+            }
+        }
+    }
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut bytes)
+        .write_image(page.as_raw(), width, height, image::ExtendedColorType::Rgb8)
+        .expect("fixture JPEG");
+    bytes
+}
+
+/// Files alone and in blocks. Answers the chat to open.
+fn seed_files_review_chat(app: &mut WhatsAppApp, mode: &str, cx: &mut App) -> String {
+    const MIRA: &str = "fixture0@example.invalid";
+    const KAI: &str = "fixture3@example.invalid";
+    const ME: &str = "";
+    const MB: f64 = 1024. * 1024.;
+    let jid = if mode == "files-group" {
+        "review-files@g.us"
+    } else {
+        "review-files@example.invalid"
+    };
+    let mut chat = Chat::new(jid.into());
+    chat.is_group = mode == "files-group";
+    chat.name = "Studio Eight".into();
+    let start = wacore::time::now_utc() - chrono::TimeDelta::minutes(90);
+    let mut minute = 0;
+    let mut add = |from: &str, text: &str, file: Option<(&str, f64, Option<usize>)>| {
+        // Files follow each other at once, and anything else after a while.
+        minute += if file.is_some() && text.is_empty() {
+            1
+        } else {
+            4
+        };
+        let id = format!("review-file-{}", chat.messages.len());
+        let mut message = if from == ME {
+            ChatMessage::new_outgoing(id, text.into())
+        } else {
+            ChatMessage::new_incoming(id, from.into(), text.into())
+        };
+        message.timestamp = start + chrono::TimeDelta::minutes(minute);
+        message.status = velo_core::MessageStatus::Read;
+        message.sender_name = Some(if from == KAI { "Kai" } else { "Mira" }.into());
+        if let Some((name, megabytes, page)) = file {
+            let mime = if name.ends_with(".pdf") {
+                "application/pdf"
+            } else {
+                "application/octet-stream"
+            };
+            message.is_text = false;
+            message.media = Some(
+                velo_core::MediaContent::document(mime.into(), Some(name.into()))
+                    .with_page_picture(page.map(review_page))
+                    .with_download(Some(velo_core::DownloadableMedia {
+                        direct_path: "/synthetic".into(),
+                        media_key: vec![],
+                        file_enc_sha256: vec![],
+                        file_sha256: vec![],
+                        static_url: None,
+                        is_thumbnail: false,
+                        file_length: (megabytes * MB) as u64,
+                        mime_type: mime.into(),
+                        duration_secs: None,
+                        download_type: wacore::download::MediaType::Document,
+                    })),
+            );
+        }
+        chat.messages.push(message);
+        chat.messages.len() - 1
+    };
+    let long = "Invitation text for the summer exhibition, second version (final).pdf";
+    match mode {
+        "files-types" => {
+            add(MIRA, "And the rest", None);
+            add(MIRA, "", Some(("Prices.xlsx", 0.0605, None)));
+            add(MIRA, "", Some(("Table order.docx", 0.082, None)));
+            add(MIRA, "", Some(("Studio photos.zip", 48., None)));
+            add(MIRA, "", Some(("Guest list.pdf", 1.3, Some(0))));
+            add(ME, "", Some(("Table order.docx", 0.082, None)));
+            add(ME, "Here are ours", None);
+            add(ME, "", Some(("Floor plan.pdf", 1.4, Some(1))));
+            add(ME, "", Some(("notes", 0.002, None)));
+            add(ME, "", Some(("Budget.xlsx", 0.3, None)));
+        }
+        "files-busy" => {
+            add(MIRA, "", Some(("Guest list.pdf", 1.3, Some(0))));
+            add(MIRA, "", Some(("Floor plan.pdf", 1.4, Some(1))));
+            add(MIRA, "", Some(("Prices.xlsx", 2.4, None)));
+            add(ME, "", Some(("Poster.pdf", 3.2, Some(2))));
+            add(ME, "Thank you", None);
+            add(MIRA, "", Some(("Letter.pdf", 1.3, Some(3))));
+        }
+        "files-group" => {
+            add(MIRA, "", Some(("Guest list.pdf", 1.3, Some(0))));
+            add(MIRA, "", Some((long, 1.8, Some(3))));
+            add(KAI, "", Some(("Floor plan.pdf", 1.4, Some(1))));
+            add(
+                MIRA,
+                "This is the poster",
+                Some(("Poster.pdf", 3.2, Some(2))),
+            );
+            let answer = add(KAI, "", Some(("Letter.pdf", 0.4, Some(3))));
+            chat.messages[answer].quoted = Some(velo_core::QuotedMessage {
+                message_id: "review-file-3".into(),
+                sender: MIRA.into(),
+                sender_name: "Mira".into(),
+                preview: "This is the poster".into(),
+                kind: None,
+            });
+        }
+        _ => {
+            add(MIRA, "", Some(("Guest list.pdf", 1.3, Some(0))));
+            let liked = add(
+                MIRA,
+                "",
+                Some(("Floor plan, ground floor.pdf", 1.4, Some(1))),
+            );
+            add(MIRA, "", Some(("Print order (reviewed).pdf", 1.6, Some(2))));
+            add(MIRA, "", Some((long, 1.8, Some(3))));
+            add(ME, "Thanks, and the last ones?", None);
+            add(MIRA, "", Some(("Guest list.pdf", 1.3, Some(0))));
+            add(MIRA, "", Some(("Floor plan.pdf", 1.4, Some(1))));
+            add(MIRA, "", Some(("Print order (reviewed).pdf", 1.6, Some(2))));
+            add(ME, "", Some(("Table order.docx", 0.082, None)));
+            add(
+                MIRA,
+                "The door is on the left",
+                Some(("Floor plan.pdf", 1.4, Some(1))),
+            );
+            chat.messages[liked]
+                .reactions
+                .insert("👍".into(), vec![KAI.into()]);
+        }
+    }
+    app.chats.push(Arc::new(chat));
+    app.invalidate_chat_cache();
+    if mode == "files-busy" {
+        let total = (1.4 * MB) as u64;
+        app.review_file_transfer(jid, "review-file-1", total, Some(total * 6 / 10), cx);
+        app.review_file_transfer(jid, "review-file-2", total, None, cx);
+        let total = (3.2 * MB) as u64;
+        app.review_file_transfer(jid, "review-file-3", total, Some(total / 4), cx);
+    }
+    jid.into()
 }
 
 /// Tags of a two-word and a three-word name in a received message, a sent one
@@ -1463,6 +1690,133 @@ fn seed_group_review_chat(app: &mut WhatsAppApp) {
     app.invalidate_chat_cache();
 }
 
+/// The notification's cards, on a plain ground instead of the desktop.
+#[cfg(windows)]
+struct NotificationSheet {
+    cards: Entity<crate::own_notification::Cards>,
+    /// The cards only borrow it.
+    _app: Entity<WhatsAppApp>,
+}
+
+#[cfg(windows)]
+impl gpui::Render for NotificationSheet {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+        use gpui::{ParentElement as _, Styled as _};
+        gpui::div()
+            .size_full()
+            .bg(gpui::rgb(0x5b6b7a))
+            .child(self.cards.clone())
+    }
+}
+
+#[cfg(windows)]
+fn review_notification(
+    app: Entity<WhatsAppApp>,
+    kind: &str,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> Entity<gpui_component::Root> {
+    const GROUP: &str = "hikes@g.us";
+    const PEOPLE: [(&str, &str); 4] = [
+        ("kai@example.invalid", "Kai"),
+        ("mira@example.invalid", "Mira"),
+        ("lea@example.invalid", "Lea"),
+        ("theo@example.invalid", "Theo"),
+    ];
+    let script: Vec<(&str, usize, &str)> = match kind {
+        "group" => vec![
+            (GROUP, 2, "Bring something warm"),
+            (GROUP, 2, "And good shoes"),
+            (GROUP, 0, "I have the map"),
+            (GROUP, 3, "@You which bus do we take?"),
+        ],
+        "busy" => (0..9)
+            .map(|n| (GROUP, n % 4, "Then we take the early bus"))
+            .collect(),
+        "two" => vec![
+            ("", 0, "Shall I bring the rope too?"),
+            (GROUP, 3, "The one at nine"),
+        ],
+        "pile" => vec![
+            ("", 0, "One"),
+            ("", 1, "Two"),
+            ("", 2, "Three"),
+            (GROUP, 3, "Four"),
+            ("", 3, "Five"),
+        ],
+        "photo" => vec![("", 1, "photo:The view this morning")],
+        "photo-alone" => vec![("", 1, "photo:")],
+        "long" => vec![(
+            "",
+            0,
+            "If the weather stays like this we could also go around the lake and come back over the ridge, it is a bit longer but the view is much better and there is a hut where we can eat something warm before the last part of the way down to the station",
+        )],
+        _ => vec![
+            ("", 0, "I have the map"),
+            ("", 0, "And two thermos flasks 🎉"),
+            ("", 0, "Shall I bring the rope too?"),
+        ],
+    };
+    let messages = app.update(cx, |app, cx| {
+        app.app_state = AppState::Connected;
+        app.account_jid = Some("1@example.invalid".into());
+        for (jid, name) in PEOPLE.into_iter().chain([(GROUP, "Weekend hikes")]) {
+            app.chats
+                .push(Arc::new(Chat::with_name(jid.into(), name.into())));
+        }
+        for (jid, _) in &PEOPLE[..3] {
+            review_member_picture(app, jid);
+        }
+        let mut messages = Vec::new();
+        for (n, (chat, who, text)) in script.into_iter().enumerate() {
+            let (jid, name) = PEOPLE[who];
+            let chat = if chat.is_empty() { jid } else { chat };
+            let (photo, text) = match text.strip_prefix("photo:") {
+                Some(text) => (true, text),
+                None => (false, text),
+            };
+            let mut message = ChatMessage::new_incoming(format!("n{n}"), jid.into(), text.into());
+            message.sender_name = Some(name.into());
+            if text.starts_with("@You") {
+                message.mentions = Some(std::iter::once(0..4).collect());
+                message.for_me = Some(velo_core::ForMe::Mention);
+            }
+            if photo {
+                message.media = Some(velo_core::MediaContent::image(
+                    Arc::new(include_bytes!("../../assets/wallpapers/sunset-coast.jpg").to_vec()),
+                    "image/jpeg".into(),
+                    true,
+                ));
+            }
+            if n == 2 && kind == "one" {
+                message.add_reaction("👍".into(), "1@example.invalid".into());
+            }
+            let title = app.find_chat(chat).unwrap().name.clone();
+            messages.push(crate::own_notification::Message {
+                chat: chat.into(),
+                title,
+                group: chat == GROUP,
+                words: super::notified::words(&message),
+            });
+            app.add_message_to_chat(chat, message, cx);
+        }
+        messages
+    });
+    let real = std::env::var_os("VELO_REVIEW_NOTIFICATION_REAL").is_some();
+    if real {
+        crate::own_notification::start(app.downgrade(), window.window_handle(), cx);
+        for message in messages.clone() {
+            assert!(
+                crate::own_notification::show(message, cx),
+                "Windows says no"
+            );
+        }
+    }
+    let cards = crate::own_notification::review(&app, messages, window, cx);
+    let sheet = cx.new(|_| NotificationSheet { cards, _app: app });
+    cx.new(|cx| gpui_component::Root::new(sheet, window, cx))
+}
+
 #[test]
 #[ignore = "interactive GPUI review using synthetic chats"]
 fn synthetic_desktop() {
@@ -1539,6 +1893,10 @@ fn synthetic_desktop() {
             if let Ok(page) = std::env::var("VELO_REVIEW_PHOTOS") {
                 let sheet = cx.new(|_| PhotoSheet::new(app, &page));
                 return cx.new(|cx| gpui_component::Root::new(sheet, window, cx));
+            }
+            #[cfg(windows)]
+            if let Ok(kind) = std::env::var("VELO_REVIEW_NOTIFICATION") {
+                return review_notification(app, &kind, window, cx);
             }
             app.update(cx, |app, cx| {
                 app.account_window = Some(window.window_handle());
@@ -1687,6 +2045,9 @@ fn synthetic_desktop() {
                     }
                     app.invalidate_message_cache(jid, cx);
                 }
+                if let Ok(mode) = std::env::var("VELO_REVIEW_WAITING") {
+                    review_waiting_files(app, &mode, window, cx);
+                }
                 if let Ok(mode) = std::env::var("VELO_REVIEW_MESSAGE_INFO") {
                     review_message_info(app, &mode, cx);
                 }
@@ -1747,13 +2108,20 @@ fn synthetic_desktop() {
                 window.on_next_frame(move |window, cx| {
                     if let Some(builder) = message_menu::REVIEW_MENU.take() {
                         let viewport = window.viewport_size();
+                        let at = std::env::var("VELO_REVIEW_MENU_AT")
+                            .ok()
+                            .and_then(|at| {
+                                let (x, y) = at.split_once('x')?;
+                                Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?))
+                            })
+                            .unwrap_or((0.69, 0.35));
                         target.update(cx, |app, cx| {
                             if let Ok(mode) = std::env::var("VELO_REVIEW_MENU")
                                 && mode == "cycle"
                             {
                                 for _ in 0..12 {
                                     app.open_message_menu(
-                                        "review-0-5",
+                                        message_menu::review_message(),
                                         gpui::point(viewport.width * 0.99, viewport.height * 0.95),
                                         builder.clone(),
                                         window,
@@ -1763,8 +2131,8 @@ fn synthetic_desktop() {
                                 }
                             }
                             app.open_message_menu(
-                                "review-0-5",
-                                gpui::point(viewport.width * 0.69, viewport.height * 0.35),
+                                message_menu::review_message(),
+                                gpui::point(viewport.width * at.0, viewport.height * at.1),
                                 builder,
                                 window,
                                 cx,
@@ -1781,6 +2149,17 @@ fn synthetic_desktop() {
                                 );
                             }
                         });
+                        if let Ok(keys) = std::env::var("VELO_REVIEW_MENU_KEYS") {
+                            // Parsing a keystroke asks for a string that stays.
+                            let keys: &'static str = keys.leak();
+                            window.on_next_frame(move |window, cx| {
+                                for key in keys.split_whitespace() {
+                                    if let Ok(key) = gpui::Keystroke::parse(key) {
+                                        window.dispatch_keystroke(key, cx);
+                                    }
+                                }
+                            });
+                        }
                     }
                 });
             }
@@ -1845,6 +2224,13 @@ fn synthetic_desktop() {
             if !passive {
                 window.activate_window();
             }
+            if let Some(position) = std::env::var("VELO_REVIEW_POINT")
+                .ok()
+                .and_then(|at| at.split_once(',').map(|(x, y)| (x.parse(), y.parse())))
+                .and_then(|(x, y)| Some(gpui::point(px(x.ok()?), px(y.ok()?))))
+            {
+                review_point(position, window, cx);
+            }
             // The strip on the last message, or "setting" and "choosing" for
             // the row in Settings, without and with its grid open.
             if let Ok(mode) = std::env::var("VELO_REVIEW_QUICK_REACTIONS") {
@@ -1898,6 +2284,137 @@ fn synthetic_desktop() {
             cx.activate(true);
         }
     });
+}
+
+/// Keep the pointer somewhere in this window only, not the computer's own:
+/// over and over, because a picture is taken after the window is resized.
+fn review_point(position: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut App) {
+    let press = std::env::var_os("VELO_REVIEW_PRESS").is_some();
+    window
+        .spawn(cx, async move |cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(700))
+                    .await;
+                let sent = cx.update(|window, cx| {
+                    window.dispatch_event(
+                        gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                            position,
+                            pressed_button: None,
+                            modifiers: Default::default(),
+                        }),
+                        cx,
+                    );
+                    if press {
+                        window.dispatch_event(
+                            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                                button: gpui::MouseButton::Right,
+                                position,
+                                modifiers: Default::default(),
+                                click_count: 1,
+                                first_mouse: false,
+                            }),
+                            cx,
+                        );
+                    }
+                });
+                if sent.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+}
+
+/// Files waiting at the message box, in each of their states.
+fn review_waiting_files(
+    app: &mut WhatsAppApp,
+    mode: &str,
+    window: &mut Window,
+    cx: &mut Context<WhatsAppApp>,
+) {
+    use crate::components::photo_edit::CropShape;
+    use crate::platform::picker::{Chosen, Picked};
+    let jid = app.selected_chat.clone().expect("an open chat");
+    let photo =
+        |name: &str, bytes: Vec<u8>, mime: &str| Picked::automatic(name.into(), mime.into(), bytes);
+    let coast = || photo("coast.jpg", review_photo().to_vec(), "image/jpeg");
+    let colours = |seed: usize| {
+        photo(
+            "colours.jpg",
+            review_images()[seed].as_ref().clone(),
+            "image/jpeg",
+        )
+    };
+    let document = || photo("Guest list.pdf", vec![0; 184_000], "application/pdf");
+    let files = match mode {
+        "several" | "large-several" => {
+            let clip = std::env::var("VELO_REVIEW_CLIP")
+                .map(|path| photo("clip.mp4", std::fs::read(path).unwrap(), "video/mp4"));
+            [coast(), colours(4)].into_iter().chain(clip).collect()
+        }
+        "many" => (0..9)
+            .map(|i| if i % 4 == 1 { document() } else { colours(i) })
+            .collect(),
+        "file" => vec![document()],
+        _ => vec![coast()],
+    };
+    app.add_waiting_files(
+        jid.clone(),
+        None,
+        Chosen {
+            files,
+            refused: Vec::new(),
+        },
+        cx,
+    );
+    app.toggle_waiting_quality(cx);
+    let id = app.waiting_files[&jid].files[0].id;
+    if mode != "several" && mode != "many" {
+        app.input_area.as_ref().unwrap().update(cx, |input, cx| {
+            input.swap_text("This is the view from here", window, cx);
+        });
+    }
+    match mode {
+        "reply" => {
+            let message = app.chats[0].messages.last().unwrap().id.clone();
+            app.begin_reply(&message, window, cx);
+        }
+        "offline" => app.app_state = AppState::Offline,
+        "large" | "large-several" => app.open_picture(id, cx),
+        _ => {}
+    }
+    if !matches!(mode, "rotated" | "cropped" | "crop") {
+        return;
+    }
+    // Edited once it is drawn, the way a person does it.
+    let mode = mode.to_owned();
+    cx.spawn(async move |entity: WeakEntity<WhatsAppApp>, cx| {
+        loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(50))
+                .await;
+            let done = entity.update(cx, |app, cx| {
+                if app.waiting_files[&jid].files[0].image.is_none() {
+                    return false;
+                }
+                if mode == "rotated" {
+                    app.rotate_waiting_photo(id, cx);
+                } else {
+                    app.open_crop(id, cx);
+                    app.shape_crop(CropShape::Square, cx);
+                    if mode == "cropped" {
+                        app.finish_crop(cx);
+                    }
+                }
+                true
+            });
+            if done.unwrap_or(true) {
+                return;
+            }
+        }
+    })
+    .detach();
 }
 
 // Synthetic byte updates without contacting any server or saving a file.
@@ -2362,6 +2879,7 @@ impl Render for PhotoSheet {
                             quoted_sender_is_self: false,
                             starts_run: ix == 0 || from(ix - 1) != from(ix),
                             picture_place: None,
+                            in_sight: Default::default(),
                             meets_above: ix > 0 && from(ix - 1) == from(ix),
                             meets_below: from(ix + 1) == from(ix),
                             video_poster: None,
@@ -2369,6 +2887,7 @@ impl Render for PhotoSheet {
                             card_image: None,
                             link_picture: None,
                             album: None,
+                            files: Vec::new(),
                             audio: None,
                             playback_speed: 1.0,
                             is_downloading: false,
@@ -2379,6 +2898,7 @@ impl Render for PhotoSheet {
                             reaction_picker_query: String::new(),
                             reaction_picker_search: None,
                             reaction_picker_stickers: None,
+                            posting_blocked: None,
                             pinned: false,
                             selecting: false,
                             selected: false,

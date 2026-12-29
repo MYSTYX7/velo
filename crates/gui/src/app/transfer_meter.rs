@@ -9,7 +9,10 @@ use gpui_component::{ActiveTheme as _, progress::ProgressCircle};
 use wacore::time::Instant;
 
 use crate::{
-    components::parts, session::ByteSender, theme::ActiveProductTheme as _, utils::format_size,
+    components::{message_bubble::format_bytes, parts},
+    session::ByteSender,
+    theme::ActiveProductTheme as _,
+    utils::format_size,
 };
 
 #[derive(Default)]
@@ -64,9 +67,78 @@ impl Readout {
     }
 }
 
+/// The same transfer in two places: a ring over a page, and how much of the
+/// file has moved in the line under it. Each redraws alone.
+#[derive(Clone)]
+pub(crate) struct MeterParts {
+    pub ring: Entity<MeterPart>,
+    pub amount: Entity<MeterPart>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Ring,
+    Amount,
+}
+
+pub(crate) struct MeterPart {
+    meter: WeakEntity<Meter>,
+    part: Part,
+    _observed: gpui::Subscription,
+}
+
+impl MeterPart {
+    fn new(meter: &Entity<Meter>, part: Part, cx: &mut App) -> Entity<Self> {
+        cx.new(|cx| Self {
+            meter: meter.downgrade(),
+            part,
+            _observed: cx.observe(meter, |_, _, cx| cx.notify()),
+        })
+    }
+}
+
+impl Render for MeterPart {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let metrics = cx.product().metrics;
+        let Some(meter) = self.meter.upgrade() else {
+            return div();
+        };
+        let meter = meter.read(cx);
+        match self.part {
+            Part::Ring => {
+                let size = metrics.file_ring();
+                div().size(size).child(meter.ring(size, cx))
+            }
+            Part::Amount => {
+                let (bytes, total) = (meter.readout.bytes, meter.total);
+                let amount = if meter.readout.percent(total).is_some() {
+                    moved_of(bytes, total)
+                } else if bytes > 0 {
+                    format_bytes(bytes).unwrap_or_default()
+                } else {
+                    crate::tr!(Downloading).to_owned()
+                };
+                div().truncate().child(amount)
+            }
+        }
+    }
+}
+
+/// "0.8 of 1.3 MB": the unit is said once when both have it.
+fn moved_of(bytes: u64, total: u64) -> String {
+    let size = |bytes| format_bytes(bytes).unwrap_or_default();
+    let (moved, all) = (size(bytes), size(total));
+    let moved = match (moved.split_once(' '), all.split_once(' ')) {
+        (Some((number, unit)), Some((_, same))) if unit == same => number.to_owned(),
+        _ => moved,
+    };
+    crate::tr!(transferred_of, moved, all).to_string()
+}
+
 pub(super) struct Meter {
     total: u64,
     readout: Readout,
+    parts: Option<MeterParts>,
     _subscription: Task<()>,
 }
 
@@ -97,10 +169,40 @@ impl Meter {
             Self {
                 total,
                 readout: Readout::default(),
+                parts: None,
                 _subscription: task,
             }
         });
+        let parts = MeterParts {
+            ring: MeterPart::new(&entity, Part::Ring, cx),
+            amount: MeterPart::new(&entity, Part::Amount, cx),
+        };
+        entity.update(cx, |meter, _| meter.parts = Some(parts));
         (entity, tx)
+    }
+
+    pub(super) fn parts(&self) -> Option<MeterParts> {
+        self.parts.clone()
+    }
+
+    fn ring(&self, size: gpui::Pixels, cx: &App) -> gpui::AnyElement {
+        let readout = &self.readout;
+        let Some(percent) = readout.percent(self.total) else {
+            return parts::transfer_ring_of("byte-activity".into(), size, parts::on_scrim(cx), cx);
+        };
+        // A different identity snaps a retry or reduced-motion update to
+        // its current value, instead of animating backwards.
+        let id = if cx.reduce_motion() || !crate::motion::continuous(crate::motion::level()) {
+            ("bytes-discrete", usize::from(percent))
+        } else {
+            ("bytes", readout.attempt as usize)
+        };
+        ProgressCircle::new(id)
+            .value(f32::from(percent))
+            .accessibility_label(readout.label(self.total))
+            .color(cx.theme().primary)
+            .size(size)
+            .into_any_element()
     }
 }
 
@@ -109,20 +211,8 @@ impl Render for Meter {
         let metrics = cx.product().metrics;
         let readout = &self.readout;
         let label = readout.label(self.total);
-        let ring = if let Some(percent) = readout.percent(self.total) {
-            // A different identity snaps a retry or reduced-motion update to
-            // its current value, instead of animating backwards.
-            let id = if cx.reduce_motion() || !crate::motion::continuous(crate::motion::level()) {
-                ("bytes-discrete", usize::from(percent))
-            } else {
-                ("bytes", readout.attempt as usize)
-            };
-            ProgressCircle::new(id)
-                .value(f32::from(percent))
-                .accessibility_label(label.clone())
-                .color(cx.theme().primary)
-                .size(metrics.text_body())
-                .into_any_element()
+        let ring = if readout.percent(self.total).is_some() {
+            self.ring(metrics.text_body(), cx)
         } else {
             parts::transfer_ring("byte-activity".into(), cx)
         };
@@ -143,6 +233,12 @@ impl Render for Meter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_amount_names_its_unit_once() {
+        assert_eq!(moved_of(838_861, 1_363_149), "819 KB of 1.3 MB");
+        assert_eq!(moved_of(3 << 20, 8 << 20), "3.0 of 8.0 MB");
+    }
+
     #[test]
     fn progress_rejects_stale_samples_and_never_invents_a_total() {
         let mut r = Readout::default();

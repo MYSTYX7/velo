@@ -53,7 +53,7 @@ pub fn render_reactions_with_total(
     reactions: HashMap<String, Vec<String>>,
     is_from_me: bool,
     show_total: bool,
-    mut faces: HashMap<String, Vec<ReactionFace>>,
+    faces: HashMap<String, Vec<ReactionFace>>,
     stickers: &HashMap<String, RetainedImage>,
     chat_jid: &SharedString,
     message_id: &str,
@@ -63,8 +63,6 @@ pub fn render_reactions_with_total(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let total: usize = reactions.values().map(Vec::len).sum();
-    let sorted = crate::app::reactors::by_count(reactions);
-    let ground = cx.theme().secondary;
 
     div()
         .flex()
@@ -89,115 +87,130 @@ pub fn render_reactions_with_total(
                     .child(crate::tr!(channel_reaction_total, total)),
             )
         })
-        .children(
-            sorted
-                .into_iter()
-                .enumerate()
-                .map(|(index, (emoji, senders))| {
-                    let count = senders.len();
-                    let faces = faces.remove(&emoji).unwrap_or_default();
-                    let shown = faces.len();
-                    let emoji: SharedString = emoji.into();
-                    let toggle_emoji = emoji.to_string();
-                    let toggle_id = message_id.to_string();
-                    let toggle_entity = entity.clone();
-                    let selector = format!("reaction-chip-{message_id}-{index}");
-                    let chip = div()
-                        .id(SharedString::from(selector.clone()))
-                        .debug_selector(move || selector)
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .h(metrics.reaction_height())
-                        .gap(metrics.space_xs())
-                        .px(metrics.space_sm())
-                        .rounded_full()
-                        .bg(ground)
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .cursor_pointer()
-                        .debug_selector(|| format!("reaction-chip-{message_id}-{index}"))
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            toggle_entity.update(cx, |app, cx| {
-                                app.toggle_reaction(&toggle_id, &toggle_emoji, window, cx)
-                            });
-                        })
-                        .child(
-                            // The text of a reaction comes from the network,
-                            // and one that is no emoji is drawn as it is.
-                            div()
-                                .max_w(metrics.touch_target() * 2.0)
-                                .truncate()
-                                .line_height(gpui::relative(1.0))
-                                .child(reaction_symbol(
-                                    &emoji,
-                                    stickers.get(&*emoji),
-                                    if velo_core::is_sticker_reaction(&emoji) {
-                                        metrics.reaction_sticker()
-                                    } else {
-                                        metrics.reaction_emoji()
-                                    },
-                                    cx,
-                                )),
-                        )
-                        .when(shown > 0, |el| {
-                            el.child(div().flex().items_center().children(
-                                faces.into_iter().enumerate().map(|(place, face)| {
-                                    // Overlapping, each ringed in the chip's colour.
-                                    div()
-                                        .when(place > 0, |el| el.ml(-metrics.space_sm()))
-                                        .rounded_full()
-                                        .border_1()
-                                        .border_color(ground)
-                                        .bg(ground)
-                                        .child(
-                                            Avatar::new(face.jid, "", metrics.reaction_avatar())
-                                                .picture(face.picture, None),
-                                        )
-                                }),
-                            ))
-                        })
-                        // The pictures are the count until there are more
-                        // people than pictures. A channel names nobody: there
-                        // the number is all there is.
-                        .when(count > shown.max(1) || (shown == 0 && show_total), |el| {
-                            el.child(
-                                div()
-                                    .font_features(crate::components::parts::tabular())
-                                    .text_size(metrics.text_micro())
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(if shown == 0 {
-                                        count.to_string()
-                                    } else {
-                                        format!("+{}", count - shown)
-                                    }),
-                            )
-                        });
-                    chip.when(shown > 0, |el| {
-                        let app = entity.clone();
-                        let chat = chat_jid.clone();
-                        let message = SharedString::from(message_id.to_owned());
-                        el.tooltip_show_delay(HOVER_DELAY).tooltip(move |_, cx| {
-                            ReactorsCard::build(
-                                app.clone(),
-                                chat.clone(),
-                                message.clone(),
-                                emoji.clone(),
-                                cx,
-                            )
-                        })
-                    })
-                }),
-        )
+        .children(reaction_chips(
+            reactions, show_total, faces, stickers, chat_jid, message_id, entity, metrics, cx,
+        ))
 }
 
-/// The quick-react strip drawn under a bubble while it is open.
-///
-/// Inline rather than a popup: the timeline already moves rows for content,
-/// and a surface positioned against the bubble would need an anchor the
-/// virtual list does not give back. One tap sends — or takes back, when it
-/// names the reaction already drawn as ours.
+/// One chip for each emoji put on a message, the most used first.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn reaction_chips(
+    reactions: HashMap<String, Vec<String>>,
+    show_total: bool,
+    mut faces: HashMap<String, Vec<ReactionFace>>,
+    stickers: &HashMap<String, RetainedImage>,
+    chat_jid: &SharedString,
+    message_id: &str,
+    entity: Entity<WhatsAppApp>,
+    metrics: Metrics,
+    cx: &App,
+) -> Vec<gpui::AnyElement> {
+    let ground = cx.theme().secondary;
+    crate::app::reactors::by_count(reactions)
+        .into_iter()
+        .enumerate()
+        .map(|(index, (emoji, senders))| {
+            let count = senders.len();
+            let faces = faces.remove(&emoji).unwrap_or_default();
+            let shown = faces.len();
+            let emoji: SharedString = emoji.into();
+            let toggle_emoji = emoji.to_string();
+            let toggle_id = message_id.to_string();
+            let toggle_entity = entity.clone();
+            let selector = format!("reaction-chip-{message_id}-{index}");
+            let chip = div()
+                .id(SharedString::from(selector.clone()))
+                .debug_selector(move || selector)
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .h(metrics.reaction_height())
+                .gap(metrics.space_xs())
+                .px(metrics.space_sm())
+                .rounded_full()
+                .bg(ground)
+                .border_1()
+                .border_color(cx.theme().border)
+                .cursor_pointer()
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    toggle_entity.update(cx, |app, cx| {
+                        app.toggle_reaction(&toggle_id, &toggle_emoji, window, cx)
+                    });
+                })
+                .child(
+                    // The text of a reaction comes from the network,
+                    // and one that is no emoji is drawn as it is.
+                    div()
+                        .max_w(metrics.touch_target() * 2.0)
+                        .truncate()
+                        .line_height(gpui::relative(1.0))
+                        .child(reaction_symbol(
+                            &emoji,
+                            stickers.get(&*emoji),
+                            if velo_core::is_sticker_reaction(&emoji) {
+                                metrics.reaction_sticker()
+                            } else {
+                                metrics.reaction_emoji()
+                            },
+                            cx,
+                        )),
+                )
+                .when(shown > 0, |el| {
+                    el.child(div().flex().items_center().children(
+                        faces.into_iter().enumerate().map(|(place, face)| {
+                            // Overlapping, each ringed in the chip's colour.
+                            div()
+                                .when(place > 0, |el| el.ml(-metrics.space_sm()))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(ground)
+                                .bg(ground)
+                                .child(
+                                    Avatar::new(face.jid, "", metrics.reaction_avatar())
+                                        .picture(face.picture, None),
+                                )
+                        }),
+                    ))
+                })
+                // The pictures are the count until there are more
+                // people than pictures. A channel names nobody: there
+                // the number is all there is.
+                .when(count > shown.max(1) || (shown == 0 && show_total), |el| {
+                    el.child(
+                        div()
+                            .font_features(crate::components::parts::tabular())
+                            .text_size(metrics.text_micro())
+                            .text_color(cx.theme().muted_foreground)
+                            .child(if shown == 0 {
+                                count.to_string()
+                            } else {
+                                format!("+{}", count - shown)
+                            }),
+                    )
+                });
+            chip.when(shown > 0, |el| {
+                let app = entity.clone();
+                let chat = chat_jid.clone();
+                let message = SharedString::from(message_id.to_owned());
+                el.tooltip_show_delay(HOVER_DELAY).tooltip(move |_, cx| {
+                    ReactorsCard::build(
+                        app.clone(),
+                        chat.clone(),
+                        message.clone(),
+                        emoji.clone(),
+                        cx,
+                    )
+                })
+            })
+            .into_any_element()
+        })
+        .collect()
+}
+
+/// The quick-react strip. It floats over the icons beside a message, and is
+/// drawn under the bubble on a phone, which has no such icons. One tap sends —
+/// or takes back, when it names the reaction already drawn as ours.
 ///
 /// It springs open the way the phone's does: the strip rises in, then each
 /// emoji pops up a beat after the one before it, overshooting a little and
@@ -343,11 +356,7 @@ fn spring(t: f32) -> f32 {
 /// How tall the floating reaction pill is, borders and padding included, so
 /// the menu can be placed a gap below it.
 pub fn reaction_pill_height(metrics: Metrics) -> gpui::Pixels {
-    reaction_pill_cell(metrics) + (metrics.space_xs() + metrics.hairline()) * 2.0
-}
-
-fn reaction_pill_cell(metrics: Metrics) -> gpui::Pixels {
-    metrics.touch_target() * 0.75
+    metrics.menu_reaction() + (metrics.space_md() + metrics.hairline()) * 2.0
 }
 
 /// The quick reactions and the "+" as a card of their own, floating above
@@ -361,24 +370,17 @@ fn reaction_pill_cell(metrics: Metrics) -> gpui::Pixels {
 pub fn render_reaction_pill(
     message_id: &str,
     entity: Entity<WhatsAppApp>,
+    width: gpui::Pixels,
     metrics: Metrics,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let cell = reaction_pill_cell(metrics);
-    let accent = cx.theme().primary;
-    div()
+    let cell = metrics.menu_reaction();
+    crate::app::message_menu::piece(width, metrics, cx)
         .id("message-reaction-pill")
-        .w(crate::app::message_menu::action_width(metrics))
         .flex()
         .justify_between()
         .items_center()
-        .px(metrics.space_sm())
-        .py(metrics.space_xs())
-        .rounded_full()
-        .bg(cx.theme().popover.alpha(1.0))
-        .border_1()
-        .border_color(cx.theme().border.opacity(0.65))
-        .shadow_md()
+        .p(metrics.space_md())
         .children(cx.product().quick_reactions.iter().copied().map(|emoji| {
             let press_entity = entity.clone();
             let press_id = message_id.to_string();
@@ -413,9 +415,9 @@ pub fn render_reaction_pill(
                     .justify_center()
                     .child(
                         div()
-                            .text_size(metrics.text_title().min(cell * 0.61))
+                            .text_size(cell * 0.6)
                             .line_height(gpui::relative(1.0))
-                            .child(crate::components::emoji_art::symbol(emoji, cell * 0.75)),
+                            .child(crate::components::emoji_art::symbol(emoji, cell * 0.66)),
                     )
                     .tooltip(crate::tr!(react_emoji, emoji))
                     .on_click(move |_, window, cx| {
@@ -454,11 +456,11 @@ pub fn render_reaction_pill(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(accent.opacity(0.11))
+                    .bg(crate::app::message_menu::mark(cx))
                     .child(
                         Icon::new(IconName::Plus)
-                            .small()
-                            .text_color(cx.theme().popover_foreground),
+                            .size(metrics.menu_row_icon())
+                            .text_color(cx.theme().muted_foreground),
                     )
                     .tooltip(crate::tr!(More))
                     .on_click(move |_, window, cx| {
@@ -754,7 +756,8 @@ fn render_sticker_page(
         )
 }
 
-/// React, reply and copy, revealed on hover.
+/// React, reply and copy, revealed on hover, on a phone's width. Wider windows
+/// have the icons in [`super::hover_icons`].
 ///
 /// Hover-only is acceptable here because none of the three is the only route
 /// to its command: each is also on the message's context menu, which is what

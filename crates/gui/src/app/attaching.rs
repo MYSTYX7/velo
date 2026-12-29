@@ -1,18 +1,14 @@
-//! Attaching files: choose, confirm, send, and draw the bubble for it.
+//! Attaching files: choose, read, and draw the bubble for one that is sent.
 //!
-//! Files from the chooser, clipboard or a drop share one confirmation and
-//! media-send path. Nothing is staged until Send; refusals from the chooser
-//! are still reported by name, without consuming a reply draft on cancel.
+//! Files from the chooser, clipboard or a drop all wait at the message box
+//! of the chat they were added in, see `waiting_files`. Nothing is staged
+//! until Send; refusals from the chooser are still reported by name.
 //!
 //! Nothing in here knows what a browser is. Choosing is
 //! [`crate::platform::picker`], staging is the media cache, and both are one
 //! question with two answers behind them.
 
 use velo_core::OutgoingMedia;
-
-use gpui_component::input::{InputEvent, InputState};
-
-use crate::components::PreviewFile;
 
 use super::*;
 
@@ -33,13 +29,10 @@ impl WhatsAppApp {
     }
 
     pub(crate) fn drop_paths(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
-        // Before the read, not after it: while the modal is open the bytes
-        // are still on the disk, so refusing here costs nothing and reading
-        // first would hold up to a trip's worth of memory merely to discard
-        // it. The race — a modal opening between this check and the read
-        // finishing — stays answered in `offer_dropped_files`.
+        // Before the read, not after it: the bytes are still on the disk, so
+        // refusing here costs nothing.
         if self.incoming_files_busy() {
-            self.warn_preview_busy(cx);
+            self.warn_files_busy(cx);
             return;
         }
         let Some((jid, reply, epoch)) = self.prepare_incoming_files(cx) else {
@@ -55,7 +48,9 @@ impl WhatsAppApp {
                     return;
                 }
                 match chosen {
-                    Ok(chosen) => app.offer_dropped_files(jid, reply, chosen, cx),
+                    Ok(chosen) => {
+                        app.add_waiting_files(jid, reply, chosen, cx);
+                    }
                     Err(error) => app.notify_user(error, notices::Tone::Problem, cx),
                 }
             });
@@ -65,7 +60,7 @@ impl WhatsAppApp {
 
     /// Whether accepting another dropped or pasted file would waste a read.
     pub(crate) fn incoming_files_busy(&self) -> bool {
-        self.edit_draft.is_some() || self.paste_preview.is_some() || self.incoming_file_reading
+        self.edit_draft.is_some() || self.incoming_file_reading
     }
 
     /// Complete the read only for the account that began it. An old read
@@ -78,45 +73,14 @@ impl WhatsAppApp {
         true
     }
 
-    /// Finish a drop (or a web paste) that arrived with its files already
-    /// read: confirm rather than send.
-    ///
-    /// The busy branch is the race the pre-read checks cannot close — a
-    /// modal opening between the check and the read finishing — so arrivals
-    /// normally never reach it. A drop there names itself, while a paste
-    /// stays silent: the web's duplicate clipboard read can resolve after
-    /// the modal already opened for it.
-    pub(crate) fn offer_dropped_files(
-        &mut self,
-        jid: String,
-        reply: Option<ReplyDraft>,
-        chosen: crate::platform::picker::Chosen,
-        cx: &mut Context<Self>,
-    ) {
-        // If the user left this conversation while its bytes were read, a
-        // confirmation addressed to it would open over a different surface.
-        // A fresh paste there starts a fresh read; no hidden send is queued.
-        if !self.incoming_chat_still_visible(&jid, cx) {
-            return;
-        }
-        if !chosen.files.is_empty() && self.paste_preview.is_some() {
-            for refusal in &chosen.refused {
-                self.notify_user(refusal.clone(), notices::Tone::Problem, cx);
-            }
-            self.warn_preview_busy(cx);
-            return;
-        }
-        self.open_confirmation(jid, reply, chosen, cx);
-    }
-
     /// Tell whoever dropped a file onto a busy window to come back: saying
     /// nothing would read as the window swallowing the file.
-    pub(crate) fn warn_preview_busy(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn warn_files_busy(&mut self, cx: &mut Context<Self>) {
         self.notify_user(
             if self.edit_draft.is_some() {
                 crate::tr!(FinishEditingTheMessageBeforeAddingAFile)
             } else {
-                crate::tr!(FinishOrCancelThePendingFileFirstThenDropAgain)
+                crate::tr!(FilesAreStillBeingAdded)
             },
             notices::Tone::Problem,
             cx,
@@ -127,7 +91,7 @@ impl WhatsAppApp {
     ///
     /// `None` answers "nowhere": no visible conversation, or nothing to
     /// send with while offline. The account epoch travels with the destination
-    /// so a read started before an account switch cannot open a modal in the
+    /// so a read started before an account switch cannot add files in the
     /// next account. A hidden composer (Settings, the phone's chat list, or
     /// the media viewer) is not a destination for document-wide web pastes.
     pub(crate) fn prepare_incoming_files(
@@ -140,8 +104,17 @@ impl WhatsAppApp {
         let jid = self.selected_chat.clone()?;
         // `selected_chat` persists while the mobile list, fullscreen viewer,
         // or Settings replaces the composer. `visible_chat` is reported by
-        // the rendered conversation, and is None for all those surfaces.
-        if self.visible_chat.as_deref() != Some(jid.as_str()) || self.incoming_files_busy() {
+        // the rendered conversation, and is None for all those surfaces. An
+        // open waiting picture covers the messages but still takes files.
+        let shown = self.visible_chat.as_deref() == Some(jid.as_str()) || self.picture_showing();
+        if !shown || self.incoming_files_busy() {
+            return None;
+        }
+        // Where this account may not post there is nothing to send them with.
+        if self
+            .group_members(&jid)
+            .is_some_and(|roster| roster.posting_blocked.is_some())
+        {
             return None;
         }
         if !self.is_connected() {
@@ -154,106 +127,6 @@ impl WhatsAppApp {
         }
         self.incoming_file_reading = true;
         Some((jid, self.reply_to.clone(), self.incoming_file_epoch))
-    }
-
-    /// Whether the captured chat is still visible after a file read. A paste
-    /// or drop may take long enough for the user to move to another chat or
-    /// surface; opening a modal over it would name the previous destination.
-    pub(crate) fn incoming_chat_still_visible(&self, jid: &str, cx: &App) -> bool {
-        self.destination.has_conversations()
-            && !self.showing_settings(cx)
-            && self.visible_chat.as_deref() == Some(jid)
-    }
-
-    /// Offer files for confirmation instead of sending them outright.
-    ///
-    /// Pastes, drops and the paperclip chooser land here. Refusals are said
-    /// out loud whatever happens to the rest, and an empty arrival —
-    /// everything refused, or nothing at all — opens nothing.
-    pub(crate) fn open_confirmation(
-        &mut self,
-        jid: String,
-        reply: Option<ReplyDraft>,
-        chosen: crate::platform::picker::Chosen,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        // Dismissing the chooser or pasting plain text is not a refusal.
-        if chosen.is_empty() {
-            return false;
-        }
-        for refusal in chosen.refused {
-            self.notify_user(refusal, notices::Tone::Problem, cx);
-        }
-        if chosen.files.is_empty() || self.paste_preview.is_some() {
-            return false;
-        }
-        // The preview image is decoded only where it is drawn — a sole
-        // file. A batch near the selection ceiling would otherwise retain a
-        // second copy of every image in it until confirmation, which on a
-        // page comes out of the bounded linear memory.
-        let sole = chosen.files.len() == 1;
-        let files = chosen
-            .files
-            .into_iter()
-            .map(|file| PreviewFile::with_preview(file, sole))
-            .collect::<Vec<_>>();
-        if !sole {
-            // One background decode at a time. Weak references release removed
-            // files immediately and distinguish a new preview with the same names.
-            let sources = files
-                .iter()
-                .filter(|f| matches!(f.file.kind, OutgoingMedia::Image | OutgoingMedia::Sticker))
-                .map(|f| Arc::downgrade(&f.file))
-                .collect::<Vec<_>>();
-            let executor = cx.background_executor().clone();
-            cx.spawn(async move |entity: WeakEntity<Self>, cx| {
-                for weak in sources {
-                    let Some(source) = weak.upgrade() else {
-                        continue;
-                    };
-                    let Ok(bytes) = executor
-                        .spawn(
-                            async move { crate::components::photo_edit::thumbnail(&source.bytes) },
-                        )
-                        .await
-                    else {
-                        continue;
-                    };
-                    let _ = entity.update(cx, |app, cx| {
-                        let Some(preview) = app.paste_preview.as_mut() else {
-                            return;
-                        };
-                        if preview.files.len() > 1
-                            && let Some(row) = preview
-                                .files
-                                .iter_mut()
-                                .find(|row| weak.ptr_eq(&Arc::downgrade(&row.file)))
-                        {
-                            row.image = Some(Arc::new(gpui::Image::from_bytes(
-                                gpui::ImageFormat::Jpeg,
-                                bytes,
-                            )));
-                            cx.notify();
-                        }
-                    });
-                }
-            })
-            .detach();
-        }
-        let chat_was_visible = self.visible_chat.as_deref() == Some(jid.as_str());
-        self.paste_preview = Some(PendingPastePreview {
-            jid,
-            reply,
-            files,
-            caption: None,
-            list_scroll: gpui::ScrollHandle::new(),
-            chat_was_visible,
-            photo_edit: Default::default(),
-            photo_quality: self.photo_quality,
-            preview_epoch: 0,
-        });
-        cx.notify();
-        true
     }
 
     /// Paste media only after reserving the single incoming-file slot. The
@@ -273,14 +146,12 @@ impl WhatsAppApp {
         cx.spawn(async move |entity: WeakEntity<Self>, cx| {
             let chosen = task.await;
             let _ = entity.update(cx, |app, cx| {
-                if !app.finish_incoming_file_read(epoch)
-                    || !app.incoming_chat_still_visible(&jid, cx)
-                {
+                if !app.finish_incoming_file_read(epoch) {
                     return;
                 }
                 match chosen {
                     Ok(chosen) => {
-                        app.open_confirmation(jid, reply, chosen, cx);
+                        app.add_waiting_files(jid, reply, chosen, cx);
                     }
                     Err(error) => app.notify_user(error, notices::Tone::Problem, cx),
                 }
@@ -306,9 +177,8 @@ impl WhatsAppApp {
     }
 
     /// Ask for files under the category selected from the attachment button.
-    /// The same captured destination, account epoch, and captioned confirmation
-    /// apply to both picker categories.
-    pub(super) fn attach_category(
+    /// The same captured destination and account epoch apply to every category.
+    pub(crate) fn attach_category(
         &mut self,
         category: crate::platform::picker::AttachmentCategory,
         cx: &mut Context<Self>,
@@ -326,9 +196,8 @@ impl WhatsAppApp {
         .detach();
     }
 
-    /// Bring a chooser result through the same confirmation as a paste/drop.
-    /// A dismissed chooser opens nothing; a late result cannot cross an
-    /// account boundary or reopen over a chat the user has left.
+    /// Add what the chooser answered to the chat it was opened in, whichever
+    /// is open by now. A late result cannot cross an account boundary.
     pub(crate) fn finish_attaching(
         &mut self,
         jid: String,
@@ -337,12 +206,12 @@ impl WhatsAppApp {
         chosen: Result<crate::platform::picker::Chosen, String>,
         cx: &mut Context<Self>,
     ) {
-        if !self.finish_incoming_file_read(epoch) || !self.incoming_chat_still_visible(&jid, cx) {
+        if !self.finish_incoming_file_read(epoch) {
             return;
         }
         match chosen {
             Ok(chosen) => {
-                self.open_confirmation(jid, reply, chosen, cx);
+                self.add_waiting_files(jid, reply, chosen, cx);
             }
             Err(e) => {
                 error!("the file chooser failed: {e}");
@@ -374,174 +243,11 @@ impl WhatsAppApp {
         Some(QuotedMessage::from(draft))
     }
 
-    /// A synchronous command may already hold the window. Render gives
-    /// every entry path a live borrow, including camera and keyboard paste.
-    pub(super) fn ensure_caption(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(preview) = self.paste_preview.as_mut() else {
-            return;
-        };
-        if preview.caption.is_some() {
-            return;
-        }
-        let caption = cx.new(|cx| InputState::new(window, cx).placeholder(crate::tr!(AddACaption)));
-        cx.subscribe(&caption, |app, source, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::PressEnter { .. })
-                && app.paste_preview.as_ref().and_then(|p| p.caption.as_ref()) == Some(&source)
-            {
-                app.confirm_paste_preview(cx);
-            }
-        })
-        .detach();
-        preview.caption = Some(caption);
-    }
-
-    pub(crate) fn remove_preview_file(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(preview) = self.paste_preview.as_mut() else {
-            return;
-        };
-        if index >= preview.files.len() {
-            return;
-        }
-        preview.files.remove(index);
-        match preview.files.len() {
-            0 => {
-                self.cancel_paste_preview(cx);
-            }
-            1 => {
-                let row = &mut preview.files[0];
-                if matches!(row.file.kind, OutgoingMedia::Image | OutgoingMedia::Sticker) {
-                    *row = PreviewFile::with_preview((*row.file).clone(), true);
-                }
-            }
-            _ => {}
-        }
-        cx.notify();
-    }
-
-    pub(crate) fn cancel_paste_preview(&mut self, cx: &mut Context<Self>) -> bool {
-        let cancelled = self.paste_preview.take().is_some();
-        if cancelled {
-            cx.notify();
-        }
-        cancelled
-    }
-
-    pub(crate) fn confirm_paste_preview(&mut self, cx: &mut Context<Self>) {
-        // The keyboard path bypasses the rendered Send button's disabled
-        // state: leaving `Connected` with the modal open must keep the files
-        // waiting, not send through a lingering session or discard them.
-        if !self.can_send() {
-            return;
-        }
-        if self
-            .paste_preview
-            .as_ref()
-            .is_some_and(|p| !self.uploads.room(&p.files))
-        {
-            self.notify_user(crate::tr!(UploadFull), notices::Tone::Problem, cx);
-            return;
-        }
-        let Some(preview) = self.paste_preview.take() else {
-            return;
-        };
-        let caption = preview
-            .caption
-            .as_ref()
-            .map(|caption| caption.read(cx).value().to_string())
-            .map(|text| text.trim().to_string())
-            .filter(|text| !text.is_empty());
-        self.photo_quality = preview.photo_quality;
-        self.queue_files(preview, caption, cx);
-    }
-
-    /// Turn the photo in the preview a quarter clockwise.
-    pub(crate) fn rotate_preview_photo(&mut self, cx: &mut Context<Self>) {
-        if let Some(preview) = self.paste_preview.as_mut() {
-            preview.photo_edit = preview.photo_edit.rotated();
-        }
-        self.redraw_preview_photo(cx);
-    }
-
-    /// Crop the photo in the preview to `shape`.
-    pub(crate) fn crop_preview_photo(
-        &mut self,
-        shape: crate::components::photo_edit::CropShape,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(preview) = self.paste_preview.as_mut() {
-            preview.photo_edit.crop = shape;
-        }
-        self.redraw_preview_photo(cx);
-    }
-
-    /// Switch the photos in the preview between Standard and HD.
-    pub(crate) fn toggle_preview_hd(&mut self, cx: &mut Context<Self>) {
-        use crate::components::photo_edit::PhotoQuality;
-        if let Some(preview) = self.paste_preview.as_mut() {
-            preview.photo_quality = match preview.photo_quality {
-                PhotoQuality::Standard => PhotoQuality::Hd,
-                PhotoQuality::Hd => PhotoQuality::Standard,
-            };
-        }
-        cx.notify();
-    }
-
-    /// Draw the sole photo again with its edits, off the UI thread.
-    fn redraw_preview_photo(&mut self, cx: &mut Context<Self>) {
-        let Some(preview) = self.paste_preview.as_mut() else {
-            return;
-        };
-        let [only] = preview.files.as_slice() else {
-            return;
-        };
-        if only.file.kind != velo_core::OutgoingMedia::Image {
-            return;
-        }
-        preview.preview_epoch += 1;
-        let epoch = preview.preview_epoch;
-        let edit = preview.photo_edit;
-        let source = only.file.clone();
-        let bytes = source.clone();
-        cx.notify();
-        let task = cx
-            .background_executor()
-            .spawn(async move { crate::components::photo_edit::preview(&bytes.bytes, edit) });
-        cx.spawn(async move |entity: WeakEntity<Self>, cx| {
-            let drawn = task.await;
-            let _ = entity.update(cx, |app, cx| {
-                let Some(preview) = app.paste_preview.as_mut() else {
-                    return;
-                };
-                if preview.preview_epoch != epoch
-                    || !preview
-                        .files
-                        .first()
-                        .is_some_and(|f| Arc::ptr_eq(&source, &f.file))
-                {
-                    return;
-                }
-                match drawn {
-                    Ok(jpeg) => {
-                        if let Some(file) = preview.files.first_mut() {
-                            file.image = Some(std::sync::Arc::new(gpui::Image::from_bytes(
-                                gpui::ImageFormat::Jpeg,
-                                jpeg,
-                            )));
-                        }
-                    }
-                    Err(error) => warn!("the photo preview could not be redrawn: {error}"),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     /// Hand one file to the session and draw its bubble.
     ///
     /// Answers whether a bubble was added, which is what decides if the
-    /// timeline should follow it down. A caption, where one was typed in the
-    /// confirmation modal, travels both ways the protocol's own does: into
+    /// timeline should follow it down. A caption, where one was typed,
+    /// travels both ways the protocol's own does: into
     /// the upload, and into the echo bubble's text — which is how an
     /// incoming captioned photo arrives, so the sender sees what the
     /// recipient will.
@@ -588,6 +294,7 @@ impl WhatsAppApp {
                 mime_type: file.mime_type,
                 file_name: file.file_name,
                 caption: caption.clone(),
+                mentions: Default::default(),
             },
             local_id.clone(),
             quoted.clone(),

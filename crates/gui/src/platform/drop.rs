@@ -75,15 +75,13 @@ mod imp {
         let mut drop_app = cx.clone();
         let drop = Closure::new(move |event: web_sys::DragEvent| {
             event.prevent_default();
-            // Before the read: while the modal is open the files are still
-            // on the disk, so refusing here costs nothing and reading first
-            // would copy up to a trip's worth into memory merely to discard
-            // it. The race stays answered in `offer_dropped_files`.
+            // Before the read: the files are still on the disk, so refusing
+            // here costs nothing.
             if drop_entity
                 .update(&mut drop_app, |app, _| app.incoming_files_busy())
                 .unwrap_or(true)
             {
-                let _ = drop_entity.update(&mut drop_app, |app, cx| app.warn_preview_busy(cx));
+                let _ = drop_entity.update(&mut drop_app, |app, cx| app.warn_files_busy(cx));
                 return;
             }
             let Some(files) = event.data_transfer().and_then(|data| data.files()) else {
@@ -107,7 +105,7 @@ mod imp {
                     let chosen = read_files(files).await;
                     let _ = entity.update(&mut task_app, |app, cx| {
                         if app.finish_incoming_file_read(epoch) {
-                            app.offer_dropped_files(jid, reply, chosen, cx);
+                            app.add_waiting_files(jid, reply, chosen, cx);
                         }
                     });
                 })
@@ -136,9 +134,8 @@ mod imp {
             if files.is_empty() {
                 return;
             }
-            // Silent while the modal is open, like every other paste: the
-            // files are still on the clipboard, and reading them first
-            // would hold a trip's worth of memory merely to discard it.
+            // Silent while busy, like every other paste: the files are still
+            // on the clipboard.
             if paste_entity
                 .update(&mut paste_app, |app, _| app.incoming_files_busy())
                 .unwrap_or(true)
@@ -160,7 +157,7 @@ mod imp {
                     let chosen = read_files(files).await;
                     let _ = entity.update(&mut task_app, |app, cx| {
                         if app.finish_incoming_file_read(epoch) {
-                            app.offer_dropped_files(jid, reply, chosen, cx);
+                            app.add_waiting_files(jid, reply, chosen, cx);
                         }
                     });
                 })

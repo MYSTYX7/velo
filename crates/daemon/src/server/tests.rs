@@ -770,6 +770,7 @@ async fn a_picked_file_reaches_the_session_as_it_was_described() {
         mime_type: "image/jpeg".into(),
         file_name: "praia.jpg".into(),
         caption: Some("olha isso".into()),
+        mentions: Default::default(),
         local_id: Some("local-1".into()),
         quoted: Some(velo_core::QuotedMessage {
             message_id: "3EB0A".into(),

@@ -5135,7 +5135,10 @@ mod tests {
     fn a_ringing_group_call_that_empties_ends_exactly_once() {
         let calls = CallRegistry::default();
         let offer = group_offer(&[Some("connected"), Some("invited")]);
-        assert!(calls.offer_in_epoch("GROUP".into(), offer, 0), "the offer rings");
+        assert!(
+            calls.offer_in_epoch("GROUP".into(), offer, 0),
+            "the offer rings"
+        );
 
         // Nobody left: this is the roster the phone's hangup produces.
         let gone = roster(&[Some("left"), Some("left")]);

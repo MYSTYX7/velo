@@ -410,6 +410,7 @@ pub(super) fn media_of(msg: &wa::Message, fetched: Option<Vec<u8>>) -> Option<Me
         return Some(
             MediaContent::document(mime, doc.file_name.clone())
                 .with_caption(doc.caption.clone())
+                .with_page_picture(doc.jpeg_thumbnail.as_deref().map(<[u8]>::to_vec))
                 .with_download(downloadable),
         );
     }
@@ -850,6 +851,32 @@ mod tests {
         assert_eq!(media.mime_type, "application/pdf");
         assert!(media.downloadable.is_none());
         assert!(!media.data_is_preview);
+        assert!(media.page_picture.is_none());
+    }
+
+    /// The picture of the first page comes along, and never as the file.
+    #[test]
+    fn a_documents_page_picture_is_not_its_file() {
+        let with_thumbnail = |thumbnail: Vec<u8>| {
+            let mut document: wa::message::DocumentMessage = Default::default();
+            document.file_name = Some("minutes.pdf".to_string());
+            document.jpeg_thumbnail = Some(thumbnail);
+            let mut message: wa::Message = Default::default();
+            message.document_message = MessageField::some(document);
+            media_of(&message, None).expect("document")
+        };
+
+        let media = with_thumbnail(vec![0xff, 0xd8, 1]);
+        assert_eq!(
+            media.page_picture.as_deref().map(Vec::as_slice),
+            Some([0xff, 0xd8, 1].as_slice())
+        );
+        assert!(!media.has_data());
+        assert!(!media.has_still_image());
+
+        assert!(with_thumbnail(Vec::new()).page_picture.is_none());
+        let too_big = vec![0; velo_core::MAX_PAGE_PICTURE_BYTES + 1];
+        assert!(with_thumbnail(too_big).page_picture.is_none());
     }
 
     /// An animated sticker can arrive wrapped in the lottie envelope, and it

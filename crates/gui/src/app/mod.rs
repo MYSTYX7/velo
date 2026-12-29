@@ -22,9 +22,13 @@ mod commands;
 mod desktop_review;
 pub(crate) mod editing;
 mod events;
+#[cfg(test)]
+mod file_tile_tests;
+pub(crate) mod file_tiles;
 pub(crate) mod forward;
 mod transfer_meter;
 mod uploads;
+mod waiting_files;
 pub use editing::EditMessage;
 pub(crate) mod camera_capture;
 pub(crate) mod command_palette;
@@ -32,6 +36,8 @@ pub(crate) mod command_palette;
 mod frame_cost;
 pub(crate) mod global_search;
 pub(crate) mod group_actions;
+#[cfg(test)]
+mod hover_icon_tests;
 pub(crate) mod invite_prompt;
 pub(crate) mod link_pictures;
 mod media;
@@ -43,6 +49,8 @@ pub(crate) mod message_menu;
 pub(crate) mod message_pins;
 mod messages;
 pub mod notices;
+#[cfg(windows)]
+mod notified;
 mod own_reactions;
 mod paging;
 pub(crate) mod people;
@@ -66,6 +74,7 @@ mod timeline_ctl;
 mod viewer;
 mod viewer_video;
 mod whats_new;
+pub(crate) mod wrapped;
 
 pub use accounts::AccountRow;
 pub use calls::CallCard;
@@ -171,9 +180,8 @@ enum KeyboardOwner {
     MessageEdit,
     /// An addressed sent-message deletion awaiting final confirmation.
     MessageDelete,
-    /// Files pasted or dropped into the composer, waiting for explicit
-    /// confirmation before anything is uploaded.
-    PastePreview,
+    /// The frame of a picture being cropped, moved with the arrow keys.
+    Crop,
     /// The fullscreen viewer, which owns the arrow keys while it is up.
     Viewer,
     /// A screen with its own controls — Settings. It is handed the window's
@@ -204,36 +212,12 @@ pub struct KeyboardSurfaces {
     /// `leave_connected_view` does not close it — while the error screen that
     /// replaces the conversation draws nothing of it.
     pub viewer: bool,
-    /// The modal preview for files waiting to be sent.
-    pub paste_preview: bool,
+    /// The crop frame, in place of the conversation.
+    pub crop: bool,
     pub message_edit: bool,
     pub message_delete: bool,
     /// The call card, which only the connected screens float.
     pub call_card: bool,
-}
-
-/// Files waiting in the send-confirmation modal: pasted from the clipboard
-/// or dropped onto the conversation, previewed with an optional caption
-/// before anything is uploaded.
-struct PendingPastePreview {
-    jid: String,
-    reply: Option<ReplyDraft>,
-    files: Vec<crate::components::PreviewFile>,
-    /// The caption box. `None` where no window was available to build one
-    /// in — the modal still confirms, it just sends without a caption.
-    caption: Option<Entity<gpui_component::input::InputState>>,
-    /// The file list's scroll position, so a batch taller than the modal
-    /// scrolls instead of painting into the caption and the controls.
-    list_scroll: gpui::ScrollHandle,
-    /// Whether the captured destination was the conversation on screen before
-    /// this modal deliberately hid it from read/paging accounting.
-    chat_was_visible: bool,
-    /// Turns and crop on a sole photo.
-    photo_edit: crate::components::photo_edit::PhotoEdit,
-    /// The size photos go out at: Standard or HD.
-    photo_quality: crate::components::photo_edit::PhotoQuality,
-    /// Counts preview redraws, so a slow one cannot land over a newer edit.
-    preview_epoch: u64,
 }
 
 /// The layout a set of row heights was measured against.
@@ -524,8 +508,7 @@ pub struct DeleteSentMessage {
 }
 
 use crate::components::{
-    AccountSummary, InputAreaEvent, InputAreaView, PastePreviewProps, ReplyDraft,
-    new_timeline_state, render_paste_preview,
+    AccountSummary, InputAreaEvent, InputAreaView, ReplyDraft, new_timeline_state,
 };
 use crate::retained_image::RetainedImage;
 use log::{debug, error, info, warn};
@@ -871,6 +854,7 @@ type CardImage = (Arc<Vec<u8>>, RetainedImage);
 /// Main application struct
 pub struct WhatsAppApp {
     pub(crate) calls_open: bool,
+    pub(crate) wrapped: wrapped::State,
     pub(crate) call_history_view: Option<Entity<crate::components::call_history::CallHistory>>,
     pub(crate) shared_files_open: bool,
     /// Contact info / Group info, opened from the chat header's name.
@@ -949,16 +933,22 @@ pub struct WhatsAppApp {
     /// the first returns would multiply that budget in wasm memory.
     incoming_file_reading: bool,
     uploads: uploads::Queue,
-    paste_preview: Option<PendingPastePreview>,
-    /// Accepted selections that completed while another confirmation was open.
-    /// Keeping these instead of dropping a late picker/drop result guarantees
-    /// every accepted attachment gets the same explicit confirmation surface.
-    pending_attachment_previews: VecDeque<PendingPastePreview>,
+    /// Files not sent yet, by the chat they were added in.
+    waiting_files: HashMap<String, crate::components::WaitingFiles>,
+    /// The number the last waiting file was given.
+    last_waiting_file: u64,
+    /// Their small copies are drawn one at a time.
+    drawing_waiting_file: bool,
+    /// The waiting picture that is open in place of the conversation.
+    picture_view: Option<crate::components::PictureView>,
     #[cfg(test)]
     /// What `send_attachment` was asked to send in tests: the file and the
     /// caption that would have travelled with it, recorded before the
     /// missing session refuses the send.
     attachment_attempts: Vec<(crate::platform::picker::Picked, Option<String>)>,
+    #[cfg(test)]
+    /// The chat and the edits of each of those.
+    attachment_edits: Vec<(String, crate::components::photo_edit::PhotoEdit)>,
     /// Scroll handle for chat list
     chat_list_scroll: VirtualListScrollHandle,
     /// What that list has its rows built through.
@@ -971,8 +961,8 @@ pub struct WhatsAppApp {
     /// Focus target for the call card, so its actions are reachable from
     /// the keyboard while it floats over the app.
     call_focus: FocusHandle,
-    /// Focus target for the pasted-image confirmation modal.
-    paste_preview_focus: FocusHandle,
+    /// Focus target for the crop frame.
+    crop_focus: FocusHandle,
     /// Focus target for the sent-message deletion confirmation modal.
     message_delete_focus: FocusHandle,
     /// Focus target for the window itself, so the actions hung off the root
@@ -1144,6 +1134,9 @@ pub struct WhatsAppApp {
     /// down. Set from how the timeline was last laid out, and only when it
     /// flips, so scrolling costs no extra frames.
     pub(crate) away_from_latest: bool,
+    /// Where the open conversation is seen: the list without what lies behind
+    /// the message box. Written as it is laid out.
+    pub(crate) timeline_in_sight: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// Messages that arrived after the reader left the latest row.
     jump_new_count: u32,
     /// The newest message when the reader last sat on the latest row. None
@@ -1291,7 +1284,7 @@ pub struct WhatsAppApp {
     /// Uses RefCell for interior mutability since we need to cache during immutable render.
     /// Uses IndexMap to maintain insertion order for deterministic FIFO eviction.
     decoded_images: RefCell<IndexMap<String, (Cached, RetainedImage)>>,
-    /// The small pictures on location and link cards, by message, with the
+    /// The small pictures on location, link and file cards, by message, with the
     /// bytes each was made from.
     card_images: RefCell<IndexMap<String, CardImage>>,
     sticker_validation: RefCell<IndexMap<String, StickerValidation>>,
@@ -1322,12 +1315,12 @@ pub struct WhatsAppApp {
     edit_revision: u64,
     edit_generation: u64,
     pending_edits: std::collections::HashSet<(String, String)>,
-    /// The message whose quick-react strip is open, if any. One at a time:
-    /// the strip is drawn inline under its bubble, and two open strips would
-    /// each move the timeline the other measured against.
+    /// The message whose quick-react strip or full grid is open, if any. One
+    /// at a time: what is drawn under a bubble moves the timeline, and two of
+    /// them would each move what the other measured against.
     reaction_picker_for: Option<String>,
     /// Whether the open picker is the full grid behind the menu's "+"
-    /// rather than the six-emoji strip under the bubble.
+    /// rather than the six-emoji strip.
     reaction_picker_full: bool,
     reaction_picker_query: String,
     /// The sticker page of that grid, while it is the one showing.
@@ -1855,7 +1848,7 @@ impl WhatsAppApp {
                                 .update(cx, |app, _| app.notification_window)
                                 .ok()
                                 .flatten()
-                                .or_else(|| cx.windows().first().copied());
+                                .or_else(|| own_windows(cx).first().copied());
                             let Some(target) = target else {
                                 return;
                             };
@@ -1919,7 +1912,7 @@ impl WhatsAppApp {
                             // ordinary — the person closed the window at the
                             // same moment the tray asked for it — so a stale
                             // handle is a debug line, not an error.
-                            for window in cx.windows() {
+                            for window in own_windows(cx) {
                                 if window
                                     .update(cx, |_, window, _| window.activate_window())
                                     .is_err()
@@ -1934,7 +1927,7 @@ impl WhatsAppApp {
                     // link: raise it, then show the invite prompt here.
                     FromDaemon::OpenLink(url) => {
                         cx.update(|cx| {
-                            for target in cx.windows() {
+                            for target in own_windows(cx) {
                                 let _ = target.update(cx, |_, window, cx| {
                                     window.activate_window();
                                     let _ = entity.update(cx, |app, cx| {
@@ -2002,6 +1995,7 @@ impl WhatsAppApp {
             .detach();
         Self {
             calls_open: false,
+            wrapped: wrapped::State::default(),
             call_history_view: None,
             shared_files_open: false,
             contact_info_open: false,
@@ -2033,16 +2027,20 @@ impl WhatsAppApp {
             incoming_file_epoch: 0,
             incoming_file_reading: false,
             uploads: Default::default(),
-            paste_preview: None,
-            pending_attachment_previews: VecDeque::new(),
+            waiting_files: HashMap::new(),
+            last_waiting_file: 0,
+            drawing_waiting_file: false,
+            picture_view: None,
             #[cfg(test)]
             attachment_attempts: Vec::new(),
+            #[cfg(test)]
+            attachment_edits: Vec::new(),
             chat_list_scroll: VirtualListScrollHandle::new(),
             chat_list_rows: cx.new(|_| crate::components::ChatListRows),
             status_list_scroll: gpui::ScrollHandle::new(),
             chat_list_focus: cx.focus_handle(),
             call_focus: cx.focus_handle(),
-            paste_preview_focus: cx.focus_handle(),
+            crop_focus: cx.focus_handle(),
             message_delete_focus: cx.focus_handle(),
             root_focus: cx.focus_handle(),
             keyboard_owner: None,
@@ -2087,6 +2085,7 @@ impl WhatsAppApp {
             // out; the reference scale is what it starts from.
             message_list: new_timeline_state(0, crate::theme::Metrics::default()),
             away_from_latest: false,
+            timeline_in_sight: Default::default(),
             jump_new_count: 0,
             newest_seen: None,
             open_unread: None,
@@ -2391,11 +2390,7 @@ impl WhatsAppApp {
                     chat,
                     self.presence.typing(&chat.jid),
                     (self.selected_chat.as_deref() != Some(chat.jid.as_str()))
-                        .then(|| {
-                            self.drafts
-                                .get(&chat.jid)
-                                .map(|draft| draft.text().as_str())
-                        })
+                        .then(|| self.unsent_label(&chat.jid))
                         .flatten(),
                     own,
                 ))
@@ -3501,6 +3496,7 @@ impl WhatsAppApp {
     /// someone it was never written for.
     fn clear_account_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.calls_open = false;
+        self.wrapped = wrapped::State::default();
         self.call_history_view = None;
         // The microphone and the speaker belong to the account too. This is
         // the same departure a disconnect or a logout makes — the connected
@@ -3512,11 +3508,13 @@ impl WhatsAppApp {
         self.uploads = Default::default();
         self.incoming_file_epoch = self.incoming_file_epoch.wrapping_add(1);
         self.incoming_file_reading = false;
-        self.paste_preview = None;
+        self.waiting_files.clear();
+        self.picture_view = None;
         self.delete_confirmation = None;
-        self.pending_attachment_previews.clear();
         self.notified_messages.clear();
         crate::platform::clear_notifications();
+        #[cfg(windows)]
+        crate::own_notification::clear(cx);
         self.pending_notification_tags.clear();
         self.latest_notification_tag = None;
         self.notification_retry_task = None;
@@ -3775,11 +3773,6 @@ impl WhatsAppApp {
     /// to go.
     pub fn can_send(&self) -> bool {
         self.is_connected()
-    }
-
-    /// Whether the conversation is covered by the send-confirmation modal.
-    pub fn paste_preview_showing(&self) -> bool {
-        self.paste_preview.is_some()
     }
 
     /// Whether the user chose to stop waiting and read what is here.
@@ -4124,6 +4117,7 @@ impl WhatsAppApp {
             // And a draft for a conversation that is gone has nowhere to be
             // typed, let alone sent.
             self.drafts.remove(jid);
+            self.forget_waiting_files(jid);
         }
         self.forget_missing_selection(cx);
         // The viewer names a chat and a message in it, and resolves them every
@@ -4401,6 +4395,7 @@ impl WhatsAppApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.wrapped.close();
         // What is scheduled here, for the strip above the composer: cheap,
         // a small file the daemon reads.
         self.refresh_scheduled(cx);
@@ -4507,6 +4502,7 @@ impl WhatsAppApp {
         {
             self.unwritten_chat = None;
             if !self.drafts.contains_key(&left)
+                && !self.waiting_files.contains_key(&left)
                 && self
                     .find_chat(&left)
                     .is_some_and(|chat| chat.messages.is_empty())
@@ -4526,7 +4522,12 @@ impl WhatsAppApp {
         // shared composer, so a reply begun in A and sent from B quoted A's
         // message — putting A's text in front of B as the thing being
         // answered.
-        if self.selected_chat.as_deref() != Some(jid.as_str()) && self.reply_to.is_some() {
+        // Files waiting there keep theirs for when the chat is opened again.
+        let switched = self.selected_chat.as_deref() != Some(jid.as_str());
+        if switched {
+            self.stash_waiting_reply();
+        }
+        if switched && self.reply_to.is_some() {
             self.cancel_reply(cx);
         }
         if self.selected_chat.as_deref() != Some(jid.as_str()) {
@@ -4538,6 +4539,9 @@ impl WhatsAppApp {
             self.away_from_latest = false;
         }
         self.selected_chat = Some(jid.clone());
+        if switched {
+            self.restore_waiting_files(cx);
+        }
         self.sync_composer_mentions(cx);
         if let Some(chat) = self.find_chat(&jid).cloned() {
             self.demand_avatar_for_chat(&chat);
@@ -4894,6 +4898,13 @@ impl WhatsAppApp {
                     let quoted = self.reply_to.take().map(QuotedMessage::from);
                     let preview = preview.as_deref().cloned();
                     self.send_quoted(text, quoted, mentions.clone(), display, preview, cx);
+                }
+            }
+            InputAreaEvent::SendFiles(text, mentions, shown) => {
+                if self.send_waiting_files(uploads::Caption::new(text, mentions, shown), cx)
+                    && let Some(input) = self.input_area.clone()
+                {
+                    input.update(cx, |view, cx| view.clear_text(window, cx));
                 }
             }
             InputAreaEvent::PreviewLink(target) => self.preview_link(target.clone(), cx),
@@ -5466,6 +5477,12 @@ impl WhatsAppApp {
         });
         let avatar_key = chat.avatar_cache_key.clone();
         let is_group = chat.is_group;
+        #[cfg(windows)]
+        let words = chat
+            .messages
+            .iter()
+            .rfind(|message| message.id == message_id)
+            .map(notified::words);
         self.notified_messages.insert(key, ());
         while self.notified_messages.len() > REMEMBERED_MESSAGES {
             self.notified_messages.shift_remove_index(0);
@@ -5480,6 +5497,20 @@ impl WhatsAppApp {
             None => title,
         };
         let tag = notification_tag(chat_jid);
+        #[cfg(windows)]
+        if let Some(words) = words {
+            let people = self.unasked_people([chat_jid, sender]);
+            self.demand_people(people);
+            let card = crate::own_notification::Message {
+                chat: chat_jid.to_owned(),
+                title: title.clone(),
+                group: is_group,
+                words,
+            };
+            if crate::own_notification::show(card, cx) {
+                return;
+            }
+        }
         let media_cache = self.media_cache();
         crate::platform::notifications::play_message_chime(is_group);
         // The native path can include a cached profile image as a content
@@ -6074,6 +6105,15 @@ fn notification_body(message: &ChatMessage, is_group: bool) -> String {
     }
 }
 
+/// Every window a person opens and sees, without those of notifications.
+fn own_windows(cx: &App) -> Vec<gpui::AnyWindowHandle> {
+    #[allow(unused_mut, reason = "only Windows has any to leave out")]
+    let mut windows = cx.windows();
+    #[cfg(windows)]
+    windows.retain(|window| !crate::own_notification::owns(window.window_id(), cx));
+    windows
+}
+
 /// Stable, opaque identity for one conversation's desktop notification.
 ///
 /// The operating system persists notification tags, so the raw address does
@@ -6234,7 +6274,6 @@ impl Render for WhatsAppApp {
             self.presence.forget_availability();
         }
         self.ensure_labs_inputs(window, cx);
-        self.ensure_caption(window, cx);
         let unread = self.unread_on_taskbar();
         let theme = gpui_component::ActiveTheme::theme(&**cx);
         let (fill, ink) = (theme.primary.to_rgb(), theme.primary_foreground.to_rgb());
@@ -6304,7 +6343,7 @@ impl Render for WhatsAppApp {
                 let surfaces = app.keyboard_surfaces;
                 if surfaces.composer
                     && !surfaces.viewer
-                    && !surfaces.paste_preview
+                    && !surfaces.crop
                     && !surfaces.message_delete
                     && !surfaces.call_card
                     && !surfaces.message_edit
@@ -6339,6 +6378,16 @@ impl Render for WhatsAppApp {
             }))
             .on_action(cx.listener(|app, _: &OpenSettings, window, cx| {
                 app.open_settings(window, cx);
+            }))
+            .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _, cx| {
+                if app.wrapped_visible(cx) {
+                    match event.keystroke.key.as_str() {
+                        "left" => app.wrapped.step(-1, cx),
+                        "right" => app.wrapped.step(1, cx),
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                }
             }))
             .on_action(cx.listener(|app, _: &CloseOverlay, window, cx| {
                 app.close_overlay(window, cx);
@@ -6417,6 +6466,11 @@ impl Render for WhatsAppApp {
             .on_action(cx.listener(|app, download: &DownloadMessage, _window, cx| {
                 app.download_media(&download.id, cx);
             }))
+            .on_action(
+                cx.listener(|app, command: &file_tiles::FileCommand, _, cx| {
+                    app.run_file_command(command, cx)
+                }),
+            )
             .on_action(cx.listener(|app, delete: &DeleteMessage, _window, cx| {
                 app.begin_message_delete_choice(&delete.jid, &delete.id, cx);
             }))
@@ -6442,23 +6496,6 @@ impl Render for WhatsAppApp {
             self.open_queued_invite_link(window, cx);
         }
 
-        let paste_preview = self.paste_preview.as_ref().map(|preview| {
-            render_paste_preview(
-                PastePreviewProps {
-                    files: &preview.files,
-                    photo_edit: preview.photo_edit,
-                    photo_quality: preview.photo_quality,
-                    caption: preview.caption.as_ref(),
-                    list_scroll: &preview.list_scroll,
-                    app: cx.entity().clone(),
-                    can_send: self.can_send(),
-                    focus_handle: &self.paste_preview_focus,
-                    metrics: cx.product().metrics,
-                },
-                cx,
-            )
-            .into_any_element()
-        });
         let message_delete = self
             .delete_confirmation
             .as_ref()
@@ -6618,7 +6655,9 @@ impl Render for WhatsAppApp {
             .message_menu
             .as_ref()
             .filter(|_| show_message_menu)
-            .map(|menu| message_menu::render(menu, entity.clone(), cx.product().metrics, cx));
+            .map(|menu| {
+                message_menu::render(menu, entity.clone(), cx.product().metrics, window, cx)
+            });
 
         // Outside the Settings-versus-conversation branch on purpose. The
         // card and the focus it takes were built by the conversation view
@@ -6628,10 +6667,9 @@ impl Render for WhatsAppApp {
         // Modal surfaces own mouse and keyboard input while open. Keep the
         // call state alive underneath them, but do not render an interactive
         // call card above a fullscreen viewer or confirmation surface.
-        let paste_preview_open = paste_preview.is_some();
         let message_delete_open = message_delete.is_some();
         let media_viewer_open = self.viewer.read(cx).showing().is_some();
-        let modal_open = paste_preview_open || message_delete_open || media_viewer_open;
+        let modal_open = message_delete_open || media_viewer_open;
         let call_overlay = (connected && !modal_open)
             .then(|| render_call_overlay(self, window, cx))
             .flatten();
@@ -6710,7 +6748,6 @@ impl Render for WhatsAppApp {
                 )
                 .children(offline_banner),
         )
-        .children(paste_preview)
         .children(message_delete.map(|modal| {
             crate::motion::fade_in(div().absolute().inset_0().child(modal), "modal-in")
         }))
@@ -6742,7 +6779,6 @@ impl Render for WhatsAppApp {
                     let drawn = entity.read(cx).keyboard_surfaces;
                     let surfaces = KeyboardSurfaces {
                         call_card,
-                        paste_preview: paste_preview_open,
                         message_delete: message_delete_open,
                         ..drawn
                     };

@@ -25,8 +25,8 @@ use crate::app::BubbleIds;
 use crate::app::people::ask_for_people;
 use crate::app::{MessageListCache, TimelineItem, WhatsAppApp};
 use crate::components::message_bubble::{
-    Album, AlbumTile, AudioProgress, BubbleProps, bubble_corners, render_encryption_notice,
-    rounded_corners, style_bubble_surface,
+    Album, AlbumTile, AudioProgress, BubbleProps, FileTile, bubble_corners, files,
+    render_encryption_notice, rounded_corners, style_bubble_surface,
 };
 use crate::components::parts;
 use crate::components::run_pictures::{self, PicturePlace};
@@ -214,6 +214,14 @@ pub fn render_message_list(
                 let jid = media_chat.clone();
                 cx.defer(move |cx| entity.update(cx, |app, cx| app.want_older_messages(&jid, cx)));
             }
+            let pane = media_state.viewport_bounds();
+            media_entity
+                .read(cx)
+                .timeline_in_sight
+                .set(Some(gpui::Bounds::from_corners(
+                    pane.origin,
+                    pane.bottom_right() - gpui::point(gpui::Pixels::ZERO, underlap),
+                )));
             // After every layout rather than on scrolling alone: opening a
             // chat, a new message and a resized window move the foot too.
             let away = newest_row
@@ -563,14 +571,62 @@ fn render_row(
                     .any(|(chat, picked)| chat == chat_jid && picked == id)
             };
             let photos = || album.iter().filter_map(|ix| messages.get(*ix));
+            let is_file = |message: &velo_core::ChatMessage| {
+                message.media.as_ref().is_some_and(files::is_page)
+                    && !crate::labs::hidden_by_delete(message)
+            };
+            let pointed_out_at = |id: &str| {
+                app.pointed_out
+                    .as_ref()
+                    .filter(|(chat, pointed, _)| chat == chat_jid.as_ref() && pointed == id)
+                    .map(|(_, _, at)| *at)
+            };
+            // Each file is drawn from its own message, alone or in a block.
+            let mut file_faces = Vec::new();
+            let file_tiles: Vec<FileTile> = if is_file(msg) {
+                std::iter::once(msg)
+                    .chain(photos().skip(1))
+                    .map(|file| {
+                        let faces = app.reaction_faces(chat_jid, file);
+                        file_faces.extend(app.unasked_reactors(&faces));
+                        FileTile {
+                            page: app.page_picture(file),
+                            transfer: app.file_transfer(chat_jid, &file.id, cx),
+                            saved: app.saved_document_path(&file.id).is_some(),
+                            pinned: is_pinned(&file.id),
+                            selected: is_selected(&file.id),
+                            faces,
+                            stickers: app.reaction_sticker_images(file, cx),
+                            // A row of one is marked as a whole.
+                            pointed_out: (!album.is_empty())
+                                .then(|| pointed_out_at(&file.id))
+                                .flatten(),
+                            message: Arc::clone(file),
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let reaction_faces = app.reaction_faces(chat_jid, msg);
             let unasked = app.unasked_reactors(&reaction_faces);
             let poll_unasked = app.poll_unasked(chat_jid, msg);
-            let unasked_stickers = app.unasked_reaction_stickers(msg);
+            let mut unasked_stickers = app.unasked_reaction_stickers(msg);
+            for file in file_tiles.iter().skip(1) {
+                unasked_stickers.extend(app.unasked_reaction_stickers(&file.message));
+            }
             let props = BubbleProps {
                 // How a channel's posts come by their ids is not known.
                 sender_device: (!chat_jid.ends_with("@newsletter"))
-                    .then(|| crate::labs::sender_device_shown(msg))
+                    // Under a block of files stands what the last one says.
+                    .then(|| {
+                        let last = if file_tiles.is_empty() {
+                            None
+                        } else {
+                            photos().next_back()
+                        };
+                        crate::labs::sender_device_shown(last.unwrap_or(msg))
+                    })
                     .flatten(),
                 reaction_at: app.reaction_arrivals.start(chat_jid, message_id),
                 pinned: is_pinned(message_id),
@@ -579,7 +635,7 @@ fn render_row(
                     .link_preview
                     .as_ref()
                     .and_then(|preview| app.link_picture(preview)),
-                album: (!album.is_empty()).then(|| {
+                album: (!album.is_empty() && file_tiles.is_empty()).then(|| {
                     Album(
                         photos()
                             .map(|photo| AlbumTile {
@@ -598,6 +654,7 @@ fn render_row(
                             .collect(),
                     )
                 }),
+                files: file_tiles,
                 ids: ids.clone(),
                 text: text.clone(),
                 message: Arc::clone(msg),
@@ -613,6 +670,7 @@ fn render_row(
                     .is_some_and(|quote| quote.sender == "Me" || app.is_own_number(&quote.sender)),
                 starts_run: *starts_run,
                 picture_place,
+                in_sight: std::rc::Rc::clone(&app.timeline_in_sight),
                 meets_above: *meets_above,
                 meets_below: *meets_below,
                 video_poster: app.video_poster(message_id),
@@ -630,6 +688,9 @@ fn render_row(
                 reaction_picker_query: app.reaction_picker_query().to_string(),
                 reaction_picker_search: app.reaction_picker_search(),
                 reaction_picker_stickers: app.reaction_picker_stickers(),
+                posting_blocked: app
+                    .group_members(chat_jid)
+                    .and_then(|roster| roster.posting_blocked),
                 selecting: app
                     .message_selection()
                     .first()
@@ -645,14 +706,24 @@ fn render_row(
             };
 
             let bubble = render_message_bubble(props, entity.clone(), layout, cx);
-            let controls = app
-                .upload_controls(chat_jid, message_id, entity.clone(), cx)
-                .or_else(|| app.download_controls(chat_jid, message_id, entity.clone(), false, cx))
-                .or_else(|| {
-                    photos().skip(1).find_map(|photo| {
-                        app.download_controls(chat_jid, &photo.id, entity.clone(), false, cx)
+            // A file's tile shows its own transfer. Only an upload that went
+            // wrong has a line under it, to send again or to remove.
+            let controls = if is_file(msg) {
+                std::iter::once(msg)
+                    .chain(photos().skip(1))
+                    .filter(|file| app.file_transfer(chat_jid, &file.id, cx).is_none())
+                    .find_map(|file| app.upload_controls(chat_jid, &file.id, entity.clone(), cx))
+            } else {
+                app.upload_controls(chat_jid, message_id, entity.clone(), cx)
+                    .or_else(|| {
+                        app.download_controls(chat_jid, message_id, entity.clone(), false, cx)
                     })
-                });
+                    .or_else(|| {
+                        photos().skip(1).find_map(|photo| {
+                            app.download_controls(chat_jid, &photo.id, entity.clone(), false, cx)
+                        })
+                    })
+            };
             let bubble = if let Some(controls) = controls {
                 div()
                     .w_full()
@@ -662,6 +733,7 @@ fn render_row(
             } else {
                 bubble.into_any_element()
             };
+            let unasked: Vec<_> = unasked.into_iter().chain(file_faces).collect();
             if !unasked.is_empty() {
                 let entity = entity.clone();
                 // Deferred until the list releases its read of the app.
@@ -685,8 +757,10 @@ fn render_row(
                 });
             }
             let app = entity.read(cx);
+            let block_of_files = is_file(msg) && !album.is_empty();
             let pointed_out = app.pointed_out.as_ref().and_then(|(chat, id, at)| {
                 (chat == chat_jid.as_ref()
+                    && !block_of_files
                     && (id == message_id || photos().any(|photo| photo.id == *id)))
                 .then_some(*at)
             });

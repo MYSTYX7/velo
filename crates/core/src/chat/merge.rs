@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use super::media::MediaType;
 use super::message::ChatMessage;
 use super::{Chat, outranks_label};
 use crate::message_status::MessageStatus;
@@ -276,6 +277,19 @@ impl Chat {
                 new_media.data_is_server_preview = old_media.data_is_server_preview;
                 if new_media.data_is_server_preview && new_media.preview_downloadable.is_none() {
                     new_media.preview_downloadable = old_media.preview_downloadable.clone();
+                }
+            }
+            // The page picture is fetched from the cache once per row, so a
+            // reload that only names it must not take it away.
+            if let Some(new_media) = message.media.as_mut()
+                && new_media.media_type == MediaType::Document
+                && new_media.page_picture.is_none()
+                && let Some(old_media) = existing.media.as_ref()
+                && old_media.media_type == MediaType::Document
+            {
+                new_media.page_picture = old_media.page_picture.clone();
+                if new_media.page_picture.is_some() {
+                    new_media.preview_cache_key = None;
                 }
             }
             // Live-only state the store doesn't carry must also survive the

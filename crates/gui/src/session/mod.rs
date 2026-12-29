@@ -123,6 +123,8 @@ pub struct Attachment {
     pub mime_type: String,
     pub file_name: String,
     pub caption: Option<String>,
+    /// Whom that line tags.
+    pub mentions: velo_core::OutgoingMentions,
 }
 
 /// What the reader hands the front end.
@@ -371,6 +373,7 @@ enum Awaiting {
     ),
     /// What this account occupies on disk, for the Storage pane.
     Storage(oneshot::Sender<StorageUsage>),
+    Wrapped(oneshot::Sender<Result<Box<velo_core::Wrapped>, String>>),
     CallHistory(oneshot::Sender<Result<Vec<velo_core::CallHistoryEntry>, String>>),
     SearchResults(oneshot::Sender<Result<Vec<(String, velo_core::ChatMessage)>, String>>),
     ChatActed(oneshot::Sender<Result<(), String>>),
@@ -464,6 +467,7 @@ impl Awaiting {
             Self::Download(tx, _) => tx.is_closed(),
             Self::Storage(tx) => tx.is_closed(),
             Self::CallDevices(tx) => tx.is_closed(),
+            Self::Wrapped(tx) => tx.is_closed(),
             Self::CallHistory(tx) => tx.is_closed(),
             Self::SearchResults(tx) => tx.is_closed(),
             Self::ChatActed(tx) => tx.is_closed(),
@@ -512,6 +516,9 @@ impl Awaiting {
         let detail = failure.detail.as_str();
         match self {
             Self::Account(tx) => {
+                let _ = tx.send(Err(detail.to_string()));
+            }
+            Self::Wrapped(tx) => {
                 let _ = tx.send(Err(detail.to_string()));
             }
             Self::CallHistory(tx) => {
@@ -1376,6 +1383,7 @@ impl SessionHandle {
             mime_type,
             file_name,
             caption,
+            mentions,
         } = file;
         let request = |upload, local_id| {
             ClientRequest::SendMedia(Box::new(SendMedia {
@@ -1385,6 +1393,7 @@ impl SessionHandle {
                 mime_type,
                 file_name,
                 caption,
+                mentions,
                 local_id: Some(local_id),
                 quoted,
             }))
@@ -2181,6 +2190,19 @@ impl SessionHandle {
         self.ask(
             ClientRequest::RelinkAccount { account },
             Awaiting::Account(tx),
+        );
+        rx
+    }
+
+    pub fn wrapped(
+        &self,
+        year: i32,
+        hidden: Vec<String>,
+    ) -> oneshot::Receiver<Result<Box<velo_core::Wrapped>, String>> {
+        let (tx, rx) = oneshot::channel();
+        self.ask(
+            ClientRequest::LoadWrapped { year, hidden },
+            Awaiting::Wrapped(tx),
         );
         rx
     }

@@ -89,8 +89,13 @@ hindi_catalog! {
     AttachRotate => "घुमाएँ";
     AttachOriginal => "मूल";
     AttachSquare => "वर्गाकार";
+    CropPhoto => "काटें";
+    CropFree => "मुक्त";
+    CropDone => "हो गया";
+    CropFrame => "काटने का फ़्रेम। तीर कुंजियाँ इसे खिसकाती हैं, Shift के साथ आकार बदलती हैं।";
+    AddMoreFiles => "और फ़ाइलें जोड़ें";
+    FilesAreStillBeingAdded => "पिछली फ़ाइलें अभी जोड़ी जा रही हैं। थोड़ी देर में फिर कोशिश करें।";
     AttachQuality => "पूरी क्वालिटी";
-    AttachStandard => "सामान्य";
     GalleryAll => "सभी थीम";
     GalleryDark => "डार्क";
     GalleryLight => "लाइट";
@@ -244,6 +249,7 @@ hindi_catalog! {
     ZoomOut => "ज़ूम आउट करें";
     FitPhoto => "फ़ोटो को विंडो में फ़िट करें";
     CopyImage => "इमेज कॉपी करें";
+    CopySelection => "चुना हुआ टेक्स्ट कॉपी करें";
     CopyCaption => "कैप्शन कॉपी करें";
     CopyLink => "लिंक कॉपी करें";
     ThisFileCannotBeShownHere => "यह फ़ाइल यहाँ नहीं दिखाई जा सकती।";
@@ -252,9 +258,6 @@ hindi_catalog! {
     PreviousMatch => "पिछला मिलान";
     NextMatch => "अगला मिलान";
     CloseSearch => "खोज बंद करें";
-    SendThisImage => "यह तस्वीर भेजें?";
-    SendThisVideo => "यह वीडियो भेजें?";
-    SendThisFile => "यह फ़ाइल भेजें?";
     Save => "सहेजें";
     Running => "चल रहा है";
     Stopped => "रुका हुआ";
@@ -350,6 +353,9 @@ hindi_catalog! {
     React => "प्रतिक्रिया दें";
     Reactions => "रिएक्शन";
     Reply => "जवाब दें";
+    NotificationNow => "अभी";
+    OneMoreMessage => "1 और संदेश";
+    TestNotificationWorks => "आपके नोटिफ़िकेशन काम कर रहे हैं।";
     ImageTapToDownload => "फ़ोटो";
     Image => "[तस्वीर]";
     StickerTapToDownload => "स्टिकर";
@@ -383,6 +389,7 @@ hindi_catalog! {
     DownloadingAudio => "ऑडियो डाउनलोड हो रहा है…";
     AudioUnavailable => "ऑडियो उपलब्ध नहीं";
     PlaybackSpeed => "चलाने की गति";
+    NotSent => "नहीं भेजा गया";
     NotSentRetry => "नहीं भेजा गया · फिर कोशिश करें";
     SendThisMessageAgain => "यह संदेश फिर से भेजें";
     Edit => "बदलें";

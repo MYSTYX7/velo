@@ -10,6 +10,8 @@ mod album;
 pub mod audio;
 pub(crate) mod business;
 pub(crate) mod cards;
+pub(crate) mod files;
+mod hover_icons;
 mod media;
 mod poll;
 mod quote;
@@ -19,6 +21,7 @@ mod system;
 
 use crate::retained_image::RetainedImage;
 use crate::theme::liquid_glass::{self, Surface};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -37,8 +40,12 @@ pub use system::render_encryption_notice;
 
 use album::render_album;
 pub use album::{Album, AlbumTile};
+pub use files::FileTile;
+pub(crate) use hover_icons::gutter_width;
+use hover_icons::{HoverIcons, Measured, answers};
 use media::{MediaProps, render_media_content};
 pub(crate) use media::{decode_sticker, sticker_payload_is_valid};
+pub(crate) use media::{format_bytes, is_pdf};
 use poll::render_poll;
 pub use poll::{POLL_FACES, PollFace, PollMarks};
 use quote::render_quote;
@@ -51,6 +58,7 @@ use reactions::{
 
 use sender_device::render_sender_device;
 
+use crate::app::message_menu::{Command, MenuEntry};
 use crate::app::{
     BubbleIds, CopyMessage, DeleteMessage, DownloadMessage, EditMessage, OpenMessageLink,
     ReplyToMessage, RetryMessage, SelectMessage, StickerPage, ToggleStarredMessage, WhatsAppApp,
@@ -99,6 +107,8 @@ pub struct BubbleProps {
     /// Told where the row keeps room for the sender's picture, which
     /// `run_pictures` draws.
     pub picture_place: Option<PicturePlace>,
+    /// Where the conversation is seen, once it was drawn.
+    pub in_sight: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
     /// Whether the bubble meets another of its run above or below. There the
     /// gap is narrow and the corners are tight.
     pub meets_above: bool,
@@ -114,6 +124,9 @@ pub struct BubbleProps {
     /// The photos this row draws together, when it draws more than one. This
     /// message is the first of them, and the row's own commands are its.
     pub album: Option<Album>,
+    /// The files this row draws as pages, itself the first of them. Empty on
+    /// every other row.
+    pub files: Vec<FileTile>,
     /// Where this clip's playback is, when this clip is the one playing.
     ///
     /// Read out by the list rather than looked up here: the virtual list has
@@ -126,7 +139,7 @@ pub struct BubbleProps {
     pub is_downloading: bool,
     /// Exact native file produced by this message's download, if still known.
     pub saved_document_path: Option<std::path::PathBuf>,
-    /// The message the quick-react strip is open for under this bubble: this
+    /// The message the quick reactions or the full grid are open for: this
     /// one, or a photo in its album. Travels with the row for the reason the
     /// ids do: reading the app here would re-enter the entity the virtual
     /// list already leased to build it.
@@ -138,6 +151,8 @@ pub struct BubbleProps {
     pub reaction_picker_search: Option<Entity<gpui_component::input::InputState>>,
     /// The picker's sticker page, while that is the one showing.
     pub reaction_picker_stickers: Option<StickerPage>,
+    /// Why this account may not write in this group or channel, if it may not.
+    pub posting_blocked: Option<velo_core::PostingBlock>,
     /// Whether this window has pinned this message. Session memory, for
     /// the reason its home gives: the store has no pin column yet.
     pub pinned: bool,
@@ -203,8 +218,6 @@ pub fn render_message_bubble(
     let status = message.delivery_in(props.is_own_number);
     let edited = message.edited && !message.revoked;
     let is_playing = props.playing_message_id.as_deref() == Some(message_id.as_str());
-    // In an album each photo wears its own.
-    let has_reactions = !message.reactions.is_empty() && props.album.is_none();
 
     // A name if anyone has one, and the number if nobody does. The number is
     // drawn rather than stored: `sender_name` only ever gains a value, so a
@@ -236,6 +249,17 @@ pub fn render_message_bubble(
             .as_ref()
             .is_some_and(|business| !business.header.is_empty());
     let words_under_picture = !content.is_empty() || message.business.is_some();
+    let is_file = visible_media.is_some_and(files::is_page);
+    // In an album each photo wears its own, and a file has them on its page.
+    let has_reactions = !message.reactions.is_empty() && props.album.is_none() && !is_file;
+    // Files in a block have a surface each, and nothing around them.
+    let is_block = is_file && props.files.len() > 1;
+    // A page reaches the edges of its bubble.
+    let inset = if is_file {
+        gpui::Pixels::ZERO
+    } else {
+        metrics.media_inset()
+    };
     let picture_size = visible_media
         .filter(|media| {
             matches!(
@@ -246,12 +270,14 @@ pub fn render_message_bubble(
         .map(|media| match &props.album {
             Some(album) => album::album_size(album, &layout),
             None => media::picture_size(media, &layout, words_over_picture || words_under_picture),
-        });
+        })
+        .or_else(|| is_file.then(|| (f32::from(files::single_width(&layout)), 0.)));
     let has_picture = picture_size.is_some();
-    let time_on_picture = has_picture && !words_under_picture;
-    let words_x = metrics.bubble_padding_x() - metrics.media_inset();
-    let words_y = metrics.bubble_padding_y() - metrics.media_inset();
+    let time_on_picture = has_picture && !is_file && !words_under_picture;
+    let words_x = metrics.bubble_padding_x() - inset;
+    let words_y = metrics.bubble_padding_y() - inset;
     let can_double_click_reply = !props.selecting
+        && !is_block
         && !crate::labs::hidden_by_delete(&message)
         && !props.chat_jid.ends_with("@newsletter");
     let double_click_reply_entity = entity.clone();
@@ -301,10 +327,40 @@ pub fn render_message_bubble(
     );
 
     #[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
-    if message_id == "review-0-5" && std::env::var_os("VELO_REVIEW_MENU").is_some() {
+    if std::env::var_os("VELO_REVIEW_MENU").is_some()
+        && message_id == crate::app::message_menu::review_message()
+    {
         crate::app::message_menu::REVIEW_MENU
             .with_borrow_mut(|slot| *slot = Some(menu_builder.clone()));
     }
+
+    // A finger has no hover: a phone keeps the bar with its three buttons.
+    let on_phone = layout.is_mobile();
+    let gutter = || div().flex_shrink_0().w(gutter_width(metrics));
+    let bubble_bounds = Rc::new(Cell::new(None));
+    let measured = Rc::clone(&bubble_bounds);
+    let hover_icons = (!on_phone && !selecting && !is_block).then(|| HoverIcons {
+        ids: ids.clone(),
+        bubble: bubble_bounds,
+        in_sight: props.in_sight,
+        from_me: is_from_me,
+        answers: answers(&message, &props.chat_jid, props.posting_blocked),
+        held: props.reaction_picker_for.is_some()
+            // Several at once, for a picture of them.
+            || (cfg!(test)
+                && std::env::var("VELO_REVIEW_HOVER")
+                    .is_ok_and(|ids| ids.split(' ').any(|id| id == message_id))),
+        picker_open: props.reaction_picker_for.as_deref() == Some(message_id.as_str()),
+        picker_full: props.reaction_picker_full,
+        entity: entity.clone(),
+        metrics,
+    });
+    // The quick reactions float over the icons that open them. Under the
+    // bubble is the place of the full grid, and of both without the icons.
+    let picker_below = props
+        .reaction_picker_for
+        .as_ref()
+        .filter(|_| props.reaction_picker_full || hover_icons.is_none());
 
     let row_selector = ids.row.clone();
     let bubble_selector = bubble_id.clone();
@@ -319,7 +375,7 @@ pub fn render_message_bubble(
         })
         .w_full()
         // The row gives before the gutter does: a bubble at its maximum width
-        // plus the action bar beside it is wider than a narrow pane, and
+        // plus the actions beside it is wider than a narrow pane, and
         // without this the overflow went out through the window's edge.
         .min_w_0()
         .flex()
@@ -344,10 +400,14 @@ pub fn render_message_bubble(
         .when(props.selecting, |el| {
             let toggle = menu_entity.clone();
             // The circle speaks for the row, so for every photo in an album.
-            let toggle_ids = props
-                .album
-                .as_ref()
-                .map_or_else(|| vec![message_id.clone()], Album::ids);
+            let toggle_ids = if is_block {
+                props.files.iter().map(|f| f.message.id.clone()).collect()
+            } else {
+                props
+                    .album
+                    .as_ref()
+                    .map_or_else(|| vec![message_id.clone()], Album::ids)
+            };
             let toggle_jid = props.chat_jid.clone();
             el.child(
                 div()
@@ -397,11 +457,16 @@ pub fn render_message_bubble(
         })
         .items_end()
         .gap(metrics.space_md())
-        // The action bar sits outside the bubble on the side the reader's eye
-        // is not already on, so it never covers the message it acts upon.
+        // The actions sit outside the bubble on the side the reader's eye is
+        // not already on, so they never cover the message they act upon. The
+        // gutter is there for every row, or a wide bubble would leave no room.
         // While messages are being chosen a click anywhere on the row chooses
-        // it, so the bar gives its room to the circles.
-        .when(is_from_me && !selecting, |el| {
+        // it, so the actions give their room to the circles. A block of files
+        // has none: they could only act upon one of them, and not say which.
+        .when(is_from_me && !selecting && !is_block && !on_phone, |el| {
+            el.child(gutter())
+        })
+        .when(is_from_me && !selecting && !is_block && on_phone, |el| {
             el.child(
                 div()
                     .flex_shrink_0()
@@ -422,7 +487,8 @@ pub fn render_message_bubble(
                 .min_w_0()
                 .when(is_from_me, |el| el.items_end())
                 .when(!is_from_me, |el| el.items_start())
-                .child({
+                // Only the bubble. What hangs under it can be wider.
+                .child(Measured::new(measured, 'drawn: {
                     let sender_el = sender_name.map(|name| {
                         // Click a name to message that person,
                         // as in WhatsApp: the way from "who
@@ -456,6 +522,53 @@ pub fn render_message_bubble(
                             })
                             .child(name)
                     });
+                    if is_block {
+                        let last = props.files.last().map_or(&message, |file| &file.message);
+                        let meta = render_meta(
+                            props.sender_device.map(|device| (device, last.id.as_str())),
+                            format_time_local(&last.timestamp).into(),
+                            last.delivery_in(props.is_own_number),
+                            is_from_me,
+                            None,
+                            false,
+                            metrics,
+                            cx,
+                        )
+                        .into_any_element();
+                        break 'drawn v_flex()
+                            .id(bubble_id)
+                            .debug_selector(move || bubble_selector.to_string())
+                            .gap(metrics.space_xs())
+                            .children(sender_el.map(|sender| {
+                                style_bubble_surface(
+                                    div()
+                                        .self_start()
+                                        .rounded_full()
+                                        .px(metrics.space_md())
+                                        .py(metrics.space_xxs()),
+                                    bubble_bg,
+                                    is_from_me,
+                                    false,
+                                    cx,
+                                )
+                                .child(sender)
+                            }))
+                            .child(files::render_block(
+                                props.files,
+                                corners,
+                                meta,
+                                &files::Sheet {
+                                    chat_jid: &props.chat_jid,
+                                    entity: entity.clone(),
+                                    layout,
+                                    is_from_me,
+                                    bubble_bg,
+                                    selecting,
+                                },
+                                cx,
+                            ))
+                            .into_any_element();
+                    }
                     let quote_el = message.quoted.as_ref().map(|quoted| {
                         render_quote(
                             quoted,
@@ -536,7 +649,7 @@ pub fn render_message_bubble(
                         // With no text beside it the time still ends the row.
                         .justify_end()
                         .gap(metrics.space_md())
-                        .when(has_picture && !time_on_picture, |el| {
+                        .when(has_picture && words_under_picture, |el| {
                             el.px(words_x).pb(words_y)
                         })
                         .when(time_on_picture, |el| {
@@ -621,7 +734,9 @@ pub fn render_message_bubble(
                             })
                         });
 
-                    let (picture_time, meta_row) = if time_on_picture {
+                    // On a file without a caption it stands beside the size.
+                    let time_on_file = is_file && !words_under_picture;
+                    let (picture_time, meta_row) = if time_on_picture || time_on_file {
                         (Some(meta_row), None)
                     } else {
                         (None, Some(meta_row))
@@ -652,7 +767,7 @@ pub fn render_message_bubble(
                             el.overflow_hidden()
                                 .map(|el| {
                                     if has_picture {
-                                        el.p(metrics.media_inset())
+                                        el.p(inset)
                                     } else {
                                         el.px(metrics.bubble_padding_x())
                                             .py(metrics.bubble_padding_y())
@@ -769,6 +884,33 @@ pub fn render_message_bubble(
                                     )
                                 }))
                                 .when_some(visible_media.cloned(), |el, media_content| {
+                                    if is_file {
+                                        let file = props
+                                            .files
+                                            .into_iter()
+                                            .next()
+                                            .unwrap_or_else(|| FileTile::of(message.clone()));
+                                        let page = if words_over_picture {
+                                            Corners::all(gpui::Pixels::ZERO)
+                                        } else {
+                                            corners
+                                        };
+                                        return el.child(files::render_single(
+                                            file,
+                                            page,
+                                            words_under_picture,
+                                            picture_time.map(IntoElement::into_any_element),
+                                            &files::Sheet {
+                                                chat_jid: &props.chat_jid,
+                                                entity: entity.clone(),
+                                                layout,
+                                                is_from_me,
+                                                bubble_bg,
+                                                selecting,
+                                            },
+                                            cx,
+                                        ));
+                                    }
                                     // A picture gets a box of its own, which
                                     // the time can be placed against.
                                     let (bubble, el) = if has_picture {
@@ -814,9 +956,6 @@ pub fn render_message_bubble(
                                                 ),
                                                 is_downloading: props.is_downloading,
                                                 is_preparing: props.is_preparing,
-                                                saved_document_path: props
-                                                    .saved_document_path
-                                                    .clone(),
                                                 sticker_size: layout.sticker_size(),
                                                 picture_size: picture_size.unwrap_or_default(),
                                                 picture_corners: corners,
@@ -857,7 +996,8 @@ pub fn render_message_bubble(
                                 // box, so a short message is a short bubble.
                                 .children(meta_row),
                         )
-                })
+                        .into_any_element()
+                }))
                 .when(can_retry, |el| {
                     // Sending again is a command, not a surface: a styled div
                     // has no keyboard activation, so a failed message would
@@ -880,7 +1020,7 @@ pub fn render_message_bubble(
                         ),
                     )
                 })
-                .when_some(props.reaction_picker_for.as_ref(), |el, picked| {
+                .when_some(picker_below, |el, picked| {
                     el.child(crate::motion::pop_in(
                         div().child(if props.reaction_picker_full {
                             render_full_reaction_picker(
@@ -934,7 +1074,10 @@ pub fn render_message_bubble(
                     }
                 }),
         )
-        .when(!is_from_me && !selecting, |el| {
+        .when(!is_from_me && !selecting && !is_block && !on_phone, |el| {
+            el.child(gutter())
+        })
+        .when(!is_from_me && !selecting && !is_block && on_phone, |el| {
             el.child(
                 div()
                     .flex_shrink_0()
@@ -950,30 +1093,36 @@ pub fn render_message_bubble(
                     )),
             )
         })
-        // An album's photos are chosen one by one, so its tiles take the click.
-        .when(props.selecting && props.album.is_none(), |el| {
-            // A sheet over the row rather than a click on it: every control
-            // inside the bubble (a photo's viewer, a voice note, a link)
-            // would otherwise fire under the click that was meant to choose
-            // the message. The sheet takes the pointer, and the check circle
-            // above it toggles the same way.
-            let toggle = menu_entity.clone();
-            let toggle_id = message_id.clone();
-            let toggle_jid = props.chat_jid.clone();
-            el.child(
-                div()
-                    .id(SharedString::from(format!("select-sheet-{message_id}")))
-                    .absolute()
-                    .inset_0()
-                    .cursor_pointer()
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        toggle.update(cx, |app, cx| {
-                            app.toggle_selection(&toggle_jid, &toggle_id, cx)
-                        });
-                    }),
-            )
-        })
+        // After the bubble, whose bounds they stand beside.
+        .children(hover_icons)
+        // The tiles of an album or a block are chosen one by one, so they take
+        // the click.
+        .when(
+            props.selecting && props.album.is_none() && !is_block,
+            |el| {
+                // A sheet over the row rather than a click on it: every control
+                // inside the bubble (a photo's viewer, a voice note, a link)
+                // would otherwise fire under the click that was meant to choose
+                // the message. The sheet takes the pointer, and the check circle
+                // above it toggles the same way.
+                let toggle = menu_entity.clone();
+                let toggle_id = message_id.clone();
+                let toggle_jid = props.chat_jid.clone();
+                el.child(
+                    div()
+                        .id(SharedString::from(format!("select-sheet-{message_id}")))
+                        .absolute()
+                        .inset_0()
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            toggle.update(cx, |app, cx| {
+                                app.toggle_selection(&toggle_jid, &toggle_id, cx)
+                            });
+                        }),
+                )
+            },
+        )
         // Right-click, at the pointer: the app draws the menu and the pill
         // over the window, so the row keeps no surface of its own.
         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
@@ -1016,6 +1165,7 @@ fn can_copy(message: &ChatMessage, saved: bool) -> bool {
 }
 
 /// The commands for one message: the bubble's own, or one photo's in an album.
+/// They are read when the menu is asked for, not on every frame of the row.
 fn message_menu(
     message: &Arc<ChatMessage>,
     chat_jid: &SharedString,
@@ -1023,282 +1173,265 @@ fn message_menu(
     saved: bool,
     pinned: bool,
 ) -> crate::app::message_menu::MenuBuilder {
-    let menu_failed = message.resend().is_some();
+    let message = Arc::clone(message);
+    let jid = chat_jid.clone();
+    Rc::new(move |window, cx| {
+        let selection = gpui_base::TextSelection::selected_text(window, cx);
+        message_commands(&message, &jid, &links, saved, pinned, selection)
+    })
+}
+
+/// Every command `message` has now, in the order the list shows them. Which
+/// of them go in the row of icons is `message_menu::Sorted`'s to say.
+fn message_commands(
+    message: &ChatMessage,
+    jid: &SharedString,
+    links: &[SharedString],
+    saved: bool,
+    pinned: bool,
+    selection: String,
+) -> Vec<MenuEntry> {
     let now_ms = wacore::time::now_millis();
-    let menu_delete_for_me = can_delete_sent(message, false, now_ms);
+    let id: SharedString = message.id.clone().into();
+    let channel = jid.ends_with("@newsletter");
+    let hidden = crate::labs::hidden_by_delete(message);
+    let has_media = message.media.is_some() && !hidden;
+    let sent = !message.is_from_me || message.status.has_left_this_device();
     // Anything with content that has reached the store: not a deleted
     // placeholder, not a system line, not ours still on its way out.
-    let menu_forwardable = !message.revoked
-        && message.system.is_none()
-        && (!message.is_from_me || message.status.has_left_this_device());
-    let menu_delete_for_everyone = can_delete_sent(message, true, now_ms);
-    // Our own sent messages, once the server has them: before that there is
-    // nothing to have been delivered. A channel post has no receipts at all.
-    let menu_info = message.is_from_me
-        && !message.revoked
-        && message.status.has_left_this_device()
-        && !chat_jid.ends_with("@newsletter");
-    let menu_has_media = message.media.is_some() && !crate::labs::hidden_by_delete(message);
-    let menu_can_copy = can_copy(message, saved);
-    // Download is offered only while there is a file to fetch: a text
-    // message has none, and one already saved has nothing left to fetch.
-    let menu_download = menu_has_media && !saved;
-    // A channel says how many reacted and not who.
-    let menu_reactions = !message.reactions.is_empty() && !chat_jid.ends_with("@newsletter");
-    // The list is built when the row is right-clicked rather than here: the
-    // card is drawn at window level, so it can float above the timeline with
-    // the reaction pill on a card of its own above it. Everything the list
-    // needs is read off the row now, because the builder outlives this call.
-    let id = message.id.clone();
-    let jid = chat_jid.clone();
-    let message = Arc::clone(message);
-    Rc::new(move |mut menu, window, cx| {
-        let danger = cx.theme().danger;
-        if menu_info {
-            menu = menu.menu_with_icon(
-                crate::tr!(MessageInfoTitle),
-                Icon::new(IconName::Info),
-                Box::new(crate::app::message_info::ShowMessageInfo {
-                    jid: jid.clone(),
-                    id: id.clone().into(),
-                }),
-            );
-        }
-        menu = menu.menu_with_icon(
-            crate::tr!(Reply),
-            Icon::from(ProductIcon::Reply),
-            Box::new(ReplyToMessage {
-                id: id.clone().into(),
-            }),
-        );
-        let selection = gpui_base::TextSelection::selected_text(window, cx);
-        if !selection.is_empty() && !crate::labs::hidden_by_delete(&message) {
-            menu = menu.menu_with_icon(
-                "Copy selection",
-                Icon::new(IconName::Copy),
-                Box::new(crate::app::CopyLiteral {
-                    text: selection.into(),
-                }),
-            );
-        }
-        // Copy covers the picture and the file as well as the words,
-        // and says which it is offering. With nothing in hand to copy
-        // the entry stays, greyed, the way WhatsApp leaves it.
-        menu = menu.menu_with_icon_and_disabled(
-            if menu_has_media {
+    let forwardable = !message.revoked && message.system.is_none() && sent;
+    let mut entries = vec![MenuEntry::new(
+        Command::Reply,
+        crate::tr!(Reply),
+        ProductIcon::Reply,
+        ReplyToMessage { id: id.clone() },
+    )];
+    // A picture or a file is copied as well as words, and the name says which.
+    if can_copy(message, saved) {
+        entries.push(MenuEntry::new(
+            Command::Copy,
+            if has_media {
                 crate::tr!(Copy)
             } else {
                 crate::tr!(CopyText)
             },
-            Icon::new(IconName::Copy),
-            Box::new(CopyMessage {
+            IconName::Copy,
+            CopyMessage {
                 jid: jid.clone(),
-                id: id.clone().into(),
-            }),
-            !menu_can_copy,
-        );
-        if menu_has_media
-            && let Some(text) = crate::components::media_viewer::caption_text(&message)
-        {
-            menu = menu.menu_with_icon(
-                crate::tr!(CopyCaption),
-                Icon::new(IconName::Copy),
-                Box::new(crate::app::CopyLiteral {
-                    text: text.to_owned().into(),
-                }),
-            );
-        }
-        if crate::app::editing::can_edit_text(&message, wacore::time::now_millis()) {
-            menu = menu.menu_with_icon(
-                crate::tr!(Edit),
-                Icon::from(ProductIcon::Pencil),
-                Box::new(EditMessage {
-                    id: id.clone().into(),
-                }),
-            );
-        }
-        if menu_forwardable {
-            menu = menu.menu_with_icon(
-                crate::tr!(Forward),
-                Icon::from(ProductIcon::Forward),
-                Box::new(crate::app::forward::ForwardMessage {
-                    jid: jid.clone(),
-                    id: id.clone().into(),
-                }),
-            );
-        }
-        if menu_reactions {
-            menu = menu.menu_with_icon(
-                crate::tr!(Reactions),
-                Icon::from(ProductIcon::Smile),
-                Box::new(crate::app::reactors::ShowReactors {
-                    jid: jid.clone(),
-                    id: id.clone().into(),
-                }),
-            );
-        }
-        menu = menu.separator();
-        if !message.revoked
-            && menu_forwardable
-            && !jid.ends_with("@newsletter")
-            && !jid.ends_with("@broadcast")
-        {
-            use crate::app::message_pins::SetPin;
-            use velo_core::MessagePinPeriod;
-
-            let id: gpui::SharedString = id.clone().into();
-            if pinned {
-                menu = menu.menu_with_icon(
-                    crate::tr!(Unpin),
-                    Icon::from(ProductIcon::Pin),
-                    Box::new(SetPin {
-                        jid: jid.clone(),
-                        id,
-                        period: None,
-                    }),
-                );
-            } else {
-                let jid = jid.clone();
-                menu = menu.submenu_with_icon(
-                    Some(Icon::from(ProductIcon::Pin)),
-                    crate::tr!(Pin),
-                    window,
-                    cx,
-                    move |submenu, _, _| {
-                        [
-                            (crate::tr!(PinFor24Hours), MessagePinPeriod::Hours24),
-                            (crate::tr!(PinFor7Days), MessagePinPeriod::Days7),
-                            (crate::tr!(PinFor30Days), MessagePinPeriod::Days30),
-                        ]
-                        .into_iter()
-                        .fold(submenu, |submenu, (label, period)| {
-                            submenu.menu(
-                                label,
-                                Box::new(SetPin {
-                                    jid: jid.clone(),
-                                    id: id.clone(),
-                                    period: Some(period),
-                                }),
-                            )
-                        })
-                    },
-                );
-            }
-        }
-        if menu_forwardable {
-            menu = menu.menu_with_icon(
-                if message.starred {
-                    crate::tr!(Unstar)
-                } else {
-                    crate::tr!(Star)
-                },
-                Icon::new(IconName::Star),
-                Box::new(ToggleStarredMessage {
-                    jid: jid.clone(),
-                    id: id.clone().into(),
-                }),
-            );
-        }
-        if !message.revoked && message.system.is_none() {
-            menu = menu.menu_with_icon(
-                crate::tr!(Select),
-                Icon::from(ProductIcon::SelectBox),
-                Box::new(SelectMessage {
-                    jid: jid.clone(),
-                    id: id.clone().into(),
-                }),
-            );
-        }
-        if menu_download {
-            menu = menu.menu_with_icon(
-                crate::tr!(Download),
-                Icon::from(ProductIcon::Download),
-                Box::new(DownloadMessage {
-                    id: id.clone().into(),
-                }),
-            );
-        }
-        menu = menu.submenu_with_icon(
-            Some(Icon::new(IconName::Bell)),
-            crate::tr!(RemindMe),
-            window,
-            cx,
-            {
-                let jid = jid.clone();
-                let id: gpui::SharedString = id.clone().into();
-                move |submenu, _, _| {
-                    use crate::app::reminders::{RemindMe, RemindWhen};
-                    [
-                        RemindWhen::InFifteenMinutes,
-                        RemindWhen::InAnHour,
-                        RemindWhen::TomorrowMorning,
-                        RemindWhen::TomorrowEvening,
-                    ]
-                    .into_iter()
-                    .fold(submenu, |submenu, when| {
-                        submenu.menu(
-                            when.label(),
-                            Box::new(RemindMe {
-                                jid: jid.clone(),
-                                id: id.clone(),
-                                when,
-                            }),
-                        )
-                    })
-                }
+                id: id.clone(),
             },
-        );
-        // One command per address, naming what it opens: the inline
-        // ranges answer only the pointer, and a menu item is activatable
-        // once the menu is open, which those ranges never are.
-        if !links.is_empty() {
-            menu = menu.separator();
-        }
-        for target in links.iter() {
-            menu = menu
-                .menu_with_icon(
-                    crate::tr!(open_target, target),
-                    Icon::new(IconName::ExternalLink),
-                    Box::new(OpenMessageLink {
-                        url: target.clone(),
-                    }),
-                )
-                .menu_with_icon(
-                    if links.len() == 1 {
-                        crate::tr!(CopyLink).to_owned()
-                    } else {
-                        format!("{} · {target}", crate::tr!(CopyLink))
-                    },
-                    Icon::new(IconName::Copy),
-                    Box::new(crate::app::CopyLiteral {
-                        text: target.clone(),
-                    }),
-                );
-        }
-        // One Delete line: whether "for everyone" is on offer is the
-        // confirmation's question, answered there from the same rules.
-        if menu_delete_for_me || menu_delete_for_everyone {
-            menu = menu.separator().menu_with_icon(
-                crate::tr!(Delete),
-                Icon::from(ProductIcon::Trash).text_color(danger),
-                Box::new(DeleteMessage {
-                    jid: jid.clone(),
-                    id: id.clone().into(),
-                }),
-            );
-        }
-        if menu_failed {
-            menu.separator().menu_with_icon(
-                crate::tr!(SendAgain),
-                Icon::from(ProductIcon::RotateCw),
-                Box::new(RetryMessage {
-                    id: id.clone().into(),
-                }),
-            )
+        ));
+    }
+    if crate::app::editing::can_edit_text(message, now_ms) {
+        entries.push(MenuEntry::new(
+            Command::Edit,
+            crate::tr!(Edit),
+            ProductIcon::Pencil,
+            EditMessage { id: id.clone() },
+        ));
+    }
+    if forwardable {
+        entries.push(MenuEntry::new(
+            Command::Forward,
+            crate::tr!(Forward),
+            ProductIcon::Forward,
+            crate::app::forward::ForwardMessage {
+                jid: jid.clone(),
+                id: id.clone(),
+            },
+        ));
+    }
+    // Our own sent messages, once the server has them: before that there is
+    // nothing to have been delivered. A channel post has no receipts at all.
+    if message.is_from_me && !message.revoked && sent && !channel {
+        entries.push(MenuEntry::new(
+            Command::Info,
+            crate::tr!(MessageInfoTitle),
+            IconName::Info,
+            crate::app::message_info::ShowMessageInfo {
+                jid: jid.clone(),
+                id: id.clone(),
+            },
+        ));
+    }
+    if !selection.is_empty() && !hidden {
+        entries.push(MenuEntry::new(
+            Command::CopySelection,
+            crate::tr!(CopySelection),
+            IconName::Copy,
+            crate::app::CopyLiteral {
+                text: selection.into(),
+            },
+        ));
+    }
+    if has_media && let Some(text) = crate::components::media_viewer::caption_text(message) {
+        entries.push(MenuEntry::new(
+            Command::CopyCaption,
+            crate::tr!(CopyCaption),
+            IconName::Copy,
+            crate::app::CopyLiteral {
+                text: text.to_owned().into(),
+            },
+        ));
+    }
+    // Only while there is a file to fetch: a text message has none, and one
+    // already saved has nothing left to fetch.
+    // Download is offered only while there is a file to fetch: a text message
+    // has none, and one already saved has nothing left to fetch. A document
+    // keeps it, because saving that one again is a wish of its own.
+    let document = has_media
+        && message
+            .media
+            .as_ref()
+            .is_some_and(|media| media.media_type == velo_core::MediaType::Document);
+    if has_media && (!saved || document) {
+        entries.push(MenuEntry::new(
+            Command::Download,
+            if document && crate::platform::download::SUPPORTS_SAVED_FILE_ACTIONS {
+                crate::tr!(DownloadToFolder)
+            } else {
+                crate::tr!(Download)
+            },
+            ProductIcon::Download,
+            DownloadMessage { id: id.clone() },
+        ));
+    }
+    if document {
+        entries.extend(files::commands(&id, saved));
+    }
+    // A channel says how many reacted and not who.
+    if !message.reactions.is_empty() && !channel {
+        entries.push(MenuEntry::new(
+            Command::Reactions,
+            crate::tr!(Reactions),
+            ProductIcon::Smile,
+            crate::app::reactors::ShowReactors {
+                jid: jid.clone(),
+                id: id.clone(),
+            },
+        ));
+    }
+    if forwardable {
+        entries.push(MenuEntry::new(
+            Command::Star,
+            if message.starred {
+                crate::tr!(Unstar)
+            } else {
+                crate::tr!(Star)
+            },
+            IconName::Star,
+            ToggleStarredMessage {
+                jid: jid.clone(),
+                id: id.clone(),
+            },
+        ));
+    }
+    if forwardable && !channel && !jid.ends_with("@broadcast") {
+        use crate::app::message_pins::SetPin;
+        use velo_core::MessagePinPeriod;
+
+        let set = |period| SetPin {
+            jid: jid.clone(),
+            id: id.clone(),
+            period,
+        };
+        entries.push(if pinned {
+            MenuEntry::new(Command::Pin, crate::tr!(Unpin), ProductIcon::Pin, set(None))
         } else {
-            menu
-        }
-    })
+            MenuEntry::choices(
+                Command::Pin,
+                crate::tr!(Pin),
+                ProductIcon::Pin,
+                [
+                    (crate::tr!(PinFor24Hours), MessagePinPeriod::Hours24),
+                    (crate::tr!(PinFor7Days), MessagePinPeriod::Days7),
+                    (crate::tr!(PinFor30Days), MessagePinPeriod::Days30),
+                ]
+                .map(|(label, period)| (label, set(Some(period)))),
+            )
+        });
+    }
+    {
+        use crate::app::reminders::{RemindMe, RemindWhen};
+        entries.push(MenuEntry::choices(
+            Command::RemindMe,
+            crate::tr!(RemindMe),
+            IconName::Bell,
+            [
+                RemindWhen::InFifteenMinutes,
+                RemindWhen::InAnHour,
+                RemindWhen::TomorrowMorning,
+                RemindWhen::TomorrowEvening,
+            ]
+            .map(|when| {
+                (
+                    when.label(),
+                    RemindMe {
+                        jid: jid.clone(),
+                        id: id.clone(),
+                        when,
+                    },
+                )
+            }),
+        ));
+    }
+    if !message.revoked && message.system.is_none() {
+        entries.push(MenuEntry::new(
+            Command::Select,
+            crate::tr!(Select),
+            ProductIcon::SelectBox,
+            SelectMessage {
+                jid: jid.clone(),
+                id: id.clone(),
+            },
+        ));
+    }
+    // One command per address, naming what it opens: the links in the text
+    // answer only the pointer, and an entry here can be reached by keyboard.
+    for target in links {
+        entries.push(MenuEntry::new(
+            Command::OpenLink,
+            crate::tr!(open_target, target),
+            IconName::ExternalLink,
+            OpenMessageLink {
+                url: target.clone(),
+            },
+        ));
+        entries.push(MenuEntry::new(
+            Command::CopyLink,
+            if links.len() == 1 {
+                crate::tr!(CopyLink).to_owned()
+            } else {
+                format!("{} · {target}", crate::tr!(CopyLink))
+            },
+            IconName::Copy,
+            crate::app::CopyLiteral {
+                text: target.clone(),
+            },
+        ));
+    }
+    if message.resend().is_some() {
+        entries.push(MenuEntry::new(
+            Command::SendAgain,
+            crate::tr!(SendAgain),
+            ProductIcon::RotateCw,
+            RetryMessage { id: id.clone() },
+        ));
+    }
+    // One Delete: whether "for everyone" is on offer is the confirmation's
+    // question, answered there from the same rules.
+    if can_delete_sent(message, false, now_ms) || can_delete_sent(message, true, now_ms) {
+        entries.push(MenuEntry::new(
+            Command::Delete,
+            crate::tr!(Delete),
+            ProductIcon::Trash,
+            DeleteMessage {
+                jid: jid.clone(),
+                id,
+            },
+        ));
+    }
+    entries
 }
 
 /// Whether a message is drawn straight on the conversation, its time in a small
@@ -1486,6 +1619,123 @@ fn render_meta(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn quick(message: &ChatMessage, saved: bool) -> Vec<Command> {
+        sorted(message, "peer@example.invalid", saved).0
+    }
+
+    /// The commands of the icon row, then those of the list.
+    fn sorted(message: &ChatMessage, jid: &str, saved: bool) -> (Vec<Command>, Vec<Command>) {
+        let jid = SharedString::from(jid.to_owned());
+        let entries = message_commands(message, &jid, &[], saved, false, String::new());
+        let mut all: Vec<Command> = entries.iter().map(|entry| entry.command).collect();
+        let sorted = crate::app::message_menu::Sorted::new(entries);
+        let quick = sorted.commands(sorted.quick());
+        let list = sorted.commands(sorted.list());
+        let delete = sorted.commands(sorted.delete());
+        assert!(delete.iter().all(|command| *command == Command::Delete));
+        let mut shown = [quick.clone(), list.clone(), delete].concat();
+        all.sort();
+        shown.sort();
+        assert_eq!(all, shown, "every command is shown exactly once");
+        (quick, list)
+    }
+
+    fn sent(text: &str) -> ChatMessage {
+        let mut message = ChatMessage::new_outgoing("own".into(), text.into());
+        message.status = velo_core::MessageStatus::Sent;
+        message
+    }
+
+    fn received(text: &str) -> ChatMessage {
+        ChatMessage::new_incoming("theirs".into(), "peer@example.invalid".into(), text.into())
+    }
+
+    #[test]
+    fn the_icon_row_offers_what_suits_the_message() {
+        use Command::*;
+
+        assert_eq!(
+            sorted(&received("hello"), "peer@example.invalid", false),
+            (
+                vec![Reply, Copy, Forward, Star],
+                vec![Pin, RemindMe, Select]
+            )
+        );
+        assert_eq!(
+            sorted(&sent("hello"), "peer@example.invalid", false),
+            (
+                vec![Reply, Copy, Edit, Forward],
+                vec![Info, Star, Pin, RemindMe, Select]
+            )
+        );
+        let mut old = sent("hello");
+        old.timestamp -= chrono::TimeDelta::hours(1);
+        assert_eq!(quick(&old, false), [Reply, Copy, Forward, Star]);
+    }
+
+    #[test]
+    fn a_photo_with_words_keeps_its_own_commands_in_the_list() {
+        use Command::*;
+
+        let mut photo = sent("The hanging");
+        let mut media =
+            velo_core::MediaContent::image(Arc::new(vec![1]), "image/jpeg".into(), false);
+        media.caption = Some("The hanging".into());
+        photo.media = Some(media);
+        photo.is_text = false;
+        photo.reactions.insert("❤️".into(), vec!["a".into()]);
+        assert_eq!(
+            sorted(&photo, "peer@example.invalid", false),
+            (
+                vec![Reply, Copy, Forward, Star],
+                vec![
+                    Info,
+                    CopyCaption,
+                    Download,
+                    Reactions,
+                    Pin,
+                    RemindMe,
+                    Select
+                ]
+            )
+        );
+    }
+
+    #[test]
+    fn the_next_useful_command_takes_an_empty_place() {
+        use Command::*;
+
+        let mut sticker = received("");
+        let mut media = velo_core::MediaContent::sticker(
+            Arc::new(Vec::new()),
+            "image/webp".into(),
+            false,
+            false,
+        );
+        media.downloadable = None;
+        sticker.media = Some(media);
+        sticker.is_text = false;
+        assert_eq!(quick(&sticker, false), [Reply, Forward, Star, Download]);
+
+        let mut failed = sent("hello");
+        failed.status = velo_core::MessageStatus::Failed;
+        assert_eq!(quick(&failed, false), [Reply, Copy, SendAgain, Select]);
+
+        let mut deleted = received("");
+        deleted.revoked = true;
+        assert_eq!(
+            sorted(&deleted, "peer@example.invalid", false),
+            (vec![Reply], vec![RemindMe])
+        );
+    }
+
+    #[test]
+    fn a_channel_post_has_no_pin() {
+        let (_, list) = sorted(&received("news"), "news@newsletter", false);
+        assert_eq!(list, [Command::RemindMe, Command::Select]);
+    }
+
     use crate::theme::metrics::Density;
 
     #[test]

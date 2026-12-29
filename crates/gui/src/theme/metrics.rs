@@ -408,6 +408,9 @@ tokens! {
     filter_chip_height = dense(26.0);
     /// A quiet icon button in a header or toolbar.
     icon_button = dense(34.0);
+    /// One of the two icons beside the message under the pointer, lower than
+    /// a message of one line.
+    hover_target = dense(26.0);
     /// A destination in the side rail: roomier than a header icon, since
     /// the rail is how every screen is reached.
     rail_target = dense(44.0);
@@ -473,6 +476,24 @@ tokens! {
     reaction_avatar = scaled(18.0);
     /// A sticker needs a little more than an emoji to be told apart.
     reaction_sticker = scaled(24.0);
+
+    // ---- message menu -------------------------------------------------
+
+    /// The reaction pill, the list and Delete share one width and rounding.
+    menu_width = scaled(208.0);
+    menu_radius = scaled(18.0);
+    /// The row of icons at the top of the list, and the round mark on one.
+    menu_quick_height = dense(38.0);
+    menu_quick_mark = dense(30.0);
+    menu_quick_icon = scaled(16.0);
+    /// The short line between two of those icons.
+    menu_quick_divider = dense(16.0);
+    menu_row_height = dense(28.0);
+    menu_row_radius = scaled(9.0);
+    menu_row_icon = scaled(15.0);
+    /// One emoji of the reaction pill.
+    menu_reaction = dense(27.0);
+
     /// How far beyond the viewport the timeline keeps rows laid out.
     ///
     /// About a screen either way, which is a claim about the rows rather than
@@ -596,6 +617,21 @@ tokens! {
     media_min_height = scaled(104.0);
     /// Between a photo or video and the edge of its bubble, on every side.
     media_inset = dense(4.0);
+
+    /// A file drawn as a tile: alone, and as one of the two columns of a block.
+    file_tile_width = scaled(240.0);
+    file_column_width = scaled(200.0);
+    /// The page on a tile, and its width where the name stands beside it.
+    file_page_height = scaled(112.0);
+    file_page_beside = scaled(150.0);
+    /// Between the tiles of a block, and their corners there.
+    file_tile_gap = scaled(3.0);
+    file_tile_joint = scaled(7.0);
+    /// A file's type in letters, where it has no page to show.
+    text_file_type = scaled(21.0);
+    /// The control on a page, and the ring of a transfer.
+    file_control = scaled(36.0);
+    file_ring = scaled(52.0);
 
     /// A sticker's square canvas, compact like WhatsApp Web rather than
     /// matching full-size photo/GIF bubbles.

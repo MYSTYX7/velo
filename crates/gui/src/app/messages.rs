@@ -42,8 +42,8 @@ pub enum TimelineItem {
         /// Whether this message ends that run, which in a group is where the
         /// sender's picture goes.
         ends_run: bool,
-        /// Every photo this row draws, itself first, when several that were
-        /// sent together share it. Empty for a row that is one message.
+        /// Every photo or file this row draws, itself first, when several that
+        /// were sent together share it. Empty for a row that is one message.
         album: Arc<[usize]>,
         /// Whether its bubble meets the one above it or below it in the run.
         /// A sticker or an emoji without a bubble is in the run and meets
@@ -144,8 +144,8 @@ pub struct BubbleIds {
     /// Shared selection identity, built with the row cache rather than on each
     /// bubble repaint.
     pub selection_key: Arc<str>,
-    /// The three controls in the action bar beside it, which is built on
-    /// every frame whether or not the pointer is over the row: it is
+    /// The controls beside it. On a phone they are a bar with all three, built
+    /// on every frame whether or not the pointer is over the row: it is
     /// `invisible()` until a hover reveals it, not absent.
     pub react: SharedString,
     pub reply: SharedString,
@@ -306,6 +306,21 @@ impl MessageListCache {
             && self.unread.as_ref() == unread
     }
 
+    /// Which line of its block of files the message at `position` is on.
+    pub fn file_line(&self, row: usize, position: usize) -> usize {
+        let is_page = self
+            .messages
+            .get(position)
+            .and_then(|message| message.media.as_ref())
+            .is_some_and(crate::components::message_bubble::files::is_page);
+        match self.items.get(row) {
+            Some(TimelineItem::Message { album, .. }) if is_page => {
+                album.iter().position(|ix| *ix == position).unwrap_or(0) / 2
+            }
+            _ => 0,
+        }
+    }
+
     /// The list row of the unread divider, when this opening has one.
     pub fn unread_divider_row(&self) -> Option<usize> {
         self.items
@@ -383,7 +398,8 @@ fn build_items(
             && let Some(TimelineItem::Message {
                 ix: first, album, ..
             }) = items.last_mut()
-            && joins_album(&messages[*first], message)
+            && (joins_album(&messages[*first], message)
+                || joins_files(&messages[*first], album.len(), previous, message))
         {
             let mut photos = if album.is_empty() {
                 vec![*first]
@@ -512,6 +528,46 @@ fn joins_album(first: &ChatMessage, message: &ChatMessage) -> bool {
         && message.content.is_empty()
 }
 
+/// How many files one block holds. A row is laid out as a whole, so a chat of
+/// nothing but files must not become a single row.
+const FILES_IN_A_BLOCK: usize = 10;
+
+/// How far apart two files may arrive and still be read as sent together.
+const FILES_TOGETHER: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
+
+/// Whether `message` is drawn in the block of files `first` starts, which holds
+/// `held` messages already (none is a block of one) and ends in `previous`.
+///
+/// WhatsApp has no album for files, so what makes a block is one person
+/// sending them close together with nothing in between.
+fn joins_files(
+    first: &ChatMessage,
+    held: usize,
+    previous: Option<&ChatMessage>,
+    message: &ChatMessage,
+) -> bool {
+    held < FILES_IN_A_BLOCK
+        && is_plain_file(first)
+        && is_plain_file(message)
+        && previous.is_some_and(|previous| {
+            (message.timestamp - previous.timestamp).abs() <= FILES_TOGETHER
+        })
+}
+
+/// A file with nothing of its own to say beside it.
+fn is_plain_file(message: &ChatMessage) -> bool {
+    !message.revoked
+        && !message.is_failed()
+        && message.quoted.is_none()
+        && message.business.is_none()
+        && message.system.is_none()
+        && message.content.is_empty()
+        && message
+            .media
+            .as_ref()
+            .is_some_and(crate::components::message_bubble::files::is_page)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,6 +620,7 @@ mod tests {
                         quoted_sender_is_self: false,
                         starts_run: true,
                         picture_place: None,
+                        in_sight: Default::default(),
                         meets_above: false,
                         meets_below: false,
                         video_poster: None,
@@ -571,6 +628,7 @@ mod tests {
                         card_image: None,
                         link_picture: None,
                         album: None,
+                        files: Vec::new(),
                         audio: None,
                         playback_speed: 1.0,
                         is_downloading: false,
@@ -581,6 +639,7 @@ mod tests {
                         reaction_picker_query: String::new(),
                         reaction_picker_search: None,
                         reaction_picker_stickers: None,
+                        posting_blocked: None,
                         pinned: false,
                         selecting: false,
                         selected: false,
@@ -623,6 +682,77 @@ mod tests {
             album_id: album.into(),
         });
         msg
+    }
+
+    /// A file with nothing beside it, `minute` minutes into the day.
+    fn file(id: &str, minute: i64) -> ChatMessage {
+        let mut msg = message("a", false, at(3, 9) + chrono::Duration::minutes(minute));
+        msg.id = id.into();
+        msg.content.clear();
+        msg.media = Some(velo_core::MediaContent::document(
+            "application/pdf".into(),
+            Some(format!("{id}.pdf")),
+        ));
+        msg
+    }
+
+    fn files(count: usize) -> Vec<ChatMessage> {
+        (0..count)
+            .map(|n| file(&format!("F{n}"), n as i64))
+            .collect()
+    }
+
+    #[test]
+    fn files_sent_close_together_share_a_row() {
+        for count in [2, 3, 4, 7] {
+            assert_eq!(rows(&files(count)), vec![(0..count).collect::<Vec<_>>()]);
+        }
+        assert_eq!(rows(&files(1)), vec![vec![0]]);
+        // A row is laid out whole, so there is an end to a block.
+        let long = rows(&files(FILES_IN_A_BLOCK + 3));
+        assert_eq!(long.len(), 2);
+        assert_eq!(long[0].len(), FILES_IN_A_BLOCK);
+        assert_eq!(long[1].len(), 3);
+    }
+
+    #[test]
+    fn a_file_with_something_of_its_own_to_say_stands_alone() {
+        type Change = fn(&mut ChatMessage);
+        let changes: [Change; 6] = [
+            |m| m.content = "the last one".into(),
+            |m| {
+                m.quoted = Some(velo_core::QuotedMessage {
+                    message_id: "Q".into(),
+                    sender: "a".into(),
+                    sender_name: "a".into(),
+                    preview: "which?".into(),
+                    kind: None,
+                })
+            },
+            |m| m.revoked = true,
+            |m| m.is_from_me = true,
+            |m| m.timestamp += FILES_TOGETHER * 2,
+            |m| {
+                m.media = Some(velo_core::MediaContent::document(
+                    "audio/mpeg".into(),
+                    Some("song.mp3".into()),
+                ))
+            },
+        ];
+        for (n, change) in changes.into_iter().enumerate() {
+            let mut messages = files(3);
+            messages.truncate(2);
+            change(&mut messages[1]);
+            assert_eq!(rows(&messages), vec![vec![0], vec![1]], "{n}");
+        }
+        // Someone else's words end a block, and the next files begin another.
+        let mut messages = files(5);
+        messages[2] = message("b", false, messages[2].timestamp);
+        assert_eq!(rows(&messages), vec![vec![0, 1], vec![2], vec![3, 4]]);
+        // A photo is no file.
+        let mut mixed = files(2);
+        mixed[1] = photo("P", "SET", 1);
+        assert_eq!(rows(&mixed), vec![vec![0], vec![1]]);
     }
 
     /// An album's header and `count` photos.

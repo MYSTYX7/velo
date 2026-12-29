@@ -481,6 +481,10 @@ pub enum DaemonMessage {
         snapshot: Box<StateSnapshot>,
     },
     /// Device work answered only to the front end that requested it.
+    Wrapped {
+        id: RequestId,
+        result: Result<Box<velo_core::Wrapped>, String>,
+    },
     CallHistory {
         id: RequestId,
         result: Result<Vec<velo_core::CallHistoryEntry>, String>,
@@ -982,6 +986,9 @@ pub struct SendMedia {
     /// media; a document carries it as its caption.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption: Option<String>,
+    /// Whom that line tags, as [`SendText::mentions`].
+    #[serde(default, skip_serializing_if = "velo_core::OutgoingMentions::is_empty")]
+    pub mentions: velo_core::OutgoingMentions,
     /// The id to give the message until the server assigns a real one, as
     /// [`SendText::local_id`].
     ///
@@ -1462,6 +1469,10 @@ pub enum ClientRequest {
     },
     Call(CallAction),
     CallDevices(Box<CallDeviceAction>),
+    LoadWrapped {
+        year: i32,
+        hidden: Vec<String>,
+    },
     LoadCallHistory {
         refresh: bool,
     },
@@ -2742,6 +2753,7 @@ mod tests {
                     mime_type: "image/jpeg".into(),
                     file_name: "praia.jpg".into(),
                     caption: Some("olha isso".into()),
+                    mentions: Default::default(),
                     local_id: Some("local-1".into()),
                     quoted: None,
                 })),
@@ -2754,11 +2766,15 @@ mod tests {
                     kind: OutgoingMedia::Document,
                     mime_type: "application/pdf".into(),
                     file_name: "nota.pdf".into(),
-                    caption: None,
+                    caption: Some("@559900000002".into()),
+                    mentions: velo_core::OutgoingMentions {
+                        members: vec!["559900000002@s.whatsapp.net".into()],
+                        everyone: false,
+                    },
                     local_id: None,
                     quoted: None,
                 })),
-                r#"{"request":"send_media","jid":"559900000001@s.whatsapp.net","upload":"u-local-2","kind":"document","mime_type":"application/pdf","file_name":"nota.pdf","local_id":null}"#.to_string(),
+                r#"{"request":"send_media","jid":"559900000001@s.whatsapp.net","upload":"u-local-2","kind":"document","mime_type":"application/pdf","file_name":"nota.pdf","caption":"@559900000002","mentions":{"members":["559900000002@s.whatsapp.net"],"everyone":false},"local_id":null}"#.to_string(),
             ),
             (
                 ClientRequest::SendReaction(Box::new(SendReaction {

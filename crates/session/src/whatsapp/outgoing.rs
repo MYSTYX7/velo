@@ -64,6 +64,8 @@ pub struct OutgoingFile {
     pub file_name: String,
     /// The line typed beside it, if any.
     pub caption: Option<String>,
+    /// Whom that line tags.
+    pub mentions: velo_core::OutgoingMentions,
 }
 
 impl OutgoingFile {
@@ -257,6 +259,7 @@ pub(super) fn prepare_reaction_sticker(data: Vec<u8>) -> Result<(Shape, Outgoing
         mime_type: "image/webp".into(),
         file_name: "sticker.webp".into(),
         caption: None,
+        mentions: Default::default(),
     };
     match ready {
         Some(shape) => Ok((shape, file)),
@@ -850,7 +853,14 @@ pub(super) fn message(
     upload: Uploaded,
     quoted: Option<&QuotedMessage>,
 ) -> wa::Message {
-    let context = quoted.map(quote_context);
+    let mut context = quoted.map(quote_context);
+    if !file.mentions.is_empty() {
+        let context = context.get_or_insert_default();
+        context.mentioned_jid.clone_from(&file.mentions.members);
+        if file.mentions.everyone {
+            context.non_jid_mentions = Some(1);
+        }
+    }
     let url = Some(upload.url);
     let direct_path = Some(upload.direct_path);
     let media_key = Some(upload.media_key);
@@ -982,6 +992,62 @@ mod tests {
             mime_type: "image/png".to_string(),
             file_name: "praia.png".to_string(),
             caption: None,
+            mentions: Default::default(),
+        }
+    }
+
+    /// What the CDN answers.
+    fn uploaded() -> Uploaded {
+        Uploaded {
+            url: "https://mmg.whatsapp.net/v/t62/upload".to_string(),
+            direct_path: "/v/t62/direct".to_string(),
+            media_key: vec![1; 32],
+            file_sha256: vec![3; 32],
+            file_enc_sha256: vec![2; 32],
+            file_length: 4242,
+            media_key_timestamp: 1_700_000_000,
+            streaming_sidecar: Some(vec![9, 9]),
+        }
+    }
+
+    /// A tag in the line under a file tags as one in a text does, beside the
+    /// message it answers.
+    #[test]
+    fn a_caption_tags_the_people_it_names() {
+        for kind in [
+            OutgoingMedia::Image,
+            OutgoingMedia::Video,
+            OutgoingMedia::Document,
+        ] {
+            let mut file = file(kind, Vec::new());
+            file.caption = Some("@559900000002 look".to_string());
+            let context = |file: &OutgoingFile| {
+                let message = message(file, Shape::default(), uploaded(), None);
+                match kind {
+                    OutgoingMedia::Image => message
+                        .image_message
+                        .as_option()
+                        .and_then(|media| media.context_info.as_option().cloned()),
+                    OutgoingMedia::Video => message
+                        .video_message
+                        .as_option()
+                        .and_then(|media| media.context_info.as_option().cloned()),
+                    _ => message
+                        .document_message
+                        .as_option()
+                        .and_then(|media| media.context_info.as_option().cloned()),
+                }
+            };
+            assert!(context(&file).is_none(), "nobody is tagged in {kind:?}");
+            file.mentions.members = vec!["559900000002@s.whatsapp.net".to_string()];
+            let told = context(&file).expect("a tag travels in the context");
+            assert_eq!(told.mentioned_jid, ["559900000002@s.whatsapp.net"]);
+            assert_eq!(told.non_jid_mentions, None);
+            file.mentions = velo_core::OutgoingMentions {
+                members: Vec::new(),
+                everyone: true,
+            };
+            assert_eq!(context(&file).unwrap().non_jid_mentions, Some(1));
         }
     }
 
@@ -1494,16 +1560,7 @@ mod tests {
     /// cannot be downloaded.
     #[test]
     fn every_kind_carries_what_it_takes_to_fetch_the_file() {
-        let upload = Uploaded {
-            url: "https://mmg.whatsapp.net/v/t62/upload".to_string(),
-            direct_path: "/v/t62/direct".to_string(),
-            media_key: vec![1; 32],
-            file_sha256: vec![3; 32],
-            file_enc_sha256: vec![2; 32],
-            file_length: 4242,
-            media_key_timestamp: 1_700_000_000,
-            streaming_sidecar: Some(vec![9, 9]),
-        };
+        let upload = uploaded();
 
         let image = message(
             &file(OutgoingMedia::Image, Vec::new()),
