@@ -114,7 +114,7 @@ article p, .downloads h2 + p { margin-top: .75rem; }
 .metric { display: flex; justify-content: space-between; margin-top: 1.25rem; font-variant-numeric: tabular-nums; }
 .track { margin-top: .45rem; height: .68rem; border-radius: 2rem; background: #406558; }
 .track:not(.new) { background: #b9d1c6; }
-.new::after { content:""; display: block; height: 100%; width: 6.8%; background: #59e999; border-radius: inherit; }
+.new::after { content:""; display: block; height: 100%; width: 31.3%; background: #59e999; border-radius: inherit; }
 .downloads { background: var(--mint); }
 .platforms article { background: var(--paper); padding: clamp(1.2rem, 2vw, 1.9rem); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; }
 .platforms p { margin: .3rem 0 1.2rem; }
