@@ -24,7 +24,18 @@ use crate::names::NameBook;
 /// had. Subjects share a lane by hash, so two busy chats can queue behind
 /// each other — which costs latency, where the alternative costs order.
 const EVENT_LANES: usize = 8;
-const LANE_CAPACITY: usize = 64;
+/// Room for a burst of group, call and session events in one lane.
+///
+/// The first connection after pairing replays every group change the phone has
+/// not seen acknowledged. Running out of room here restarts the session, and
+/// the next connection brings the same burst, so the room has to be larger
+/// than any burst an account can bring. A lane allocates only what it holds.
+pub(super) const LANE_CAPACITY: usize = 4096;
+/// Where messages, acks and receipts stop being queued. The store keeps those
+/// and a later pass brings them back, so a slow lane sheds them early.
+const RECOVERABLE_CAPACITY: usize = 64;
+/// How long a full lane may take to make room before the session restarts.
+const ADMISSION_PATIENCE: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Events about one subject, handled in the order they arrived.
 ///
@@ -106,9 +117,11 @@ impl EventLanes {
         for event in split_by_subject(&event) {
             let lane = lane_for(client, names, &event).await;
             if recoverable(&event) {
-                if self.lanes[lane]
-                    .try_send((Arc::clone(&event), epoch))
-                    .is_err()
+                let queued = LANE_CAPACITY - self.lanes[lane].capacity();
+                if queued >= RECOVERABLE_CAPACITY
+                    || self.lanes[lane]
+                        .try_send((Arc::clone(&event), epoch))
+                        .is_err()
                 {
                     outcome.dropped_recoverable = true;
                     if let Event::Messages(batch) = &*event {
@@ -135,7 +148,7 @@ impl EventLanes {
                 // unrelated lane, including connection and call control.
                 let admission = crate::exec::with_timeout(
                     self.lanes[lane].send((event, epoch)),
-                    std::time::Duration::from_millis(25),
+                    ADMISSION_PATIENCE,
                 )
                 .await;
                 if !matches!(admission, Some(Ok(()))) {
