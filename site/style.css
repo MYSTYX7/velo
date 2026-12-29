@@ -116,7 +116,8 @@ article p, .downloads h2 + p { margin-top: .75rem; }
 .track:not(.new) { background: #b9d1c6; }
 .new::after { content:""; display: block; height: 100%; width: 31.3%; background: #59e999; border-radius: inherit; }
 .fresh::after { width: 22.3%; }
-.metric strong { white-space: nowrap; margin-left: 1rem; }
+.metric { gap: 1rem; }
+.metric strong { flex: none; white-space: nowrap; }
 .downloads { background: var(--mint); }
 .platforms article { background: var(--paper); padding: clamp(1.2rem, 2vw, 1.9rem); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; }
 .platforms p { margin: .3rem 0 1.2rem; }
