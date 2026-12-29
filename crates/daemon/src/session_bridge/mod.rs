@@ -44,6 +44,8 @@ pub use action::{
     AccountDisposition, AccountExit, Action, CommandOutcome, Commands, Outbox, SessionCommand,
 };
 pub(crate) use externalize::externalize_media;
+#[cfg(any(windows, test))]
+pub(crate) use externalize::externalize_messages;
 pub(crate) use wire_events::{connection_status_of, translate_wire_frame};
 
 use act::MAX_IN_FLIGHT;

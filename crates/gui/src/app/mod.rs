@@ -1876,6 +1876,24 @@ impl WhatsAppApp {
                     // Its chat was clicked while this window shows another
                     // account. Asked for rather than done, because leaving
                     // may end a call.
+                    FromDaemon::NotifyElsewhere {
+                        account,
+                        jid,
+                        title,
+                        message,
+                    } => {
+                        #[cfg(windows)]
+                        let told = entity.update(cx, |app, cx| {
+                            app.notify_elsewhere(account, &jid, title, *message, cx);
+                        });
+                        // Only a daemon on Windows sends one.
+                        #[cfg(not(windows))]
+                        let told = {
+                            let _ = (account, jid, title, message);
+                            Ok(())
+                        };
+                        told
+                    }
                     FromDaemon::FocusAccount(account) => entity.update(cx, |app, cx| {
                         app.in_account_window(cx, move |app, window, cx| {
                             app.focus_account(account, window, cx);
@@ -5701,6 +5719,11 @@ impl WhatsAppApp {
         cx: &mut Context<Self>,
     ) {
         if self.open_call_notification(tag, cx) {
+            return;
+        }
+        #[cfg(windows)]
+        if let Some(place) = self.place_elsewhere(tag) {
+            self.open_elsewhere(&place, window, cx);
             return;
         }
         self.latest_notification_tag = Some(tag.to_string());
