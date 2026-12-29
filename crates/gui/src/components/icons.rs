@@ -39,6 +39,10 @@ pub enum ProductIcon {
     Sticker,
     Trash,
     Volume,
+    VolumeOff,
+    /// Full screen, and out of it again.
+    Maximize,
+    Minimize,
     Shield,
     Key,
     Lock,
@@ -89,7 +93,7 @@ pub enum ProductIcon {
 
 impl ProductIcon {
     /// Every icon, so a test can prove each one actually loads.
-    pub const ALL: [Self; 58] = [
+    pub const ALL: [Self; 61] = [
         Self::Phone,
         Self::PhoneOff,
         Self::Video,
@@ -114,6 +118,9 @@ impl ProductIcon {
         Self::Sticker,
         Self::Trash,
         Self::Volume,
+        Self::VolumeOff,
+        Self::Maximize,
+        Self::Minimize,
         Self::Shield,
         Self::Key,
         Self::Lock,
@@ -177,6 +184,9 @@ impl ProductIcon {
             Self::Sticker => "icons/sticker.svg",
             Self::Trash => "icons/trash.svg",
             Self::Volume => "icons/volume.svg",
+            Self::VolumeOff => "icons/volume-off.svg",
+            Self::Maximize => "icons/maximize.svg",
+            Self::Minimize => "icons/minimize.svg",
             Self::Shield => "icons/shield.svg",
             Self::Key => "icons/key.svg",
             Self::Lock => "icons/lock.svg",

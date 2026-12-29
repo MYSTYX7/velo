@@ -69,6 +69,7 @@ web-sys = { version = "0.3.106", features = [
     "AudioNode",
     "AudioParam",
     "AudioScheduledSourceNode",
+    "GainNode",
     # Capture, and the browser's own Opus encoder standing in for libopus.
     # ScriptProcessorNode rather than AudioWorklet: a worklet is loaded from a
     # JavaScript module file, and the one hand-written JS file in this tree is

@@ -9,7 +9,12 @@ use super::*;
 impl WhatsAppApp {
     /// Move the open conversation by one viewport and let normal paging fetch
     /// older rows when the movement reaches the loaded history's start.
-    pub fn page_chat_history(&mut self, forward: bool, window: &Window, cx: &mut Context<Self>) {
+    pub fn page_chat_history(
+        &mut self,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(selected_chat) = self.selected_chat.as_deref() else {
             return;
         };
@@ -19,9 +24,12 @@ impl WhatsAppApp {
             return;
         }
         let distance = crate::platform::keyboard::page_scroll_distance(window);
-        self.message_list
-            .scroll_by(if forward { distance } else { -distance });
-        cx.notify();
+        let distance = if forward { distance } else { -distance };
+        let drawn_by = self
+            .body
+            .as_ref()
+            .map_or(cx.entity_id(), |body| body.entity_id());
+        crate::glide::page(&self.message_list, distance, drawn_by, window, cx);
     }
 
     /// Move focus to the conversation search field.
@@ -82,7 +90,7 @@ impl WhatsAppApp {
 
     /// Open a picture full screen.
     ///
-    /// Silently does nothing for anything that is not a downloaded picture:
+    /// A video plays there at once. Silently does nothing for anything else:
     /// the bubble decides what is tappable, and this is the backstop for a
     /// row that changed under the click.
     pub fn open_media_viewer(
@@ -102,8 +110,12 @@ impl WhatsAppApp {
         };
         self.viewer.update(cx, |state, cx| state.open(viewer, cx));
         // A photo and a voice note both want the speakers; opening one stops
-        // the other rather than talking over it.
-        self.stop_user_media();
+        // the other rather than talking over it. A video opens by playing,
+        // which does the same, and pressed again while it plays it plays on.
+        self.sync_viewer_video(cx);
+        if self.viewer_video_props().is_none() {
+            self.stop_user_media();
+        }
         self.fetch_viewer_picture(cx);
         // The arrow keys follow in `sync_overlay_focus`, on this same frame —
         // and, unlike focusing here, they are handed back when the viewer
@@ -115,6 +127,7 @@ impl WhatsAppApp {
     pub fn close_media_viewer(&mut self, cx: &mut Context<Self>) -> bool {
         let closed = self.viewer.update(cx, |state, cx| state.close(cx));
         if closed {
+            self.sync_viewer_video(cx);
             cx.notify();
         }
         closed
@@ -131,6 +144,7 @@ impl WhatsAppApp {
         let messages = self.find_chat(&jid).map(|chat| chat.messages.as_slice());
         self.viewer
             .update(cx, |state, cx| state.step(forward, messages, cx));
+        self.sync_viewer_video(cx);
         self.fetch_viewer_picture(cx);
         cx.notify();
     }

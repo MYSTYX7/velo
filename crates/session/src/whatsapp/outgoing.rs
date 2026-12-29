@@ -350,7 +350,7 @@ fn inline_photo_is_compatible(shape: &Shape, mime_type: &str) -> bool {
 }
 
 fn prepare_video_for_send(mut file: OutgoingFile) -> Result<(Shape, OutgoingFile), String> {
-    let shape = match compatible_mp4_shape(&file.data) {
+    let mut shape = match compatible_mp4_shape(&file.data) {
         Some(shape) => shape,
         None => {
             let extension = video_source_extension(&file.data).ok_or_else(|| {
@@ -363,9 +363,31 @@ fn prepare_video_for_send(mut file: OutgoingFile) -> Result<(Shape, OutgoingFile
             })?
         }
     };
+    with_first_picture(&mut shape, &file.data);
     file.mime_type = "video/mp4".to_string();
     file.file_name = file_name_with_extension(&file.file_name, "mp4");
     Ok((shape, file))
+}
+
+/// What a chat shows of a video before anybody plays it. One that cannot be
+/// read is sent without, as before.
+fn with_first_picture(shape: &mut Shape, data: &[u8]) {
+    let picture = match velo_video::first_picture(data) {
+        Ok(picture) => picture,
+        Err(error) => {
+            debug!("that video is sent without a picture: {error}");
+            return;
+        }
+    };
+    // The track says how its sensor saw it, and the picture is upright.
+    if let (Some(width), Some(height)) = (shape.width, shape.height)
+        && (width > height) != (picture.width > picture.height)
+        && picture.width != picture.height
+    {
+        (shape.width, shape.height) = (Some(height), Some(width));
+    }
+    shape.thumbnail = image::RgbImage::from_raw(picture.width, picture.height, picture.rgb)
+        .and_then(|picture| jpeg_thumbnail(&picture.into()));
 }
 
 fn file_name_with_extension(name: &str, extension: &str) -> String {
@@ -712,9 +734,8 @@ fn moving(data: &[u8]) -> Shape {
         // where the last frame is: the field is what the other side prints
         // under the poster frame.
         duration_secs: Some(track.duration().as_secs_f64().ceil() as u32),
-        // No poster frame. Extracting one means decoding H.264 inside the
-        // process holding the account, which is a decoder this crate does not
-        // have and a page has only asynchronously.
+        // Read only for a video that is really sent: see
+        // [`with_first_picture`].
         thumbnail: None,
     }
 }
@@ -1058,6 +1079,38 @@ mod tests {
         assert_eq!(prepared.mime_type, "video/mp4");
         assert_eq!(prepared.file_name, "clipe.mp4");
         assert_eq!(shape.duration_secs, Some(1));
+    }
+
+    /// Without it a chat shows an empty tile until the video is downloaded.
+    #[test]
+    fn a_sent_video_carries_its_first_picture() {
+        let mut gif = Vec::new();
+        image::codecs::gif::GifEncoder::new(&mut gif)
+            .encode_frame(image::Frame::new(image::RgbaImage::from_pixel(
+                64,
+                32,
+                image::Rgba([220, 20, 20, 255]),
+            )))
+            .expect("GIF fixture");
+        for kind in [OutgoingMedia::Video, OutgoingMedia::Gif] {
+            let clip = velo_video::gif_to_mp4(&gif).expect("MP4 fixture");
+            let (shape, _) = prepare_for_send(file(kind, clip)).expect("compatible MP4");
+            assert_eq!((shape.width, shape.height), (Some(64), Some(32)));
+            let bytes = shape.thumbnail.expect("a video gets a picture");
+            let picture = image::load_from_memory(&bytes).expect("a JPEG").to_rgb8();
+            assert_eq!(picture.dimensions(), (64, 32));
+            let pixel = picture.get_pixel(32, 16);
+            assert!(pixel[0] > 150 && pixel[1] < 90, "{pixel:?}");
+        }
+    }
+
+    /// A clip nothing can decode still goes.
+    #[test]
+    fn a_video_without_a_readable_picture_is_sent_without_one() {
+        let (shape, _) =
+            prepare_for_send(file(OutgoingMedia::Video, valid_mp4())).expect("compatible MP4");
+        assert_eq!(shape.thumbnail, None);
+        assert_eq!((shape.width, shape.height), (Some(16), Some(16)));
     }
 
     #[test]

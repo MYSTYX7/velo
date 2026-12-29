@@ -230,6 +230,16 @@ catalog! {
     NothingToSaveThisFileCouldNotBeRead => ("Nothing to save: this file could not be read", "Nada para salvar: não foi possível ler este arquivo");
     Close => ("Close", "Fechar");
     LoadingImage => ("Loading image...", "Carregando imagem...");
+    LoadingVideo => ("Loading video…", "Carregando vídeo…");
+    CouldNotPlayThatVideo => ("This video could not be played", "Não foi possível reproduzir o vídeo");
+    VideoPosition => ("Position in the video", "Posição no vídeo");
+    VideoVolume => ("Volume", "Volume");
+    SoundOff => ("Sound off · M", "Desativar som · M");
+    SoundOn => ("Sound on · M", "Ativar som · M");
+    FullScreen => ("Full screen · F", "Tela cheia · F");
+    LeaveFullScreen => ("Leave full screen · F", "Sair da tela cheia · F");
+    PreviousInAlbum => ("Previous · Page Up", "Anterior · Page Up");
+    NextInAlbum => ("Next · Page Down", "Próximo · Page Down");
     Edited => ("edited", "editada");
     LoadingFullQuality => ("Loading full quality…", "Carregando em qualidade total…");
     ZoomIn => ("Zoom in", "Ampliar");
@@ -447,7 +457,7 @@ catalog! {
     PickerGifs => ("GIFs", "GIFs");
     GifPickerEmpty => ("GIFs you send or receive show up here. To send one, use Attach → GIF or looping video.", "Os GIFs que você envia ou recebe aparecem aqui. Para enviar um, use Anexar → GIF ou vídeo em loop.");
     AttachGif => ("GIF or looping video", "GIF ou vídeo em loop");
-    MentionSomeone => ("Mention someone", "Mencionar alguém");
+    MentionEveryone => ("Everyone", "Todos");
     EmojiGifsStickers => ("Emoji, GIFs and stickers", "Emoji, GIFs e figurinhas");
     NoGroups => ("No groups", "Nenhum grupo");
     NoArchivedChats => ("No archived chats", "Nenhuma conversa arquivada");
@@ -663,6 +673,10 @@ catalog! {
     SearchChats => ("Search chats", "Buscar conversas");
     SearchChannels => ("Search channels", "Buscar canais");
     NotificationsGuidance => ("When system permissions allow, eligible incoming messages may raise desktop notifications while this window is running. Muted, archived, policy-blocked, self-sent, and currently visible messages are suppressed; an explicit group mention may still alert. Clicking a notification opens that conversation.", "Se o sistema permitir, mensagens recebidas podem gerar notificações enquanto esta janela estiver aberta. Mensagens silenciadas, arquivadas, bloqueadas por políticas, enviadas por você ou visíveis na conversa não geram notificações. Uma menção explícita em grupo ainda pode notificar. Clicar na notificação abre a conversa.");
+    StartAtSignIn => ("Start Velo when you sign in", "Iniciar o Velo quando você entrar no computador");
+    StartAtSignInDetail => ("Runs quietly in the background so messages and calls arrive even with the window closed.", "Funciona discretamente em segundo plano para que mensagens e chamadas cheguem mesmo com a janela fechada.");
+    OpenWindowAtSignIn => ("Open the window too", "Abrir também a janela");
+    OpenWindowAtSignInDetail => ("Velo opens where you left it, instead of only running in the background.", "O Velo abre onde você o deixou, em vez de só funcionar em segundo plano.");
     PrivacyGuidance => ("Messages are end-to-end encrypted. Keys live in this device's store and never leave it.", "As mensagens são protegidas com criptografia de ponta a ponta. As chaves ficam armazenadas neste dispositivo e nunca saem dele.");
     UnlinkGuidance => ("Unlinking clears this device's local data — messages, contacts, keys and downloaded media — and starts a new link from the QR code.", "Desvincular apaga os dados locais deste dispositivo, incluindo mensagens, contatos, chaves e mídias baixadas, e inicia uma nova vinculação por código QR.");
     CacheGuidance => ("Clearing the cache keeps every message. Anything you open again is downloaded again.", "Limpar o cache mantém todas as mensagens. O que você abrir novamente será baixado de novo.");

@@ -215,6 +215,23 @@ impl Pages {
         Some(cursor)
     }
 
+    /// Whether [`Self::older`] has a page to ask for.
+    fn has_older(&self, jid: &str) -> bool {
+        self.timelines
+            .get(jid)
+            .is_some_and(|paging| matches!(paging.to_ask(), Some(Some(_))))
+    }
+
+    /// Whether [`Self::more_chats`] has a page to ask for.
+    fn has_more_chats(&self, archived: bool) -> bool {
+        let list = if archived {
+            &self.archived_chats
+        } else {
+            &self.chats
+        };
+        list.to_ask().is_some()
+    }
+
     /// The cursor the next page of the chat list is asked with, marking it
     /// asked. The inner `None` is "from the top".
     fn more_chats(&mut self, archived: bool) -> Option<Option<PageCursor>> {
@@ -471,7 +488,7 @@ impl WhatsAppApp {
     ///
     /// The reader is near the top of what has been drawn; whether there *is*
     /// anything older is what the last page said.
-    pub(super) fn want_older_messages(&mut self, jid: &str, cx: &mut App) {
+    pub fn want_older_messages(&mut self, jid: &str, cx: &mut App) {
         // See `ensure_timeline_page`: no session, no request, so no
         // `Loading` to be stuck in.
         let Some(client) = &self.client else {
@@ -480,6 +497,21 @@ impl WhatsAppApp {
         if let Some(cursor) = self.pages.update(cx, |pages, _| pages.older(jid)) {
             client.load_messages(jid.to_string(), Some(cursor));
         }
+    }
+
+    /// Whether [`Self::want_older_messages`] would ask for anything.
+    pub(super) fn has_older_messages(&self, jid: &str, cx: &App) -> bool {
+        self.client.is_some() && self.pages.read(cx).has_older(jid)
+    }
+
+    /// Whether [`Self::want_more_chats`] would ask for anything.
+    pub fn has_more_chats(&self, cx: &App) -> bool {
+        self.client.is_some() && self.pages.read(cx).has_more_chats(self.shows_archived())
+    }
+
+    fn shows_archived(&self) -> bool {
+        self.destination == super::Destination::Chats
+            && self.chat_filter == super::ChatFilter::Archived
     }
 
     /// Whether the active destination is waiting for another sidebar page.
@@ -506,8 +538,7 @@ impl WhatsAppApp {
         let Some(client) = &self.client else {
             return;
         };
-        let archived = self.destination == super::Destination::Chats
-            && self.chat_filter == super::ChatFilter::Archived;
+        let archived = self.shows_archived();
         if let Some(ask) = self.pages.update(cx, |pages, _| pages.more_chats(archived)) {
             if archived && ask.is_none() {
                 self.archived_scan.clear();
@@ -1552,6 +1583,24 @@ mod tests {
 
     /// A refusal puts both lists back where they were asking from, so the
     /// reader who scrolls again asks again rather than waiting forever.
+    #[test]
+    fn asking_whether_there_is_a_page_agrees_with_asking_for_it() {
+        let mut pages = Pages::new();
+        assert!(!pages.has_older(CHAT), "its first page has not come");
+        pages.open_timeline(CHAT);
+        assert!(!pages.has_older(CHAT));
+        pages.timeline_page_arrived(CHAT, Some(cursor("m1:9:2")));
+        assert!(pages.has_older(CHAT));
+        assert!(pages.older(CHAT).is_some());
+        assert!(!pages.has_older(CHAT), "asked already");
+
+        for archived in [false, true] {
+            assert!(pages.has_more_chats(archived));
+            assert!(pages.more_chats(archived).is_some());
+            assert!(!pages.has_more_chats(archived));
+        }
+    }
+
     #[test]
     fn a_refusal_leaves_both_lists_able_to_ask() {
         let mut pages = Pages::new();

@@ -2,6 +2,9 @@ pub struct DesktopOptions {
     /// Whether Velo starts at sign-in; `None` where this platform has no
     /// switch for it yet, and the row is not drawn.
     pub startup: Option<bool>,
+    /// Whether that opens the window too; `None` where only the background
+    /// service can be started, or while nothing is.
+    pub startup_window: Option<bool>,
     pub sound: bool,
     /// Chime volume, 0–100.
     pub volume: u32,
@@ -15,6 +18,10 @@ pub fn desktop_options() -> Option<DesktopOptions> {
 
 pub fn set_start_at_sign_in(enabled: bool) -> Result<(), String> {
     imp::set_start_at_sign_in(enabled)
+}
+
+pub fn set_window_at_sign_in(open: bool) -> Result<(), String> {
+    imp::set_window_at_sign_in(open)
 }
 
 pub fn set_message_sound(enabled: bool) -> Result<(), String> {
@@ -48,9 +55,17 @@ mod imp {
         if group { Chime::Group } else { Chime::Message }
     }
 
+    /// Where this window's program is, with the background service beside it.
+    fn folder() -> Result<std::path::PathBuf, String> {
+        let program = std::env::current_exe().map_err(|error| error.to_string())?;
+        Ok(program.with_file_name(""))
+    }
+
     pub(super) fn desktop_options() -> Option<DesktopOptions> {
+        let startup = windows_desktop::start_at_sign_in();
         Some(DesktopOptions {
-            startup: Some(windows_desktop::start_at_sign_in()),
+            startup: Some(startup),
+            startup_window: startup.then(windows_desktop::opens_window_at_sign_in),
             sound: windows_desktop::sound_enabled(),
             volume: windows_desktop::chime_volume(),
             can_test: true,
@@ -58,10 +73,11 @@ mod imp {
     }
 
     pub(super) fn set_start_at_sign_in(enabled: bool) -> Result<(), String> {
-        let daemon = std::env::current_exe()
-            .map_err(|error| error.to_string())?
-            .with_file_name("velod.exe");
-        windows_desktop::set_start_at_sign_in(enabled, &daemon)
+        windows_desktop::set_start_at_sign_in(enabled, &folder()?)
+    }
+
+    pub(super) fn set_window_at_sign_in(open: bool) -> Result<(), String> {
+        windows_desktop::set_window_at_sign_in(open, &folder()?)
     }
 
     pub(super) fn set_message_sound(enabled: bool) -> Result<(), String> {
@@ -217,6 +233,7 @@ mod imp {
         let startup = None;
         Some(DesktopOptions {
             startup,
+            startup_window: None,
             sound: sound.enabled,
             volume: sound.volume,
             can_test: false,
@@ -256,6 +273,10 @@ mod imp {
         Err("Starting at sign-in isn't available on this platform yet.".into())
     }
 
+    pub(super) fn set_window_at_sign_in(_: bool) -> Result<(), String> {
+        Err("Opening the window at sign-in isn't available on this platform yet.".into())
+    }
+
     pub(super) fn set_message_sound(enabled: bool) -> Result<(), String> {
         save(|sound| sound.enabled = enabled)
     }
@@ -287,6 +308,9 @@ mod imp {
         None
     }
     pub(super) fn set_start_at_sign_in(_: bool) -> Result<(), String> {
+        Err("Startup controls are not available in a browser.".into())
+    }
+    pub(super) fn set_window_at_sign_in(_: bool) -> Result<(), String> {
         Err("Startup controls are not available in a browser.".into())
     }
     pub(super) fn set_message_sound(_: bool) -> Result<(), String> {

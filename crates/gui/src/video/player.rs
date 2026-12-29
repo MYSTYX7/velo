@@ -25,10 +25,6 @@ impl VideoPlayerState {
         self == Self::Playing
     }
 
-    pub fn is_paused(self) -> bool {
-        self == Self::Paused
-    }
-
     pub fn is_loading(self) -> bool {
         matches!(self, Self::Downloading | Self::Decoding)
     }
@@ -42,12 +38,22 @@ impl VideoPlayerState {
 pub struct VideoPlayer {
     state: VideoPlayerState,
     decoder: Option<StreamingVideoDecoder>,
-    playback_start: Option<Instant>,
+    /// When playing last began, and from where in the video. Two values, as
+    /// an `Instant` counts from the start of the program: taking ten minutes
+    /// off one that is two minutes old stops at zero.
+    playback_start: Option<(Instant, Duration)>,
     paused_at: Option<Duration>,
     error: Option<String>,
     current_frame: Option<Arc<RenderImage>>,
     current_timestamp: Duration,
+    /// The first picture, small. What a bubble draws once the message holds
+    /// the file instead of its thumbnail, and all that [`Self::rest`] keeps.
+    poster: Option<Arc<RenderImage>>,
+    /// Starts over at its end, without a sound: a GIF.
+    looping: bool,
     audio: Option<Arc<VideoAudio>>,
+    /// `audio` converted for the speaker, for the first time it plays.
+    track: Option<velo_audio::PreparedTrack>,
     needs_audio_start: bool,
     completion_tx: Option<oneshot::Sender<()>>,
     preparation: Arc<()>,
@@ -69,7 +75,10 @@ impl VideoPlayer {
             error: None,
             current_frame: None,
             current_timestamp: Duration::ZERO,
+            poster: None,
+            looping: false,
             audio: None,
+            track: None,
             needs_audio_start: false,
             completion_tx: None,
             preparation: Arc::new(()),
@@ -120,6 +129,67 @@ impl VideoPlayer {
         );
     }
 
+    pub fn set_looping(&mut self, looping: bool) {
+        self.looping = looping;
+    }
+
+    pub fn is_looping(&self) -> bool {
+        self.looping
+    }
+
+    pub fn duration(&self) -> Option<Duration> {
+        self.decoder.as_ref().map(StreamingVideoDecoder::duration)
+    }
+
+    /// Go to `to`, playing on from there if it was playing.
+    pub fn seek(&mut self, to: Duration) {
+        let Some(decoder) = &mut self.decoder else {
+            return;
+        };
+        let to = to.min(decoder.duration());
+        match self.state {
+            VideoPlayerState::Playing => self.playback_start = Some((Instant::now(), to)),
+            VideoPlayerState::Paused => self.paused_at = Some(to),
+            _ => return,
+        }
+        decoder.seek(to);
+        self.update_current_frame();
+    }
+
+    /// Whether a position asked for while paused is still being decoded.
+    pub fn awaits_frame(&self) -> bool {
+        self.state == VideoPlayerState::Paused
+            && self
+                .decoder
+                .as_ref()
+                .is_some_and(|decoder| !decoder.shows(self.current_time()))
+    }
+
+    /// Ask again for the picture of the paused position. True once it changed.
+    pub fn poll_paused(&mut self) -> bool {
+        let at = self.current_time();
+        if let Some(decoder) = &mut self.decoder {
+            decoder.seek(at);
+        }
+        self.update_current_frame()
+    }
+
+    /// Put the video away: the file, its sound and its frames go, and work
+    /// still under way for it no longer counts. False when nothing is left
+    /// worth keeping.
+    pub fn rest(&mut self) -> bool {
+        *self = Self {
+            current_frame: self.poster.clone(),
+            poster: self.poster.take(),
+            ..Self::new()
+        };
+        self.poster.is_some()
+    }
+
+    pub fn poster(&self) -> Option<Arc<RenderImage>> {
+        self.poster.clone()
+    }
+
     pub fn set_error(&mut self, error: String) {
         self.state = VideoPlayerState::Error;
         self.error = Some(error);
@@ -132,7 +202,7 @@ impl VideoPlayer {
         };
 
         let offset = self.paused_at.unwrap_or(Duration::ZERO);
-        self.playback_start = Some(Instant::now() - offset);
+        self.playback_start = Some((Instant::now(), offset));
         self.paused_at = None;
         self.state = VideoPlayerState::Playing;
 
@@ -146,6 +216,14 @@ impl VideoPlayer {
     pub fn set_audio(&mut self, audio: VideoAudio) {
         self.audio = Some(Arc::new(audio));
         self.needs_audio_start = true;
+    }
+
+    pub fn set_track(&mut self, track: Option<velo_audio::PreparedTrack>) {
+        self.track = track;
+    }
+
+    pub fn take_track(&mut self) -> Option<velo_audio::PreparedTrack> {
+        self.track.take()
     }
 
     pub fn get_audio(&self) -> Option<&VideoAudio> {
@@ -199,7 +277,7 @@ impl VideoPlayer {
 
     pub fn current_time(&self) -> Duration {
         self.playback_start
-            .map(|start| start.elapsed())
+            .map(|(start, from)| from + start.elapsed())
             .or(self.paused_at)
             .unwrap_or(Duration::ZERO)
     }
@@ -219,6 +297,14 @@ impl VideoPlayer {
         }
 
         let current_time = self.current_time();
+
+        if self.looping && current_time >= decoder.duration() {
+            self.playback_start = Some((Instant::now(), Duration::ZERO));
+            if let Some(decoder) = &mut self.decoder {
+                decoder.seek(Duration::ZERO);
+            }
+            return self.update_current_frame();
+        }
 
         if current_time >= decoder.duration() {
             // stop() clears completion_tx, so take it first or the notification is lost
@@ -262,6 +348,9 @@ impl VideoPlayer {
                 frame.index
             );
         }
+        if self.poster.is_none() {
+            self.poster = Some(super::geometry::poster(&frame.image));
+        }
         self.current_frame = Some(Arc::clone(&frame.image));
         self.current_timestamp = frame.timestamp;
         changed
@@ -290,6 +379,70 @@ mod tests {
         let mut replacement = VideoPlayer::new();
         replacement.set_downloading();
         assert!(!replacement.owns_preparation(&reopened));
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn loaded() -> VideoPlayer {
+        let data = super::super::platform::tests::synthetic_video();
+        let mut player = VideoPlayer::new();
+        player.load(StreamingVideoDecoder::new(&data).unwrap());
+        player
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_paused_seek_is_answered_and_a_playing_one_plays_on() {
+        let mut player = loaded();
+        player.seek(Duration::from_millis(200));
+        assert!(player.awaits_frame());
+        for _ in 0..500 {
+            if !player.awaits_frame() {
+                break;
+            }
+            player.poll_paused();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!player.awaits_frame(), "the picture never came");
+        assert_eq!(player.current_timestamp, Duration::from_millis(200));
+        assert_eq!(player.current_time(), Duration::from_millis(200));
+
+        // Further on than this program has been running.
+        player.playback_start = None;
+        player.paused_at = Some(Duration::from_secs(86_400));
+        player.play();
+        assert!(player.current_time() >= Duration::from_secs(86_400));
+        player.seek(Duration::ZERO);
+        assert_eq!(player.state(), VideoPlayerState::Playing);
+        assert!(player.current_time() < Duration::from_millis(200));
+        player.seek(Duration::from_secs(60));
+        player.update();
+        assert_eq!(player.state(), VideoPlayerState::Paused, "past the end");
+        assert_eq!(player.current_time(), Duration::ZERO);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_looping_video_starts_over_instead_of_ending() {
+        let mut player = loaded();
+        player.set_looping(true);
+        player.play();
+        player.seek(Duration::from_secs(60));
+        player.update();
+        assert_eq!(player.state(), VideoPlayerState::Playing);
+        assert!(player.current_time() < Duration::from_millis(320));
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_player_put_away_keeps_only_its_poster() {
+        let mut player = loaded();
+        let work = player.set_downloading();
+        assert!(player.rest());
+        assert!(player.decoder.is_none() && player.audio.is_none());
+        assert_eq!(player.state(), VideoPlayerState::Idle);
+        assert!(!player.owns_preparation(&work));
+        assert!(player.current_frame().is_some() && player.poster().is_some());
+        assert!(!VideoPlayer::new().rest(), "nothing was ever decoded");
     }
 
     #[cfg(not(target_family = "wasm"))]

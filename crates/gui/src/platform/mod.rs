@@ -51,6 +51,7 @@ pub mod pdf;
 pub mod picker;
 pub mod plugins;
 pub mod prefs;
+pub mod reduced_motion;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod right_to_left;
 pub mod startup;

@@ -64,6 +64,7 @@ mod status;
 pub(crate) mod sticker_hub;
 mod timeline_ctl;
 mod viewer;
+mod viewer_video;
 mod whats_new;
 
 pub use accounts::AccountRow;
@@ -349,6 +350,7 @@ pub use settings::{SettingsSection, SettingsState};
 pub use status::{Destination, StatusPane};
 pub use timeline_ctl::StickerPage;
 pub use viewer::MediaViewer;
+pub use viewer_video::{PlayerBar, ViewerVideoProps};
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -402,6 +404,14 @@ actions!(
         ViewerPrev,
         /// The next picture in the fullscreen viewer.
         ViewerNext,
+        /// Play or pause the video in the fullscreen viewer.
+        ViewerPlay,
+        /// Five seconds back in the video.
+        ViewerSeekBack,
+        /// Five seconds on in the video.
+        ViewerSeekOn,
+        /// Sound off and on again.
+        ViewerMute,
         ViewerFullscreen,
         ViewerCopy,
         ViewerDownload,
@@ -556,7 +566,11 @@ pub const CALL_CONTEXT: &str = "Call";
 /// there and still move the caret in the composer everywhere else.
 pub const VIEWER_CONTEXT: &str = "MediaViewer";
 
-/// Maximum number of video players to keep cached (each holds decoded frames)
+/// Added to [`VIEWER_CONTEXT`] while the viewer plays a video: the arrow keys
+/// move within it, and Space plays and pauses.
+pub const VIEWER_VIDEO_CONTEXT: &str = "MediaViewer ViewerVideo";
+
+/// Maximum number of video players to keep cached (one put away holds a poster)
 const MAX_VIDEO_PLAYERS: usize = 10;
 
 /// How many bytes of decoded images to keep cached.
@@ -716,6 +730,7 @@ actions!(calls, [AcceptCall, DeclineCall]);
 
 /// Initialize chat list and call popup key bindings
 pub fn init_app_bindings(cx: &mut gpui::App) {
+    crate::glide::install(cx);
     crate::components::InputAreaView::init_bindings(cx);
     // `secondary` is Command on macOS and Control elsewhere, which is what
     // makes one binding table correct on every platform.
@@ -803,6 +818,17 @@ pub fn init_app_bindings(cx: &mut gpui::App) {
         KeyBinding::new("left", ViewerPrev, Some(VIEWER_CONTEXT)),
         KeyBinding::new("f", ViewerFullscreen, Some(VIEWER_CONTEXT)),
         KeyBinding::new("right", ViewerNext, Some(VIEWER_CONTEXT)),
+        // These walk the album whatever it shows, the arrows alone being a
+        // video's to seek with.
+        KeyBinding::new("pageup", ViewerPrev, Some(VIEWER_CONTEXT)),
+        KeyBinding::new("pagedown", ViewerNext, Some(VIEWER_CONTEXT)),
+        viewer_binding("secondary-left", ViewerPrev, cx),
+        viewer_binding("secondary-right", ViewerNext, cx),
+        KeyBinding::new("left", ViewerSeekBack, Some("ViewerVideo")),
+        KeyBinding::new("right", ViewerSeekOn, Some("ViewerVideo")),
+        KeyBinding::new("space", ViewerPlay, Some("ViewerVideo")),
+        KeyBinding::new("k", ViewerPlay, Some("ViewerVideo")),
+        KeyBinding::new("m", ViewerMute, Some("ViewerVideo")),
         viewer_binding("secondary-c", ViewerCopy, cx),
         viewer_binding("secondary-s", ViewerDownload, cx),
         viewer_binding("secondary-shift-s", ViewerSaveAs, cx),
@@ -855,6 +881,8 @@ pub struct WhatsAppApp {
     /// Phone numbers learned for privacy-ID chats, digits only; `None` once
     /// asked and found unknown, so the panel asks only once.
     pub(crate) phones: std::collections::HashMap<String, Option<String>>,
+    /// The width the chat list was dragged to, read from the theme file at
+    /// start and written back when a drag ends.
     pub(crate) sidebar_preference_rem: Option<f32>,
     /// The side rail shows labels as well as icons. Read from the theme
     /// file at start; Ctrl+B and the rail's own button change it.
@@ -933,6 +961,8 @@ pub struct WhatsAppApp {
     attachment_attempts: Vec<(crate::platform::picker::Picked, Option<String>)>,
     /// Scroll handle for chat list
     chat_list_scroll: VirtualListScrollHandle,
+    /// What that list has its rows built through.
+    chat_list_rows: Entity<crate::components::ChatListRows>,
     /// The Status sidebar's scroll position, so that list can have a
     /// scrollbar like every other region that scrolls.
     status_list_scroll: gpui::ScrollHandle,
@@ -966,6 +996,8 @@ pub struct WhatsAppApp {
     /// because dropping a subscription cancels it; `None` until the window
     /// opens, and in tests, which never place one.
     window_place_observer: Option<gpui::Subscription>,
+    /// The write that follows a move; a newer move takes its place.
+    window_place_save: Option<gpui::Task<()>>,
     /// Incoming messages this process has already surfaced to the operating
     /// system. The session may redeliver an event while reconnecting, and a
     /// notification is a user-visible side effect rather than an idempotent
@@ -1094,6 +1126,8 @@ pub struct WhatsAppApp {
     /// The picture being looked at full screen, and the keyboard it takes
     /// while it is. See [`viewer`].
     viewer: Entity<viewer::Viewer>,
+    /// The video in it. See [`viewer_video`].
+    viewer_video: viewer_video::ViewerVideo,
     // Some while controls are hidden, true if the viewer entered fullscreen.
     pub(crate) viewer_focus_mode: Option<bool>,
     /// The sidebar's filter and the conversation's search, with the fields
@@ -1112,8 +1146,9 @@ pub struct WhatsAppApp {
     pub(crate) away_from_latest: bool,
     /// Messages that arrived after the reader left the latest row.
     jump_new_count: u32,
-    /// Message count when the reader last sat on the latest row.
-    latest_seen_messages: usize,
+    /// The newest message when the reader last sat on the latest row. None
+    /// from opening a chat at its unread divider until they get there.
+    newest_seen: Option<String>,
     /// Unread snapshot for the chat currently open. Survives mark-as-read so
     /// the divider stays until the reader leaves.
     open_unread: Option<(String, UnreadMark)>,
@@ -1529,6 +1564,32 @@ impl WhatsAppApp {
         })
     }
 
+    /// What [`Self::demand_avatars_for_visible_range`] would ask for, when it
+    /// is not what it asked for last.
+    fn avatar_window(&self, rows: &[ChatRow], visible: &std::ops::Range<usize>) -> Option<u64> {
+        let start = visible.start.saturating_sub(10);
+        let end = (visible.end + 10).min(rows.len());
+        if start >= end {
+            return None;
+        }
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.avatar_manager.demand_epoch().hash(&mut hasher);
+        visible.hash(&mut hasher);
+        for row in &rows[start..end] {
+            row.jid.hash(&mut hasher);
+            row.avatar_key.hash(&mut hasher);
+        }
+        let fingerprint = hasher.finish();
+        (self.last_avatar_window_fingerprint != Some(fingerprint)).then_some(fingerprint)
+    }
+
+    /// Whether [`Self::demand_avatars_for_visible_range`] has something to ask
+    /// for.
+    pub fn demands_new_avatars(&self, rows: &[ChatRow], visible: &std::ops::Range<usize>) -> bool {
+        self.avatar_window(rows, visible).is_some()
+    }
+
     /// Demand avatar images for visible rows and overscan (+/- 10 rows).
     pub fn demand_avatars_for_visible_range(
         &mut self,
@@ -1536,29 +1597,13 @@ impl WhatsAppApp {
         visible_range: std::ops::Range<usize>,
         cx: &mut Context<Self>,
     ) {
-        if rows.is_empty() {
+        // Fast fingerprint check to avoid recalculating or locking on identical renders
+        let Some(fingerprint) = self.avatar_window(rows, &visible_range) else {
             return;
-        }
+        };
+        self.last_avatar_window_fingerprint = Some(fingerprint);
         let start = visible_range.start.saturating_sub(10);
         let end = (visible_range.end + 10).min(rows.len());
-        if start >= end || start >= rows.len() {
-            return;
-        }
-
-        // Fast fingerprint check to avoid recalculating or locking on identical renders
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        self.avatar_manager.demand_epoch().hash(&mut hasher);
-        visible_range.hash(&mut hasher);
-        for row in &rows[start..end] {
-            row.jid.hash(&mut hasher);
-            row.avatar_key.hash(&mut hasher);
-        }
-        let fingerprint = hasher.finish();
-        if self.last_avatar_window_fingerprint == Some(fingerprint) {
-            return;
-        }
-        self.last_avatar_window_fingerprint = Some(fingerprint);
         self.demand_own_picture();
         self.demand_other_pictures(&rows[start..end], cx);
 
@@ -1950,6 +1995,11 @@ impl WhatsAppApp {
             cx.background_spawn(async { crate::platform::download::prune_cache() })
                 .detach();
         }
+        let saved_look = crate::theme::config::load();
+        let viewer = cx.new(viewer::Viewer::new);
+        // Whatever closes it or moves it on, its video follows.
+        cx.observe(&viewer, |app, _, cx| app.sync_viewer_video(cx))
+            .detach();
         Self {
             calls_open: false,
             call_history_view: None,
@@ -1958,8 +2008,8 @@ impl WhatsAppApp {
             member_search: None,
             group_panel: None,
             phones: std::collections::HashMap::new(),
-            sidebar_preference_rem: None,
-            rail_expanded: crate::theme::config::load().rail_expanded,
+            sidebar_preference_rem: saved_look.chat_list_width,
+            rail_expanded: saved_look.rail_expanded,
             backdrop: Default::default(),
             rail_motion: Default::default(),
             arrivals: Default::default(),
@@ -1988,6 +2038,7 @@ impl WhatsAppApp {
             #[cfg(test)]
             attachment_attempts: Vec::new(),
             chat_list_scroll: VirtualListScrollHandle::new(),
+            chat_list_rows: cx.new(|_| crate::components::ChatListRows),
             status_list_scroll: gpui::ScrollHandle::new(),
             chat_list_focus: cx.focus_handle(),
             call_focus: cx.focus_handle(),
@@ -1999,6 +2050,7 @@ impl WhatsAppApp {
             window_activation: None,
             system_appearance: None,
             window_place_observer: None,
+            window_place_save: None,
             notified_messages: IndexMap::new(),
             notification_window: None,
             account_window: None,
@@ -2028,14 +2080,15 @@ impl WhatsAppApp {
             quick_reaction_editor: None,
             pages: cx.new(|_| paging::Pages::new()),
             watched_status: std::collections::HashSet::new(),
-            viewer: cx.new(viewer::Viewer::new),
+            viewer,
+            viewer_video: Default::default(),
             viewer_focus_mode: None,
             // The window's own base font is not known until it has been laid
             // out; the reference scale is what it starts from.
             message_list: new_timeline_state(0, crate::theme::Metrics::default()),
             away_from_latest: false,
             jump_new_count: 0,
-            latest_seen_messages: 0,
+            newest_seen: None,
             open_unread: None,
             for_me_waiting: Default::default(),
             pending_unread_scroll: false,
@@ -2401,6 +2454,16 @@ impl WhatsAppApp {
             .filter(|chat| destination.matches(chat) && ChatFilter::Unread.matches(chat))
             .count()
             + self.unread_elsewhere(destination)
+    }
+
+    /// How many conversations the taskbar button counts: the unread ones that
+    /// are not muted, by the rule of `ChatSummary::counts_toward_attention`.
+    pub(crate) fn unread_on_taskbar(&self) -> usize {
+        let now = wacore::time::now_utc();
+        self.conversations()
+            .filter(|chat| Destination::Chats.matches(chat) && ChatFilter::Unread.matches(chat))
+            .filter(|chat| chat.muted_until.is_none_or(|until| until <= now))
+            .count()
     }
 
     /// The chats that are conversations.
@@ -2858,7 +2921,6 @@ impl WhatsAppApp {
         chat_jid: &str,
         typing: Option<TypingSummary>,
         layout: ResponsiveLayout,
-        cx: &mut App,
     ) -> MessageListCache {
         let mut poll_voters = Vec::new();
         let rows = {
@@ -2894,23 +2956,6 @@ impl WhatsAppApp {
         // down the chat list, whose own rows are what ask for pictures.
         if !poll_voters.is_empty() {
             self.demand_people(poll_voters);
-        }
-
-        // Asked before the rows are handed over, because the question is
-        // about the frame that was drawn: a splice replaces measurements with
-        // unmeasured rows, and a list asked in between reports a height that
-        // is missing whatever has not been laid out yet. Asked from here at
-        // all because this is the frame's one pass over the timeline and it
-        // already holds the list.
-        if timeline_may_page(
-            self.visible_chat.as_deref(),
-            self.timeline_anchor
-                .as_ref()
-                .map(|anchor| anchor.jid.as_str()),
-            chat_jid,
-        ) && self.timeline_nearing_start()
-        {
-            self.want_older_messages(chat_jid, cx);
         }
 
         self.sync_timeline(
@@ -2983,25 +3028,58 @@ impl WhatsAppApp {
         }
     }
 
+    /// How many messages from others are below the newest one the reader has
+    /// seen. Counted from that message and not from how many are loaded: older
+    /// messages are loaded while scrolling up, and are not new.
     pub(crate) fn jump_badge_count(&self) -> u32 {
-        let arrived = self
-            .selected_chat
-            .as_deref()
-            .and_then(|jid| self.find_chat(jid))
-            .map(|chat| {
-                chat.messages
-                    .len()
-                    .saturating_sub(self.latest_seen_messages) as u32
-            })
-            .unwrap_or(0);
-        let mut count = self.jump_new_count.max(arrived);
-        if let Some((jid, mark)) = &self.open_unread
-            && self.selected_chat.as_deref() == Some(jid.as_str())
-            && self.away_from_latest
-        {
-            count = count.max(mark.count);
+        let Some(chat) = self.selected_chat_data() else {
+            return 0;
+        };
+        let Some(seen) = &self.newest_seen else {
+            let unread = self.unread_mark_for(&chat.jid).map_or(0, |mark| mark.count);
+            return unread.saturating_add(self.jump_new_count);
+        };
+        let mut arrived = 0;
+        for message in chat.messages.iter().rev() {
+            if message.id == *seen {
+                return arrived;
+            }
+            arrived += u32::from(!message.is_from_me);
         }
-        count
+        // The message has left the chat since.
+        self.jump_new_count
+    }
+
+    /// Whether the newest message of `jid` is the one last seen.
+    pub(crate) fn has_seen_newest(&self, jid: &str) -> bool {
+        let newest = self.find_chat(jid).and_then(|chat| chat.messages.last());
+        newest.map(|message| &message.id) == self.newest_seen.as_ref()
+    }
+
+    fn note_newest_seen(&mut self, jid: &str) {
+        self.jump_new_count = 0;
+        self.newest_seen = self
+            .find_chat(jid)
+            .and_then(|chat| chat.messages.last())
+            .map(|message| message.id.clone());
+    }
+
+    /// Whether the page before this conversation's oldest row should be asked
+    /// for.
+    ///
+    /// Asked once the rows of a frame are laid out, about the conversation
+    /// drawn in it. Asking while the frame is still being built would make the
+    /// view depend on the place of the list, which then draws every row again
+    /// for each step of a scroll.
+    pub fn wants_older_timeline(&self, chat_jid: &str, cx: &App) -> bool {
+        timeline_may_page(
+            self.visible_chat.as_deref(),
+            self.timeline_anchor
+                .as_ref()
+                .map(|anchor| anchor.jid.as_str()),
+            chat_jid,
+        ) && self.timeline_nearing_start()
+            && self.has_older_messages(chat_jid, cx)
     }
 
     /// Whether the reader is close enough to the head of the timeline to want
@@ -3303,7 +3381,12 @@ impl WhatsAppApp {
     ///
     /// The place it opened at is recorded first, so a window that is never
     /// moved is still remembered. From then on every move and resize reports
-    /// itself, and the quit handler writes the last answer once.
+    /// itself. The place is written once the window has been still for a
+    /// moment, so a crash or a killed process does not lose it, and by the
+    /// quit handler for a move just before the end.
+    ///
+    /// What is written is read only then: when a screen goes away the window
+    /// is moved first, and the list of screens follows.
     ///
     /// A report that names no place is dropped rather than recorded: the last
     /// bounds change of a launch can arrive after the window is destroyed, and
@@ -3314,14 +3397,29 @@ impl WhatsAppApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(place) = WindowState::of(window) {
+        if let Some(place) = WindowState::of(window, cx) {
             shared.set(Some(place));
         }
-        self.window_place_observer = Some(cx.observe_window_bounds(window, move |_, window, _| {
-            if let Some(place) = WindowState::of(window) {
-                shared.set(Some(place));
-            }
-        }));
+        self.window_place_observer =
+            Some(cx.observe_window_bounds(window, move |app, window, cx| {
+                // Activation reports itself as a change of bounds as well.
+                let Some(place) = WindowState::of(window, cx) else {
+                    return;
+                };
+                if shared.replace(Some(place)) == Some(place) {
+                    return;
+                }
+                app.window_place_save = Some(cx.spawn_in(window, async move |_, cx| {
+                    crate::platform::sleep(window_state::SETTLE).await;
+                    let record = cx.update(|window, cx| {
+                        WindowState::of(window, cx)
+                            .map(|place| window_state::Record::new(place, cx))
+                    });
+                    if let Ok(Some(record)) = record {
+                        cx.background_spawn(async move { record.save() }).await;
+                    }
+                }));
+            }));
     }
 
     /// Back after a while away: reload the chat list, as WhatsApp's does when
@@ -3916,11 +4014,15 @@ impl WhatsAppApp {
         if let Some(index) = self.chats.iter().position(|c| c.jid == jid) {
             let animate = self.visible_chat.as_deref() == Some(jid) && !cx.reduce_motion();
             let id = animate.then(|| message.id.clone());
+            let from_others = !message.is_from_me;
             if Arc::make_mut(&mut self.chats[index]).add_message(message) {
                 if let Some(id) = id {
                     self.arrivals.record(jid, &id);
                 }
-                if self.away_from_latest && self.selected_chat.as_deref() == Some(jid) {
+                if from_others
+                    && self.away_from_latest
+                    && self.selected_chat.as_deref() == Some(jid)
+                {
                     self.jump_new_count = self.jump_new_count.saturating_add(1);
                 }
                 self.reposition_chat(index);
@@ -4095,6 +4197,10 @@ impl WhatsAppApp {
         &self.status_list_scroll
     }
 
+    pub fn chat_list_rows(&self) -> &Entity<crate::components::ChatListRows> {
+        &self.chat_list_rows
+    }
+
     pub fn chat_list_scroll(&self) -> &VirtualListScrollHandle {
         &self.chat_list_scroll
     }
@@ -4119,11 +4225,8 @@ impl WhatsAppApp {
     pub(crate) fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
         self.scroll_to_last_message();
         self.away_from_latest = false;
-        self.jump_new_count = 0;
-        if let Some(jid) = self.selected_chat.clone()
-            && let Some(chat) = self.find_chat(&jid)
-        {
-            self.latest_seen_messages = chat.messages.len();
+        if let Some(jid) = self.selected_chat.clone() {
+            self.note_newest_seen(&jid);
         }
         cx.notify();
     }
@@ -4431,6 +4534,7 @@ impl WhatsAppApp {
             self.for_me_waiting.clear();
             self.pending_unread_scroll = false;
             self.jump_new_count = 0;
+            self.newest_seen = None;
             self.away_from_latest = false;
         }
         self.selected_chat = Some(jid.clone());
@@ -4509,9 +4613,7 @@ impl WhatsAppApp {
         // next built, and laying it out tells whether the newest is in view.
         if !self.pending_unread_scroll {
             self.scroll_to_last_message();
-        }
-        if let Some(chat) = self.find_chat(&jid) {
-            self.latest_seen_messages = chat.messages.len();
+            self.note_newest_seen(&jid);
         }
         cx.notify();
     }
@@ -5022,7 +5124,7 @@ impl WhatsAppApp {
             .and_then(|id| self.video_players.get_mut(id))
             .map(|player| player.on_complete());
 
-        // Spawn update loop (~30 fps) with completion handling
+        // Spawn update loop with completion handling
         self.video_update_task = Some(cx.spawn(async move |entity: WeakEntity<Self>, cx| {
             // Create a fused future for completion (handles None case)
             let mut completion_rx = completion_rx;
@@ -5034,7 +5136,7 @@ impl WhatsAppApp {
             // and a loop that ended immediately left the poster frame
             // nowhere to arrive. A third of a second, after which the last
             // frame is what the video is worth showing anyway.
-            const SETTLING_POLLS: u8 = 10;
+            const SETTLING_POLLS: u8 = 22;
             let mut settling = 0u8;
 
             loop {
@@ -5072,8 +5174,9 @@ impl WhatsAppApp {
                     }
                 }
 
-                // Wait for next frame (~30 fps)
-                crate::platform::sleep(std::time::Duration::from_millis(33)).await;
+                // Often enough for 60 frames a second. A poll that finds the
+                // same picture repaints nothing.
+                crate::platform::sleep(std::time::Duration::from_millis(15)).await;
 
                 // Update frame
                 let should_stop = entity
@@ -6119,9 +6222,11 @@ impl Render for WhatsAppApp {
             window.toggle_fullscreen();
         }
         let destination = self.destination;
-        self.search.update(cx, |search, cx| {
-            search.refresh_hints(destination, window, cx)
-        });
+        if self.search.read(cx).hints_are_stale(destination) {
+            self.search.update(cx, |search, cx| {
+                search.refresh_hints(destination, window, cx)
+            });
+        }
         self.reconcile_media_owner(cx);
         self.observe_window_activation(window, cx);
         self.observe_system_appearance(window, cx);
@@ -6130,7 +6235,7 @@ impl Render for WhatsAppApp {
         }
         self.ensure_labs_inputs(window, cx);
         self.ensure_caption(window, cx);
-        let unread = self.unread_chat_count();
+        let unread = self.unread_on_taskbar();
         let theme = gpui_component::ActiveTheme::theme(&**cx);
         let (fill, ink) = (theme.primary.to_rgb(), theme.primary_foreground.to_rgb());
         crate::platform::taskbar::show(
@@ -6179,6 +6284,7 @@ impl Render for WhatsAppApp {
             // outlives the branch below: a phone ringing while Settings is
             // open is still a phone ringing.
             .relative()
+            .child(crate::glide::ends_on_click())
             .on_action(cx.listener(|app, _: &FocusSearch, window, cx| {
                 app.focus_search(window, cx);
             }))
@@ -6631,16 +6737,26 @@ impl Render for WhatsAppApp {
         .child(
             gpui::canvas(
                 move |_, window, cx| {
-                    entity.update(cx, |app, _| {
-                        app.keyboard_surfaces.call_card = call_card;
-                        app.keyboard_surfaces.paste_preview = paste_preview_open;
-                        app.keyboard_surfaces.message_delete = message_delete_open;
-                    });
+                    // Every scrolled frame comes through here, so the app is
+                    // only updated for something new.
+                    let drawn = entity.read(cx).keyboard_surfaces;
+                    let surfaces = KeyboardSurfaces {
+                        call_card,
+                        paste_preview: paste_preview_open,
+                        message_delete: message_delete_open,
+                        ..drawn
+                    };
+                    if surfaces != drawn {
+                        entity.update(cx, |app, _| app.keyboard_surfaces = surfaces);
+                    }
                     let entity = entity.downgrade();
                     window.defer(cx, move |window, cx| {
-                        let _ = entity.update(cx, |app, cx| {
-                            app.sync_overlay_focus(window, cx);
-                        });
+                        let Some(entity) = entity.upgrade() else {
+                            return;
+                        };
+                        if entity.read(cx).overlay_focus_is_stale(cx) {
+                            entity.update(cx, |app, cx| app.sync_overlay_focus(window, cx));
+                        }
                     });
                 },
                 |_, (), _, _| {},

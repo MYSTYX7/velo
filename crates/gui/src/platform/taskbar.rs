@@ -9,7 +9,7 @@
 /// call, since this module has no theme of its own.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Badge {
-    /// "1"–"99", or "99+" — the rail's own labels.
+    /// "1"–"9", or "9+": more does not fit in a size that can be read.
     pub label: String,
     /// What a screen reader says about the button.
     pub description: String,
@@ -21,8 +21,8 @@ pub struct Badge {
 pub fn label(count: usize) -> Option<String> {
     match count {
         0 => None,
-        1..=99 => Some(count.to_string()),
-        _ => Some("99+".to_owned()),
+        1..=9 => Some(count.to_string()),
+        _ => Some("9+".to_owned()),
     }
 }
 
@@ -206,17 +206,18 @@ mod imp {
         state.taskbar.clone()
     }
 
-    /// The overlay's size in pixels: the small-icon size at the window's DPI,
-    /// so the badge is drawn for the screen rather than scaled to it.
+    /// The size the badge is drawn at: twice the small-icon size at the
+    /// window's DPI. The shell scales it down, and both the disc and the
+    /// digits come out smoother than drawn at so few pixels.
     fn icon_size(hwnd: HWND) -> i32 {
         let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
-        unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.clamp(16, 64)
+        unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.clamp(16, 64) * 2
     }
 
     /// The badge as an icon: an antialiased disc with the label knocked out
     /// of it in `ink`.
     fn draw(badge: &Badge, size: i32) -> Option<*mut core::ffi::c_void> {
-        let coverage = text_coverage(&badge.label, size)?;
+        let coverage = super::centred(&text_coverage(&badge.label, size)?, size as usize);
         let pixels = super::compose(&coverage, size as usize, badge.fill, badge.ink);
         unsafe {
             let (color, bits) = dib(size)?;
@@ -280,12 +281,11 @@ mod imp {
                 return None;
             };
             let old_bitmap = SelectObject(dc, bitmap);
-            // Two digits fill the disc; "99+" needs a smaller face to fit
-            // inside it: at half the disc its "+" was cut off at the edge.
-            let height = if label.len() > 2 {
-                size * 40 / 100
+            // One digit fills the disc; "9+" needs a smaller face to fit.
+            let height = if label.len() > 1 {
+                size * 64 / 100
             } else {
-                size * 68 / 100
+                size * 80 / 100
             };
             let face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
             let font = CreateFontW(
@@ -387,6 +387,36 @@ mod imp {
     }
 }
 
+/// The label moved to the middle of the square by what can be seen of it. A
+/// font centres the room it keeps around a digit, which leaves a "1" to one
+/// side.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn centred(coverage: &[u8], size: usize) -> Vec<u8> {
+    let seen = |x: usize, y: usize| coverage[y * size + x] > 64;
+    let columns = (0..size).filter(|&x| (0..size).any(|y| seen(x, y)));
+    let rows = (0..size).filter(|&y| (0..size).any(|x| seen(x, y)));
+    let shift = |mut inked: Box<dyn Iterator<Item = usize> + '_>| {
+        let first = inked.next()?;
+        let last = inked.last().unwrap_or(first);
+        Some((size as isize - 1 - (first + last) as isize).div_euclid(2))
+    };
+    let (Some(right), Some(down)) = (shift(Box::new(columns)), shift(Box::new(rows))) else {
+        return coverage.to_vec();
+    };
+    let mut out = vec![0; coverage.len()];
+    for y in 0..size {
+        for x in 0..size {
+            let from = x
+                .checked_add_signed(-right)
+                .zip(y.checked_add_signed(-down));
+            if let Some((from_x, from_y)) = from.filter(|&(x, y)| x < size && y < size) {
+                out[y * size + x] = coverage[from_y * size + from_x];
+            }
+        }
+    }
+    out
+}
+
 /// The badge's pixels, as the 32-bit BGRA an icon wants (straight alpha):
 /// a disc of `fill` filling the square, antialiased at its edge, with `ink`
 /// wherever `coverage` says the label is.
@@ -419,11 +449,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_label_matches_the_rail() {
+    fn the_label_stays_short_enough_to_read() {
         assert_eq!(label(0), None);
-        assert_eq!(label(7).as_deref(), Some("7"));
-        assert_eq!(label(99).as_deref(), Some("99"));
-        assert_eq!(label(100).as_deref(), Some("99+"));
+        assert_eq!(label(9).as_deref(), Some("9"));
+        assert_eq!(label(10).as_deref(), Some("9+"));
+        assert_eq!(label(250).as_deref(), Some("9+"));
+    }
+
+    #[test]
+    fn the_label_is_centred_by_what_can_be_seen() {
+        let size = 8;
+        let mut coverage = vec![0u8; size * size];
+        for (x, y) in [(0, 1), (1, 1), (0, 2), (1, 2)] {
+            coverage[y * size + x] = 255;
+        }
+        let moved = centred(&coverage, size);
+        let inked: Vec<_> = (0..size * size)
+            .filter(|&at| moved[at] > 0)
+            .map(|at| (at % size, at / size))
+            .collect();
+        assert_eq!(inked, [(3, 3), (4, 3), (3, 4), (4, 4)]);
+        assert_eq!(centred(&[0; 16], 4), [0; 16], "nothing to move");
     }
 
     #[test]

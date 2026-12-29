@@ -228,6 +228,16 @@ hindi_catalog! {
     SaveAs => "इस रूप में सहेजें…";
     Close => "बंद करें";
     LoadingImage => "तस्वीर लोड हो रही है...";
+    LoadingVideo => "वीडियो लोड हो रहा है…";
+    CouldNotPlayThatVideo => "यह वीडियो नहीं चल सका";
+    VideoPosition => "वीडियो में जगह";
+    VideoVolume => "आवाज़";
+    SoundOff => "आवाज़ बंद करें · M";
+    SoundOn => "आवाज़ चालू करें · M";
+    FullScreen => "फ़ुल स्क्रीन · F";
+    LeaveFullScreen => "फ़ुल स्क्रीन से बाहर · F";
+    PreviousInAlbum => "पिछला · Page Up";
+    NextInAlbum => "अगला · Page Down";
     Edited => "बदला गया";
     LoadingFullQuality => "पूरी क्वालिटी लोड हो रही है…";
     ZoomIn => "ज़ूम इन करें";
@@ -384,6 +394,10 @@ hindi_catalog! {
     DoodleSmall => "छोटा";
     DoodleMedium => "मध्यम";
     DoodleLarge => "बड़ा";
+    StartAtSignIn => "साइन इन करते ही Velo शुरू करें";
+    StartAtSignInDetail => "Velo बैकग्राउंड में चुपचाप चलता है, ताकि विंडो बंद होने पर भी मैसेज और कॉल आते रहें।";
+    OpenWindowAtSignIn => "विंडो भी खोलें";
+    OpenWindowAtSignInDetail => "Velo सिर्फ़ बैकग्राउंड में चलने के बजाय वहीं खुलता है जहाँ आपने उसे छोड़ा था।";
     AppearanceAutoSave => "थीम और वॉलपेपर अपने आप सेव होते हैं।";
     Copy => "कॉपी करें";
     CopyText => "टेक्स्ट कॉपी करें";
@@ -426,7 +440,7 @@ hindi_catalog! {
     PickerGifs => "GIF";
     GifPickerEmpty => "आपके भेजे या मिले GIF यहाँ दिखेंगे। भेजने के लिए अटैच → GIF या लूपिंग वीडियो चुनें।";
     AttachGif => "GIF या लूपिंग वीडियो";
-    MentionSomeone => "किसी का उल्लेख करें";
+    MentionEveryone => "सभी";
     EmojiGifsStickers => "इमोजी, GIF और स्टिकर";
     NoGroups => "कोई ग्रुप नहीं";
     NoArchivedChats => "कोई आर्काइव चैट नहीं";

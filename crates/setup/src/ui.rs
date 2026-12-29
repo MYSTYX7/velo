@@ -157,6 +157,7 @@ struct Setup {
 
 impl Setup {
     fn new(uninstall: bool, cx: &mut Context<Self>) -> Self {
+        let existing = system::installed_version();
         Self {
             focus: cx.focus_handle(),
             uninstall,
@@ -165,9 +166,12 @@ impl Setup {
             } else {
                 Screen::Welcome
             },
-            existing: system::installed_version(),
             desktop_shortcut: true,
-            start_at_sign_in: true,
+            // An update offers what is set, so it does not turn on again what
+            // was turned off in Velo or in Task Manager.
+            start_at_sign_in: existing.is_none()
+                || velo_platform::windows_desktop::start_at_sign_in(),
+            existing,
             open_when_done: true,
             remove_data: false,
             signed_in: system::has_existing_sign_in(),

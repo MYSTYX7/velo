@@ -146,6 +146,9 @@ impl fmt::Display for UnknownDensityError {
 
 impl std::error::Error for UnknownDensityError {}
 
+/// The height of a line of a message, in text sizes.
+pub(crate) const MESSAGE_LEADING: f32 = 1.42;
+
 /// Leave headroom for vowel signs and stacked marks in the same paragraph.
 /// Called when parsing a message, never in the timeline's paint loop.
 pub(crate) fn message_leading(text: &str) -> f32 {
@@ -159,7 +162,7 @@ pub(crate) fn message_leading(text: &str) -> f32 {
     {
         1.56
     } else {
-        1.42
+        MESSAGE_LEADING
     }
 }
 
@@ -257,7 +260,7 @@ impl Metrics {
 
     /// As [`Self::scaled`], and additionally responsive to density. Vertical
     /// rhythm, control frames and padding use this.
-    fn dense(&self, design_px: f32) -> Pixels {
+    pub(crate) fn dense(&self, design_px: f32) -> Pixels {
         px(design_px * self.rem_size / REFERENCE_REM * self.density.scale())
     }
 }
@@ -418,8 +421,6 @@ tokens! {
     icon_media = scaled(20.0);
     /// The play control at the centre of a video.
     icon_media_large = scaled(32.0);
-    /// The same, once a video is playing and the control gives way to it.
-    icon_media_playing = scaled(24.0);
 
     // ---- fine geometry ------------------------------------------------
     //

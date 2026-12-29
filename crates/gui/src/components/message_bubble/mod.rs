@@ -64,7 +64,6 @@ use crate::components::{emoji_only, parts};
 use crate::responsive::ResponsiveLayout;
 use crate::theme::{ActiveProductTheme as _, Metrics};
 use crate::utils::format_time_local;
-use crate::video::VideoPlayerState;
 use velo_core::ChatMessage;
 
 /// Everything one bubble needs, gathered by the list.
@@ -104,8 +103,9 @@ pub struct BubbleProps {
     /// gap is narrow and the corners are tight.
     pub meets_above: bool,
     pub meets_below: bool,
-    pub video_player_state: Option<VideoPlayerState>,
-    pub video_frame: Option<Arc<RenderImage>>,
+    /// A played video's first picture, once its file has taken the place of
+    /// the thumbnail.
+    pub video_poster: Option<Arc<RenderImage>>,
     pub decoded_image: Option<RetainedImage>,
     /// The picture a location or a link preview carried with it.
     pub card_image: Option<RetainedImage>,
@@ -804,8 +804,7 @@ pub fn render_message_bubble(
                                             entity.clone(),
                                             MediaProps {
                                                 chat_jid: props.chat_jid.clone(),
-                                                video_player_state: props.video_player_state,
-                                                video_frame: props.video_frame.clone(),
+                                                video_poster: props.video_poster.clone(),
                                                 decoded_image: props.decoded_image.clone(),
                                                 audio: props.audio,
                                                 playback_speed: props.playback_speed,
@@ -1324,7 +1323,7 @@ fn is_lone_sticker(message: &ChatMessage) -> bool {
 /// Only the side the message came from changes, so authorship survives even
 /// when the two bubble colours are close. There a bubble is tight where it
 /// meets its neighbour, and the last one keeps the tail.
-fn bubble_corners(
+pub(super) fn bubble_corners(
     is_from_me: bool,
     starts_run: bool,
     ends_run: bool,
@@ -1389,7 +1388,7 @@ fn picture_corners(
     }
 }
 
-fn rounded_corners<E: Styled>(el: E, corners: Corners<Pixels>) -> E {
+pub(super) fn rounded_corners<E: Styled>(el: E, corners: Corners<Pixels>) -> E {
     el.rounded_tl(corners.top_left)
         .rounded_tr(corners.top_right)
         .rounded_bl(corners.bottom_left)
@@ -1397,7 +1396,7 @@ fn rounded_corners<E: Styled>(el: E, corners: Corners<Pixels>) -> E {
 }
 
 /// Apply the theme's bubble fill and border to a bubble, sticker header, or pill.
-fn style_bubble_surface<E: Styled>(
+pub(super) fn style_bubble_surface<E: Styled>(
     el: E,
     bubble_bg: gpui::Hsla,
     is_from_me: bool,

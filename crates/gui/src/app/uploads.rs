@@ -258,11 +258,15 @@ impl WhatsAppApp {
                         Err(error) => warn!("photo preparation failed: {error}"),
                     }
                 }
-                let media = matches!(
-                    file.kind,
-                    velo_core::OutgoingMedia::Image | velo_core::OutgoingMedia::Sticker
-                )
-                .then(|| super::attaching::echo_of(&file, file.kind));
+                let media = match file.kind {
+                    velo_core::OutgoingMedia::Image | velo_core::OutgoingMedia::Sticker => {
+                        Some(super::attaching::echo_of(&file, file.kind))
+                    }
+                    velo_core::OutgoingMedia::Video | velo_core::OutgoingMedia::Gif => {
+                        super::attaching::video_echo(&file.bytes)
+                    }
+                    velo_core::OutgoingMedia::Document => None,
+                };
                 Some((file, media))
             });
             cx.spawn(async move |entity: WeakEntity<Self>, cx| {

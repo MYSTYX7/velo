@@ -15,9 +15,6 @@ use crate::payload;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const PUBLISHER: &str = "Ruchin Audichya";
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Velo";
-const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-/// The Run value Velo's own "Start at sign-in" switch reads and writes.
-const RUN_NAME: &str = "Velo";
 /// Velo's taskbar and notification identity; the window sets the same one.
 const APP_ID: &str = "io.github.RuchinAudichya.Velo";
 const WINDOW_EXE: &str = "velo.exe";
@@ -160,7 +157,8 @@ pub fn install(options: Option<Options>, progress: &dyn Fn(Step)) -> Result<(), 
 
     progress(Step::Registering);
     if let Some(options) = options {
-        set_start_at_sign_in(options.start_at_sign_in, &dir.join(DAEMON_EXE))?;
+        velo_platform::windows_desktop::set_start_at_sign_in(options.start_at_sign_in, &dir)
+            .map_err(|e| format!("Could not change what starts at sign-in: {e}"))?;
     }
     register_uninstaller(&dir, &entries)?;
     register_whatsapp_handler(&dir);
@@ -240,15 +238,7 @@ pub fn uninstall(remove_data: bool, progress: &dyn Fn(Step)) -> Result<(), Strin
     schedule_cleanup(&dir).map_err(|e| format!("Could not start uninstaller cleanup: {e}"))?;
     remove_link_into(&start_menu_link(), &dir);
     remove_link_into(&desktop_link(), &dir);
-    if let Ok(key) = CURRENT_USER.create(RUN_KEY)
-        && key.get_string(RUN_NAME).is_ok_and(|value| {
-            value
-                .to_lowercase()
-                .contains(&dir.to_string_lossy().to_lowercase())
-        })
-    {
-        let _ = key.remove_value(RUN_NAME);
-    }
+    let _ = velo_platform::windows_desktop::forget_start_at_sign_in(&dir);
     let _ = CURRENT_USER.remove_tree(UNINSTALL_KEY);
     unregister_whatsapp_handler();
     if remove_data {
@@ -387,19 +377,6 @@ fn velo_is_running() -> Result<bool, String> {
     Ok(names
         .iter()
         .any(|name| listing.contains(&format!("\"{name}\""))))
-}
-
-fn set_start_at_sign_in(enabled: bool, daemon: &Path) -> Result<(), String> {
-    let key = CURRENT_USER
-        .create(RUN_KEY)
-        .map_err(|e| format!("Could not open the sign-in list: {e}"))?;
-    if enabled {
-        key.set_string(RUN_NAME, format!("\"{}\"", daemon.display()))
-            .map_err(|e| format!("Could not start Velo at sign-in: {e}"))
-    } else {
-        let _ = key.remove_value(RUN_NAME);
-        Ok(())
-    }
 }
 
 fn register_uninstaller(dir: &Path, entries: &[payload::Entry]) -> Result<(), String> {
