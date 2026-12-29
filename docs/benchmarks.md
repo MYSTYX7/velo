@@ -20,7 +20,7 @@ Each figure is the median of 10 samples, 30 seconds apart, of private bytes summ
 
 **Read these with care.**
 
-- Neither reading is a controlled test. The second flatters Velo: its window had been open for 6 minutes, while WhatsApp had been running for over 8 hours. Use the first for a general claim. There, Velo's window had been open for 65 minutes and its service for over a day.
+- Neither reading is a controlled test. The second flatters Velo: its window had been open for 6 minutes, while WhatsApp had been running for over 8 hours. WhatsApp was not measured freshly opened. Use the first for comparisons. There, Velo's window had been open for 65 minutes and its service for over a day.
 - In the first reading Velo was minimised and WhatsApp's window was hidden. In the second, other windows covered both for most of the time.
 - Private bytes include memory that Windows has compressed or paged out. Free RAM was low, 1.1 to 2.2 GiB. The part resident in RAM that belongs to each app alone (median private working set) was higher for Velo in the first reading, 34.6 against 19.6 MB, and lower in the second, 38.6 against 89.0 MB.
 - CPU time over the 270 seconds was 2.50 s for Velo and 0.58 s for WhatsApp in the first reading, and 2.58 s and 2.70 s in the second. This does not support a claim of lower CPU use.
