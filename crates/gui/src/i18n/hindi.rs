@@ -443,6 +443,8 @@ hindi_catalog! {
     Copy => "कॉपी करें";
     CopyText => "टेक्स्ट कॉपी करें";
     Forward => "फ़ॉरवर्ड करें";
+    ForwardTo => "इन्हें फ़ॉरवर्ड करें";
+    AddAMessage => "संदेश जोड़ें";
     RemindMe => "याद दिलाएँ";
     DeleteForEveryone => "सबके लिए हटाएँ";
     DeleteForMe => "मेरे लिए हटाएँ";

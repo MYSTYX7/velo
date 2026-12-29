@@ -647,6 +647,7 @@ async fn manual_whatsapp_retry_reaches_the_session_while_offline() {
         &no_plugins(),
         &commands,
         &outbox(),
+        &AccountRegistry::new(),
     )
     .await;
     assert!(matches!(
@@ -724,6 +725,69 @@ fn live_bridge() -> (Commands, tokio::task::JoinHandle<()>) {
     (commands, task)
 }
 
+/// A message of another account is asked for where it is, and one of an
+/// account that is not here is not looked for in the wrong place.
+#[tokio::test]
+async fn a_forward_from_another_account_reads_the_message_there() {
+    let hub = connected_hub();
+    let work = velo_core::AccountId::new(2).unwrap();
+    let forward = || Request {
+        id: Some(7),
+        request: ClientRequest::ForwardMessage {
+            source_jid: "a@s.whatsapp.net".into(),
+            message_id: "3EB0A".into(),
+            target_jid: "b@s.whatsapp.net".into(),
+            source_account: Some(work),
+        },
+    };
+    let accounts = AccountRegistry::new();
+    let (commands, _untouched) = bridge(CommandOutcome::Accepted);
+    let answer = handle_request(
+        forward(),
+        &hub,
+        &no_plugins(),
+        &commands,
+        &outbox(),
+        &accounts,
+    )
+    .await;
+    assert!(matches!(
+        parse(answer.frame),
+        DaemonMessage::Error {
+            id: Some(7),
+            error: ProtocolError::Refused { .. }
+        }
+    ));
+
+    let (theirs, asked) = bridge(CommandOutcome::Accepted);
+    assert!(accounts.insert(Arc::new(AccountRuntime::new(
+        work,
+        crate::state::StateHub::for_account(work),
+        no_plugins(),
+        theirs.clone(),
+    ))));
+    let (commands, taken) = bridge(CommandOutcome::Accepted);
+    handle_request(
+        forward(),
+        &hub,
+        &no_plugins(),
+        &commands,
+        &outbox(),
+        &accounts,
+    )
+    .await;
+    let Some(Action::ForwardMessage {
+        source: Some(source),
+        ..
+    }) = taken.await.unwrap()
+    else {
+        panic!("the forward was not handed over with its source");
+    };
+    assert!(source.same_channel(&theirs));
+    drop((source, theirs, accounts));
+    assert!(asked.await.unwrap().is_none());
+}
+
 /// The follow-up this replaced: these parsed and were answered
 /// `Unsupported`. They now reach the session.
 #[tokio::test]
@@ -739,7 +803,15 @@ async fn a_command_reaches_the_session_rather_than_being_refused() {
         mentions: Default::default(),
         preview: None,
     })));
-    let answer = handle_request(request, &hub, &no_plugins(), &commands, &outbox()).await;
+    let answer = handle_request(
+        request,
+        &hub,
+        &no_plugins(),
+        &commands,
+        &outbox(),
+        &AccountRegistry::new(),
+    )
+    .await;
     assert!(matches!(
         parse(answer.frame),
         DaemonMessage::Accepted { .. }
@@ -787,6 +859,7 @@ async fn a_picked_file_reaches_the_session_as_it_was_described() {
         &no_plugins(),
         &commands,
         &outbox(),
+        &AccountRegistry::new(),
     )
     .await;
     assert!(matches!(
@@ -847,6 +920,7 @@ async fn gui_edit_and_delete_reach_the_session_without_an_early_ack() {
             &plugins,
             &commands,
             &outbox(),
+            &AccountRegistry::new(),
         )
         .await;
         assert!(
@@ -891,7 +965,15 @@ async fn gui_message_mutations_require_an_answer_id() {
             for_everyone: true,
         }),
     ] {
-        let answer = handle_request(bare(request), &hub, &no_plugins(), &commands, &outbox()).await;
+        let answer = handle_request(
+            bare(request),
+            &hub,
+            &no_plugins(),
+            &commands,
+            &outbox(),
+            &AccountRegistry::new(),
+        )
+        .await;
         assert!(matches!(
             parse(answer.frame),
             DaemonMessage::Error {
@@ -918,7 +1000,15 @@ async fn a_refusal_at_execution_time_reaches_the_client() {
         through_message_id: None,
         silent: false,
     }));
-    let answer = handle_request(request, &hub, &no_plugins(), &commands, &outbox()).await;
+    let answer = handle_request(
+        request,
+        &hub,
+        &no_plugins(),
+        &commands,
+        &outbox(),
+        &AccountRegistry::new(),
+    )
+    .await;
     assert!(matches!(
         parse(answer.frame),
         DaemonMessage::Error {
@@ -944,7 +1034,15 @@ async fn a_session_lost_mid_command_is_reported_as_such() {
         mentions: Default::default(),
         preview: None,
     })));
-    let answer = handle_request(request, &hub, &no_plugins(), &commands, &outbox()).await;
+    let answer = handle_request(
+        request,
+        &hub,
+        &no_plugins(),
+        &commands,
+        &outbox(),
+        &AccountRegistry::new(),
+    )
+    .await;
     assert!(matches!(
         parse(answer.frame),
         DaemonMessage::Error {
@@ -971,7 +1069,15 @@ async fn a_command_is_refused_while_there_is_no_session_to_carry_it() {
         mentions: Default::default(),
         preview: None,
     })));
-    let answer = handle_request(request, &hub, &no_plugins(), &commands, &outbox()).await;
+    let answer = handle_request(
+        request,
+        &hub,
+        &no_plugins(),
+        &commands,
+        &outbox(),
+        &AccountRegistry::new(),
+    )
+    .await;
     assert!(matches!(
         parse(answer.frame),
         DaemonMessage::Error {
@@ -1002,6 +1108,7 @@ async fn a_shutdown_is_acknowledged_before_it_is_carried_out() {
         &no_plugins(),
         &commands,
         &outbox(),
+        &AccountRegistry::new(),
     )
     .await;
     assert!(matches!(
@@ -1080,7 +1187,15 @@ async fn a_window_request_is_published_rather_than_acted_on() {
     let mut signals = hub.subscribe_signals();
 
     let request = bare(ClientRequest::ShowWindow);
-    let answer = handle_request(request, &hub, &no_plugins(), &commands, &outbox()).await;
+    let answer = handle_request(
+        request,
+        &hub,
+        &no_plugins(),
+        &commands,
+        &outbox(),
+        &AccountRegistry::new(),
+    )
+    .await;
     assert!(matches!(
         parse(answer.frame),
         DaemonMessage::Accepted { .. }
@@ -1569,7 +1684,15 @@ async fn a_plugin_install_takes_nothing_but_a_staged_payload() {
             upload: "f-3EB0A".into(),
         }),
     };
-    let answer = handle_request(request, &hub, &no_plugins(), &commands, &outbox).await;
+    let answer = handle_request(
+        request,
+        &hub,
+        &no_plugins(),
+        &commands,
+        &outbox,
+        &AccountRegistry::new(),
+    )
+    .await;
     assert!(
         matches!(
             answered(answer, &mut answers).await,
@@ -1597,7 +1720,15 @@ async fn a_plugin_install_whose_payload_never_arrived_is_refused() {
             upload: velo_ipc::staged_key(&format!("no-such-plugin-{}", std::process::id())),
         }),
     };
-    let answer = handle_request(request, &hub, &no_plugins(), &commands, &outbox).await;
+    let answer = handle_request(
+        request,
+        &hub,
+        &no_plugins(),
+        &commands,
+        &outbox,
+        &AccountRegistry::new(),
+    )
+    .await;
     assert!(matches!(
         answered(answer, &mut answers).await,
         DaemonMessage::Error {
@@ -1624,7 +1755,15 @@ async fn the_plugin_answers_that_are_the_answer_need_an_id() {
         ClientRequest::ListInstalledPlugins,
     ] {
         let named = format!("{request:?}");
-        let answer = handle_request(bare(request), &hub, &no_plugins(), &commands, &outbox).await;
+        let answer = handle_request(
+            bare(request),
+            &hub,
+            &no_plugins(),
+            &commands,
+            &outbox,
+            &AccountRegistry::new(),
+        )
+        .await;
         assert!(
             matches!(
                 answered(answer, &mut answers).await,
@@ -1657,7 +1796,15 @@ async fn removing_a_plugin_is_answered_without_the_session() {
             plugin: format!("never-installed-{}", std::process::id()),
         },
     };
-    let answer = handle_request(request, &hub, &no_plugins(), &commands, &outbox).await;
+    let answer = handle_request(
+        request,
+        &hub,
+        &no_plugins(),
+        &commands,
+        &outbox,
+        &AccountRegistry::new(),
+    )
+    .await;
     assert!(
         matches!(
             answered(answer, &mut answers).await,
@@ -1691,7 +1838,15 @@ async fn an_ensure_avatars_request_dispatches_to_session_bridge() {
         }),
     };
 
-    let answer = handle_request(request, &hub, &no_plugins(), &commands, &outbox).await;
+    let answer = handle_request(
+        request,
+        &hub,
+        &no_plugins(),
+        &commands,
+        &outbox,
+        &AccountRegistry::new(),
+    )
+    .await;
     assert!(matches!(
         answered(answer, &mut answers).await,
         DaemonMessage::Accepted { id: Some(99) }
@@ -1729,7 +1884,15 @@ async fn a_refusal_names_the_request_it_refused() {
             preview: None,
         })),
     };
-    let answer = handle_request(request, &hub, &no_plugins(), &commands, &outbox()).await;
+    let answer = handle_request(
+        request,
+        &hub,
+        &no_plugins(),
+        &commands,
+        &outbox(),
+        &AccountRegistry::new(),
+    )
+    .await;
     assert!(matches!(
         parse(answer.frame),
         DaemonMessage::Error {
@@ -2522,6 +2685,7 @@ async fn offline_and_terminal_audio_observations_reach_only_the_local_action() {
             &no_plugins(),
             &commands,
             &outbox(),
+            &AccountRegistry::new(),
         )
         .await;
         assert!(matches!(

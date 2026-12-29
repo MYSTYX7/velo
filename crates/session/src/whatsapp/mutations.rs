@@ -16,10 +16,13 @@ use whatsapp_rust::waproto::{buffa::MessageField, whatsapp as wa};
 
 use super::WhatsAppClient;
 use super::reactions::{Given, ReactionSticker};
-use crate::exec::Task;
+use crate::exec::{MaybeSend, Task};
 
 /// What a send-like mutation produced: the server-assigned message id.
 pub type SendId = String;
+
+/// A message as WhatsApp sent it, for a holder that only passes it on.
+pub type MessageProto = Box<wa::Message>;
 
 /// Once the remote delete succeeds, a local writer failure must not invite a
 /// retry of a mutation that already happened. Keep the local update ordered
@@ -529,6 +532,30 @@ impl WhatsAppClient {
         })
     }
 
+    /// A stored message as WhatsApp sent it, for another account to forward.
+    pub fn stored_message(
+        &self,
+        chat_jid: String,
+        message_id: String,
+    ) -> Task<Result<MessageProto, String>> {
+        let session = self.session.clone();
+        self.exec.spawn(async move {
+            let chat: Jid = chat_jid
+                .parse()
+                .map_err(|_| "not a chat address".to_string())?;
+            let Some(live) = session.lock().await.clone() else {
+                return Err("no session yet".to_string());
+            };
+            live.chat_store
+                .message(&chat, &message_id)
+                .await
+                .map_err(|e| format!("database query failed: {e}"))?
+                .ok_or_else(|| "message not found".to_string())?
+                .message
+                .ok_or_else(|| "that message has no forwardable content".to_string())
+        })
+    }
+
     /// Forward a stored message to another chat.
     ///
     /// The stored proto is forwarded, not rebuilt: media already on the CDN
@@ -540,27 +567,30 @@ impl WhatsAppClient {
         message_id: String,
         target_chat_jid: String,
     ) -> Task<Result<SendId, String>> {
+        let stored = self.stored_message(source_chat_jid, message_id);
+        self.forward_from(
+            async move { stored.await.map_err(|error| error.to_string())? },
+            target_chat_jid,
+        )
+    }
+
+    /// Forward the message `source` answers with, which another account may
+    /// be the one to hold.
+    pub fn forward_from(
+        &self,
+        source: impl Future<Output = Result<MessageProto, String>> + MaybeSend + 'static,
+        target_chat_jid: String,
+    ) -> Task<Result<SendId, String>> {
         let session = self.session.clone();
         let reload = self.reload.clone();
         self.exec.spawn(async move {
-            let source: Jid = source_chat_jid
-                .parse()
-                .map_err(|_| "not a chat address".to_string())?;
             let target: Jid = target_chat_jid
                 .parse()
                 .map_err(|_| "not a chat address".to_string())?;
             let Some(live) = session.lock().await.clone() else {
                 return Err("no session yet".to_string());
             };
-            let stored = live
-                .chat_store
-                .message(&source, &message_id)
-                .await
-                .map_err(|e| format!("database query failed: {e}"))?
-                .ok_or_else(|| "message not found".to_string())?;
-            let Some(proto) = stored.message.map(|boxed| *boxed) else {
-                return Err("that message has no forwardable content".to_string());
-            };
+            let proto = source.await?;
             let result = live
                 .client
                 .forward_message(target.clone(), &proto)

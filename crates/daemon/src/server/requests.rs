@@ -14,6 +14,7 @@ use std::sync::Arc;
 use velo_ipc::{CallAction, ClientRequest, DaemonMessage, ProtocolError, Request, RequestId};
 
 use super::{always, error_frame};
+use crate::account::AccountRegistry;
 use crate::session_bridge::{Action, CommandOutcome, Commands, Outbox, SessionCommand};
 use crate::state::StateHub;
 
@@ -84,6 +85,7 @@ pub(super) async fn handle_request(
     plugins: &Arc<velo_plugin_host::Plugins>,
     commands: &Commands,
     outbox: &Outbox,
+    accounts: &AccountRegistry,
 ) -> Answer {
     // Every arm below answers under `id`, which is what lets a client match
     // an answer to the thing it asked — and why nothing here has to invent a
@@ -268,10 +270,21 @@ pub(super) async fn handle_request(
             source_jid,
             message_id,
             target_jid,
+            source_account,
         } => {
             let id = match addressed(id, "a forward needs an id") {
                 Ok(id) => id,
                 Err(answer) => return answer,
+            };
+            let source = match source_account.filter(|account| *account != hub.account_id()) {
+                Some(account) => match accounts.get(account) {
+                    Some(runtime) => Some(runtime.commands()),
+                    None => {
+                        let detail = "the account the message is in is not here".to_string();
+                        return acted(Err(ProtocolError::Refused { detail }));
+                    }
+                },
+                None => None,
             };
             out_of_band(
                 hub,
@@ -282,6 +295,7 @@ pub(super) async fn handle_request(
                     source_jid,
                     message_id,
                     target_jid,
+                    source,
                     answer_to: outbox.clone(),
                 },
             )

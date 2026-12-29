@@ -378,6 +378,11 @@ tokens! {
     /// Beside a typing bubble, and in the sidebar footer.
     avatar_inline = dense(28.0);
     avatar_call = dense(64.0);
+    /// A chat a message can be forwarded to, picked by its picture.
+    avatar_tile = dense(62.0);
+    /// The window those are picked in, four to a line.
+    forward_width = dense(440.0);
+    forward_height = dense(520.0);
     /// The presence dot on an avatar.
     #[expect(
         dead_code,

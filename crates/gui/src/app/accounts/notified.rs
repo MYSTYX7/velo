@@ -125,10 +125,9 @@ impl WhatsAppApp {
 
     /// The connection `chat`'s account is followed over, if that account can
     /// send now.
-    fn session_elsewhere(&self, chat: &str) -> Option<&Session> {
+    fn session_elsewhere(&self, chat: &str) -> Option<crate::session::SessionHandle> {
         let (account, _) = self.elsewhere(chat)?;
-        self.overview(account).filter(|account| account.connected)?;
-        self.accounts.others.get(&account)?.session.as_ref()
+        self.sending_session(Some(account))
     }
 
     pub(in crate::app) fn reply_elsewhere(&mut self, chat: &str, text: &str) -> bool {
