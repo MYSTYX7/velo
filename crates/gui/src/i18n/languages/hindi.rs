@@ -337,8 +337,9 @@ translation! {
     WorkOffline => "ऑफ़लाइन काम करें";
     TryAgain => "फिर कोशिश करें";
     ConnectingText => "जुड़ रहे हैं…";
-    CameraOff => "कैमरा बंद";
-    NoCamera => "कैमरा नहीं";
+    TheirCameraIsOff => "उनका कैमरा बंद है";
+    TheirVideoStopped => "उनका वीडियो रुक गया है";
+    SwapCallPictures => "दोनों तस्वीरें आपस में बदलें";
     TurnTheCameraOff => "कैमरा बंद करें";
     TurnTheCameraOn => "कैमरा चालू करें";
     Unmute => "अनम्यूट";

@@ -35,6 +35,8 @@ impl PreviewDecoder {
         for pixel in bytes.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
         }
+        // As in the call itself, so the preview is what will be seen there.
+        crate::video::mirror_in_place(&mut bytes, width);
         let image = image::RgbaImage::from_raw(width as u32, height as u32, bytes)
             .ok_or(crate::tr!(InvalidPreviewImage))?;
         Ok(Some(Arc::new(RenderImage::new(

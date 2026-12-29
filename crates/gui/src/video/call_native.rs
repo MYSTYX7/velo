@@ -32,7 +32,7 @@ use openh264::formats::YUVSource as _;
 use smallvec::SmallVec;
 use velo_core::{CallVideoFrame, VideoStream};
 
-use super::geometry::{Rotation, swap_rb_in_place, write_bgra_rotated};
+use super::geometry::{Rotation, mirror_in_place, swap_rb_in_place, write_bgra_rotated};
 
 use super::recovery::h264::MAX_PIXELS;
 use super::recovery::{Recovery, RecoverySink};
@@ -308,7 +308,11 @@ fn decode_loop(
                 continue;
             }
         };
-        let Some(image) = scratch.render(&picture, Rotation::to_upright(unit.orientation)) else {
+        let Some(image) = scratch.render(
+            &picture,
+            Rotation::to_upright(unit.orientation),
+            stream == VideoStream::Local,
+        ) else {
             continue;
         };
         recovery.output();
@@ -337,7 +341,12 @@ struct Scratch {
 }
 
 impl Scratch {
-    fn render(&mut self, yuv: &DecodedYUV<'_>, rotation: Rotation) -> Option<Arc<RenderImage>> {
+    fn render(
+        &mut self,
+        yuv: &DecodedYUV<'_>,
+        rotation: Rotation,
+        mirrored: bool,
+    ) -> Option<Arc<RenderImage>> {
         let (width, height) = yuv.dimensions();
         if width == 0 || height == 0 || width.saturating_mul(height) > MAX_PIXELS {
             log::warn!("refusing a {width}x{height} video frame");
@@ -368,6 +377,9 @@ impl Scratch {
         } else {
             (width, height)
         };
+        if mirrored {
+            mirror_in_place(&mut turned, drawn_width);
+        }
         let image = RgbaImage::from_raw(drawn_width as u32, drawn_height as u32, turned)?;
         Some(Arc::new(RenderImage::new(SmallVec::from_elem(
             Frame::new(image),

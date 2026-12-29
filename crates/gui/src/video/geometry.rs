@@ -160,6 +160,21 @@ pub(super) fn swap_rb_in_place(pixels: &mut [u8]) {
     }
 }
 
+/// Turn a picture into its mirror image, row by row, where it lies.
+///
+/// For the view of oneself: people know their own face from mirrors, and one
+/// that moves the other way is hard to straighten a collar by. Only ever
+/// drawn, never sent.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+pub(crate) fn mirror_in_place(pixels: &mut [u8], width: usize) {
+    if width == 0 {
+        return;
+    }
+    for row in pixels.chunks_exact_mut(width * 4) {
+        row.as_chunks_mut::<4>().0.reverse();
+    }
+}
+
 #[cfg(test)]
 pub(super) fn into_bgra_rotated(
     pixels: Vec<u8>,
@@ -251,6 +266,24 @@ mod tests {
         assert_eq!(frame_byte_len(1280, 0), None);
         assert_eq!(frame_byte_len(7681, 4320), None);
         assert_eq!(frame_byte_len(usize::MAX, 2), None);
+    }
+
+    #[test]
+    fn a_mirror_turns_each_row_and_no_colours() {
+        let pixel = |n: u8| [n, n + 1, n + 2, 255];
+        let mut picture: Vec<u8> = [10, 20, 30, 40, 50, 60]
+            .into_iter()
+            .flat_map(pixel)
+            .collect();
+        let upright = picture.clone();
+        mirror_in_place(&mut picture, 3);
+        let expected: Vec<u8> = [30, 20, 10, 60, 50, 40]
+            .into_iter()
+            .flat_map(pixel)
+            .collect();
+        assert_eq!(picture, expected);
+        mirror_in_place(&mut picture, 3);
+        assert_eq!(picture, upright);
     }
 
     #[test]

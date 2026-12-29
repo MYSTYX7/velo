@@ -350,8 +350,9 @@ catalog! {
     ThisWindowWonTOpenTheAccount => ("This window won't open the account", "Não foi possível abrir a conta nesta janela");
     TryAgain => ("Try again", "Tentar novamente");
     ConnectingText => ("connecting…", "conectando…");
-    CameraOff => ("camera off", "câmera desligada");
-    NoCamera => ("no camera", "sem câmera");
+    TheirCameraIsOff => ("Their camera is off", "A câmera da outra pessoa está desligada");
+    TheirVideoStopped => ("Their video has stopped", "O vídeo da outra pessoa parou");
+    SwapCallPictures => ("Switch the two pictures", "Trocar as duas imagens");
     TurnTheCameraOff => ("Turn the camera off", "Desligar câmera");
     TheyAskedForVideoTurnTheCameraOn => ("They asked for video — turn the camera on", "Solicitaram vídeo, ligue a câmera");
     TurnTheCameraOn => ("Turn the camera on", "Ligar câmera");

@@ -19,6 +19,8 @@ pub struct CallCard {
     presentation: Presentation,
     /// The microphone and speaker choices are open.
     pub(crate) device_menu: bool,
+    /// Our own picture is the large one and theirs is in the corner.
+    pub(crate) swapped: bool,
     /// Where the card was dragged to, as an offset from its default corner.
     /// Kept across calls for the same reason.
     offset: Point<Pixels>,
@@ -95,6 +97,7 @@ impl CallCard {
     /// stays.
     pub fn call_ended(&mut self) {
         self.device_menu = false;
+        self.swapped = false;
         self.presentation = Presentation::Floating;
         self.drag_anchor = None;
     }
