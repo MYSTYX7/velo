@@ -7,6 +7,7 @@ use velo_core::{IncomingCall, VideoStream};
 
 use super::*;
 use crate::video::CallFrame;
+use wacore::time::Instant;
 
 pub(super) mod alerts;
 use crate::platform::notifications::call_alert::IncomingCallAlert;
@@ -47,9 +48,29 @@ pub struct CallPictures {
     call_id: Option<String>,
     local: Option<Arc<RenderImage>>,
     remote: Option<Arc<RenderImage>>,
+    /// When their newest picture came.
+    remote_at: Option<Instant>,
+    #[cfg(test)]
+    review_still: bool,
 }
 
+/// A camera sends many pictures a second, so this long without one is a
+/// picture that has stopped, not one that is late.
+const STILL_AFTER: std::time::Duration = std::time::Duration::from_secs(4);
+
 impl CallPictures {
+    /// Whether what is drawn of them stopped moving a while ago.
+    fn is_still(&self, now: Instant) -> bool {
+        #[cfg(test)]
+        if self.review_still {
+            return true;
+        }
+        self.remote.is_some()
+            && self
+                .remote_at
+                .is_some_and(|at| now.saturating_duration_since(at) >= STILL_AFTER)
+    }
+
     fn accept(&mut self, frame: CallFrame) {
         if self.call_id.as_deref() != Some(frame.call_id.as_str()) {
             *self = Self {
@@ -59,7 +80,10 @@ impl CallPictures {
         }
         match frame.stream {
             VideoStream::Local => self.local = Some(frame.image),
-            VideoStream::Remote => self.remote = Some(frame.image),
+            VideoStream::Remote => {
+                self.remote = Some(frame.image);
+                self.remote_at = Some(Instant::now());
+            }
         }
     }
 
@@ -82,6 +106,7 @@ impl CallPictures {
         }
         if !call.video.remote {
             self.remote = None;
+            self.remote_at = None;
         }
     }
 
@@ -242,6 +267,24 @@ impl Calls {
         if mode.contains("maximized") {
             self.card.toggle_maximized();
         }
+        if mode.contains("cameraoff") {
+            self.state
+                .set_video(&"review-call".into(), VideoStream::Remote, false);
+            self.state
+                .set_video(&"review-call".into(), VideoStream::Local, true);
+        }
+        if mode.contains("pictures") {
+            for stream in [VideoStream::Local, VideoStream::Remote] {
+                self.state.set_video(&"review-call".into(), stream, true);
+                self.pictures.accept(CallFrame {
+                    call_id: "review-call".into(),
+                    stream,
+                    image: review_picture(stream, mode.contains("portrait")),
+                });
+            }
+            self.card.swapped = mode.contains("swapped");
+            self.pictures.review_still = mode.contains("still");
+        }
     }
 
     pub(super) fn card(&self) -> &CallCard {
@@ -252,6 +295,17 @@ impl Calls {
     /// one to draw.
     pub(super) fn picture(&self, stream: VideoStream) -> Option<&Arc<RenderImage>> {
         self.pictures.of(stream)
+    }
+
+    /// Whether their picture is on screen and has stopped moving.
+    pub(super) fn picture_is_still(&self) -> bool {
+        self.pictures.is_still(Instant::now())
+    }
+
+    /// Show the two pictures the other way around.
+    pub(super) fn swap_pictures(&mut self, cx: &mut Context<Self>) {
+        self.card.swapped = !self.card.swapped;
+        cx.notify();
     }
 
     /// Whether this window's camera is on, or on its way there.
@@ -944,6 +998,14 @@ impl WhatsAppApp {
         cx: &'a App,
     ) -> Option<&'a Arc<RenderImage>> {
         self.calls.read(cx).picture(stream)
+    }
+
+    pub fn call_picture_is_still(&self, cx: &App) -> bool {
+        self.calls.read(cx).picture_is_still()
+    }
+
+    pub fn swap_call_pictures(&mut self, cx: &mut Context<Self>) {
+        self.calls.update(cx, |calls, cx| calls.swap_pictures(cx));
     }
 
     /// Whether this window's camera is on, or on its way there.
@@ -2045,6 +2107,8 @@ mod call_control_tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let (mut cx, app) = crate::app::body::tests::connected_app_fixture(cx);
+        // Where the card rests, not where it is on its way in.
+        cx.update(|_, cx| cx.set_reduce_motion(true));
         app.update(&mut cx, |app, cx| {
             app.calls.update(cx, |calls, cx| {
                 calls.state.set_outgoing(OutgoingCall::new(
@@ -2083,6 +2147,40 @@ mod call_control_tests {
                 );
             }
         }
+        // Both cameras: ours is in the corner, and pressing it swaps the two.
+        app.update(&mut cx, |app, cx| {
+            app.calls.update(cx, |calls, cx| {
+                for stream in [VideoStream::Local, VideoStream::Remote] {
+                    calls.state.set_video(&"view".into(), stream, true);
+                    let picture = image::Frame::new(image::RgbaImage::new(16, 9));
+                    calls.draw_frame(
+                        CallFrame {
+                            call_id: "view".into(),
+                            stream,
+                            image: Arc::new(RenderImage::new(smallvec::SmallVec::from_elem(
+                                picture, 1,
+                            ))),
+                        },
+                        cx,
+                    );
+                }
+            });
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let pane = cx.debug_bounds("call-video-panes").unwrap();
+        let corner = cx.debug_bounds("call-picture-corner").unwrap();
+        assert!(pane.contains(&corner.origin) && pane.contains(&corner.bottom_right()));
+        cx.simulate_click(corner.center(), gpui::Modifiers::none());
+        cx.read(|cx| {
+            let app = app.read(cx);
+            assert!(app.call_card(cx).swapped);
+            assert!(
+                app.call_maximized(cx),
+                "a press on the corner is not one on the call"
+            );
+        });
         app.update(&mut cx, |app, cx| app.toggle_call_maximized(cx));
         cx.run_until_parked();
         cx.read(|cx| assert!(!app.read(cx).call_maximized(cx)));
@@ -2203,6 +2301,48 @@ mod call_control_tests {
             }
         });
     }
+}
+
+/// An invented face in an invented room: warm for them, cool for us.
+#[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
+fn review_picture(stream: VideoStream, portrait: bool) -> Arc<RenderImage> {
+    let ours = stream == VideoStream::Local;
+    let (width, height) = if portrait && !ours {
+        (540, 960)
+    } else {
+        (1280, 720)
+    };
+    let picture = image::RgbaImage::from_fn(width, height, |x, y| {
+        let (x, y) = (x as f32 / width as f32, y as f32 / height as f32);
+        let ratio = width as f32 / height as f32;
+        let from = |cx: f32, cy: f32, rx: f32, ry: f32| {
+            (((x - cx) * ratio / rx).powi(2) + ((y - cy) / ry).powi(2)).sqrt()
+        };
+        let [r, g, b] = if from(0.5, 0.42, 0.17, 0.22) < 1.0 {
+            [232., 184., 150.]
+        } else if from(0.5, 0.36, 0.2, 0.24) < 1.0 {
+            [62., 42., 38.]
+        } else if from(0.5, 1.08, 0.42, 0.42) < 1.0 {
+            if ours {
+                [70., 120., 200.]
+            } else {
+                [190., 90., 70.]
+            }
+        } else {
+            let light = 90. + 90. * (1.0 - from(0.15, 0.1, 1.6, 1.2).min(1.0));
+            if ours {
+                [light * 0.6, light * 0.8, light]
+            } else {
+                [light * 1.1, light * 0.9, light * 0.7]
+            }
+        };
+        // `RenderImage` reads BGRA.
+        image::Rgba([b as u8, g as u8, r as u8, 255])
+    });
+    Arc::new(RenderImage::new(smallvec::SmallVec::from_elem(
+        image::Frame::new(picture),
+        1,
+    )))
 }
 
 #[cfg(test)]
@@ -2333,6 +2473,35 @@ mod call_tests {
             "the previous call's frame went with it"
         );
         assert!(pictures.of(VideoStream::Local).is_some());
+    }
+
+    /// A frozen face is the one thing a video call must not pass off as live.
+    #[test]
+    fn a_picture_that_stops_coming_is_said_to_be_still_until_the_next_one() {
+        let frame = |stream| CallFrame {
+            call_id: "call-1".to_string(),
+            stream,
+            image: Arc::new(image()),
+        };
+        let mut pictures = CallPictures::default();
+        assert!(
+            !pictures.is_still(Instant::now() + STILL_AFTER),
+            "nothing drawn yet"
+        );
+
+        pictures.accept(frame(VideoStream::Remote));
+        assert!(!pictures.is_still(Instant::now()));
+        let later = Instant::now() + STILL_AFTER;
+        assert!(pictures.is_still(later));
+
+        pictures.accept(frame(VideoStream::Local));
+        assert!(
+            pictures.is_still(later),
+            "our own camera says nothing of theirs"
+        );
+
+        pictures.accept(frame(VideoStream::Remote));
+        assert!(!pictures.is_still(Instant::now()));
     }
 
     /// One pixel, which is all any of this needs: the tests are about which

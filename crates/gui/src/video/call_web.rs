@@ -426,6 +426,9 @@ impl Stream {
             Some(self.sink()),
         ) {
             Ok(decoder) => {
+                if self.stream == VideoStream::Local {
+                    decoder.mirror();
+                }
                 if log::log_enabled!(log::Level::Debug) {
                     let call_id = self.call_id.clone();
                     let stream = self.stream;

@@ -49,6 +49,8 @@ pub use platform::StreamingVideoDecoder;
 
 // A live call's two directions, decoded off the IPC thread.
 pub use call::{CallFrame, CallVideo, FrameSink, LatestFrames};
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use geometry::mirror_in_place;
 pub use recovery::RecoverySink;
 
 // Video player state machine

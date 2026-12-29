@@ -65,7 +65,7 @@ catalog! {
     LabsScheduleHint => ("Messages that send themselves, once or on repeat.", "Envie mensagens uma vez ou de forma recorrente.");
     LabsCallsHint => ("Keep the voice and video call buttons out of the chat header. Calls can still come in.", "Oculte os botões de voz e vídeo no topo da conversa. Você ainda recebe chamadas.");
     LabsHeaderHint => ("A calmer chat header.", "Menos botões no topo da conversa.");
-    LabsTrials => ("New in 1.8.1", "Novidades da 1.8.1");
+    LabsTrials => ("New features to try", "Novidades para testar");
     LabsTrialsHint => ("Finished, but not yet tried on enough real accounts. Turn on what you want to test.", "Prontas, mas ainda pouco testadas em contas reais. Ative o que quiser testar.");
     TrialAccounts => ("Several accounts", "Várias contas");
     TrialAccountsHint => ("Add another WhatsApp account to this window. Accounts you added stay if you turn this off.", "Adicione outra conta do WhatsApp nesta janela. As contas adicionadas continuam se você desativar.");
@@ -242,11 +242,11 @@ catalog! {
     QuickDocument => ("Attach a document", "Anexar documento");
     QuickPalette => ("Command palette", "Paleta de comandos");
     NewsTitle => ("What’s new in Velo", "Novidades do Velo");
-    NewsDocument => ("Several accounts, sticker reactions, status replies and more are ready to try in Settings, Velo Labs. They are off until you turn them on.", "Várias contas, reações com figurinha, respostas a status e mais estão nas Configurações, em Velo Labs. Ficam desativadas até você ativar.");
-    NewsSave => ("Files show their first page. Pictures and files wait at the message box, ready to crop and caption.", "Arquivos mostram a primeira página. Fotos e arquivos esperam na caixa de mensagem, prontos para cortar e legendar.");
-    NewsGroup => ("Replies to a community’s announcement now stay under it.", "As respostas a um aviso da comunidade agora ficam junto dele.");
-    NewsTheme => ("Save a status while you watch it. Videos open large, with controls.", "Salve um status enquanto assiste. Vídeos abrem grandes, com controles.");
-    NewsChat => ("React with any emoji. Type : and a name to find one.", "Reaja com qualquer emoji. Digite : e um nome para achar um.");
+    NewsDocument => ("Calls keep their sound on a weak connection, and say so when it breaks up.", "As chamadas mantêm o som em conexões fracas e avisam quando ele falha.");
+    NewsSave => ("Video calls show a bigger picture and a mirror of you. Click your picture to swap the two.", "As chamadas de vídeo mostram uma imagem maior e você como em um espelho. Clique na sua imagem para trocar as duas.");
+    NewsGroup => ("Answer a group’s message in private, from the message’s menu.", "Responda em particular a uma mensagem do grupo, pelo menu da mensagem.");
+    NewsTheme => ("Forward by picking pictures of your chats, with an optional note.", "Encaminhe escolhendo as fotos das conversas, com um recado se quiser.");
+    NewsChat => ("New messages can wait as cards while you are in another chat. Turn it on in Settings, Velo Labs.", "Novas mensagens podem esperar em cartões enquanto você está em outra conversa. Ative nas Configurações, em Velo Labs.");
     NewsContinue => ("Continue", "Continuar");
     KeepInVelo => ("Download to Velo", "Baixar no Velo");
     SaveToDownloads => ("Download", "Baixar");
@@ -350,8 +350,9 @@ catalog! {
     ThisWindowWonTOpenTheAccount => ("This window won't open the account", "Não foi possível abrir a conta nesta janela");
     TryAgain => ("Try again", "Tentar novamente");
     ConnectingText => ("connecting…", "conectando…");
-    CameraOff => ("camera off", "câmera desligada");
-    NoCamera => ("no camera", "sem câmera");
+    TheirCameraIsOff => ("Their camera is off", "A câmera da outra pessoa está desligada");
+    TheirVideoStopped => ("Their video has stopped", "O vídeo da outra pessoa parou");
+    SwapCallPictures => ("Switch the two pictures", "Trocar as duas imagens");
     TurnTheCameraOff => ("Turn the camera off", "Desligar câmera");
     TheyAskedForVideoTurnTheCameraOn => ("They asked for video — turn the camera on", "Solicitaram vídeo, ligue a câmera");
     TurnTheCameraOn => ("Turn the camera on", "Ligar câmera");

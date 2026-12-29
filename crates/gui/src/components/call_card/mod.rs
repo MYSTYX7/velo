@@ -76,6 +76,7 @@ pub fn render_call_card(
             .map(|call| {
                 div().w_full().bg(cx.theme().secondary).child(video::panes(
                     call,
+                    entity.clone(),
                     app,
                     metrics,
                     layout.viewport().height * 0.4,
@@ -109,6 +110,13 @@ pub fn render_call_card(
     // Clamped for drawing without disturbing what was stored: a window that
     // shrinks and grows again puts the card back where it was put.
     let inset = metrics.space_xxl();
+    // Filling the window means filling it, up to the strip with the window's
+    // own buttons: a wide margin leaves slices of the chats around the call.
+    let (top, side) = if card.is_maximized() {
+        (maximized_top(metrics), metrics.space_sm())
+    } else {
+        (inset, inset)
+    };
     let offset = if card.is_maximized() {
         gpui::Point::default()
     } else {
@@ -146,8 +154,8 @@ pub fn render_call_card(
             .key_context(CALL_CONTEXT)
             .track_focus(focus_handle)
             .absolute()
-            .top(inset + offset.y)
-            .right(inset - offset.x)
+            .top(top + offset.y)
+            .right(side - offset.x)
             .on_action({
                 let entity = entity.clone();
                 move |_: &AcceptCall, _window, cx| {
@@ -191,6 +199,16 @@ pub fn render_call_card(
             .children(waiting)
             .into_any_element(),
     )
+}
+
+/// Where a call that fills the window starts, below the window's own strip.
+/// A page has no strip of ours.
+fn maximized_top(metrics: Metrics) -> gpui::Pixels {
+    if cfg!(target_family = "wasm") {
+        metrics.space_sm()
+    } else {
+        gpui_component::TITLE_BAR_HEIGHT + metrics.space_xs()
+    }
 }
 
 /// "Marcos is also calling", with the one control that answers it.
@@ -252,9 +270,15 @@ fn expanded_card(
     let wide = stage
         .active()
         .map_or_else(|| stage.is_video(), ActiveCall::shows_video);
+    let (across, down) = if card.is_maximized() {
+        let side = metrics.space_sm();
+        (side * 2.0, maximized_top(metrics) + side)
+    } else {
+        (metrics.space_xxl() * 2.0, metrics.space_xxl() * 2.0)
+    };
     let available = gpui::Size {
-        width: (layout.viewport().width - metrics.space_xxl() * 2.0).max(gpui::px(0.0)),
-        height: (layout.viewport().height - metrics.space_xxl() * 2.0).max(gpui::px(0.0)),
+        width: (layout.viewport().width - across).max(gpui::px(0.0)),
+        height: (layout.viewport().height - down).max(gpui::px(0.0)),
     };
     let width = if card.is_maximized() {
         available.width
@@ -265,6 +289,15 @@ fn expanded_card(
     }
     .min(available.width);
 
+    // A second caller's strip hangs under the card and needs its room.
+    let waiting_height = if app.call_state(cx).waiting().is_some() {
+        metrics.touch_target() + metrics.space_lg()
+    } else {
+        gpui::px(0.0)
+    };
+    // With a picture to show, the whole window is the picture's.
+    let fills = card.is_maximized() && stage.active().is_some_and(ActiveCall::shows_video);
+
     let body = match stage {
         Stage::Incoming(call) => {
             ringing::incoming(call, entity.clone(), app, metrics, cx).into_any_element()
@@ -273,11 +306,6 @@ fn expanded_card(
             ringing::outgoing(call, entity.clone(), app, metrics, cx).into_any_element()
         }
         Stage::Active(call) if call.shows_video() => {
-            let waiting_height = if app.call_state(cx).waiting().is_some() {
-                metrics.touch_target() + metrics.space_lg()
-            } else {
-                gpui::px(0.0)
-            };
             let reserved = waiting_height
                 + metrics.call_drag_handle_height()
                 + metrics.touch_target()
@@ -306,6 +334,11 @@ fn expanded_card(
     crate::motion::rise_in(
         div()
             .w(width)
+            .when(fills, |el| {
+                el.h((available.height - waiting_height).max(gpui::px(0.0)))
+                    .flex()
+                    .flex_col()
+            })
             .rounded(metrics.radius_xl())
             .bg(cx.theme().secondary)
             .border_1()
@@ -409,7 +442,7 @@ fn minimized_pill(
     let detail = stage
         .active()
         .map(|call| call.elapsed_label())
-        .unwrap_or_else(|| "ringing".to_string());
+        .unwrap_or_else(|| waiting_label(stage).to_string());
 
     div()
         .flex()
@@ -503,8 +536,7 @@ fn mobile_banner(
     let name = stage.peer_name().to_string();
     let detail = match stage {
         Stage::Active(call) => call.elapsed_label(),
-        Stage::Incoming(_) => crate::tr!(IncomingCall).to_string(),
-        Stage::Outgoing(call) => outgoing_label(call).to_string(),
+        waiting => waiting_label(waiting).to_string(),
     };
 
     div()
@@ -631,14 +663,10 @@ fn mobile_banner(
         )
 }
 
-/// What a call we placed is doing, in the words the peer's side would use.
-fn outgoing_label(call: &velo_core::OutgoingCall) -> &'static str {
-    use velo_core::OutgoingCallState;
-    match call.state {
-        OutgoingCallState::Initiating => crate::tr!(Calling),
-        OutgoingCallState::Ringing => crate::tr!(Ringing),
-        OutgoingCallState::Connected => "connected",
-        OutgoingCallState::Declined => "declined",
-        OutgoingCallState::Timeout => crate::tr!(NoAnswer),
+/// What a call that nobody has answered yet is doing.
+fn waiting_label(stage: &Stage) -> &'static str {
+    match stage {
+        Stage::Outgoing(call) => crate::i18n::Language::current().outgoing_status(call.state),
+        _ => crate::tr!(IncomingCall),
     }
 }

@@ -459,6 +459,11 @@ impl Decoder {
         self.inner.decode_queue_size()
     }
 
+    /// Draw every picture from here on as its mirror image.
+    pub fn mirror(&self) {
+        self.readback.mirrored.set(true);
+    }
+
     /// Turn the next pictures a different way.
     ///
     /// A call's orientation travels on each frame, so this is set before the
@@ -556,6 +561,8 @@ type DiagnosticsReporter = Rc<dyn Fn(Diagnostics, bool)>;
 struct Readback {
     spare: RefCell<Option<js_sys::Uint8Array>>,
     bgra: Cell<Option<bool>>,
+    /// Draw the mirror image, for the view of oneself.
+    mirrored: Cell<bool>,
     probe: RefCell<Option<js_sys::Promise>>,
     stats: Cell<Option<Diagnostics>>,
     reporter: RefCell<Option<DiagnosticsReporter>>,
@@ -728,6 +735,8 @@ async fn read_frame(
     // clockwise rotation, then horizontal flip, before the caller's transform.
     let internal = Rotation::from_quarter_turns((frame.rotation() / 90.0) as u8);
     let rotation = rotation.after_frame(internal, flip);
+    // The last thing done to the picture, so it undoes a flip of its own.
+    let flip = flip != readback.mirrored.get();
 
     // The decoder's own geometry, never the container's. See
     // [`super::geometry::frame_byte_len`] for why that distinction is the one
