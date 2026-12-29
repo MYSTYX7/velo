@@ -92,7 +92,10 @@ impl WhatsAppApp {
     pub(super) fn picture_caller(&self, id: &str, chat: &str, cx: &mut Context<Self>) {
         let (session, jid) = match self.elsewhere(chat) {
             Some((_, jid)) => (self.session_elsewhere(chat), jid),
-            None => (self.client.as_ref().map(Session::handle), chat),
+            None => (
+                self.client.as_ref().map(crate::session::Session::handle),
+                chat,
+            ),
         };
         let (Some(session), Some(cache)) = (session, self.media_cache()) else {
             return;
