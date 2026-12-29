@@ -129,6 +129,10 @@ macro_rules! hindi_format {
 
 macro_rules! formatted_catalog {
     ($($key:ident($($arg:ident),*) => ($en:literal, $pt:literal $(, $hi:literal)?);)*) => {
+        #[cfg_attr(
+            not(windows),
+            allow(dead_code, reason = "the notification Velo draws itself is only on Windows")
+        )]
         impl Language {
             $(pub fn $key(self, $($arg: impl std::fmt::Display),*) -> String {
                 match self {

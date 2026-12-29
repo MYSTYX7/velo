@@ -48,6 +48,8 @@ pub(crate) mod message_menu;
 pub(crate) mod message_pins;
 mod messages;
 pub mod notices;
+#[cfg(windows)]
+mod notified;
 mod own_reactions;
 mod paging;
 pub(crate) mod people;
@@ -1863,7 +1865,7 @@ impl WhatsAppApp {
                                 .update(cx, |app, _| app.notification_window)
                                 .ok()
                                 .flatten()
-                                .or_else(|| cx.windows().first().copied());
+                                .or_else(|| own_windows(cx).first().copied());
                             let Some(target) = target else {
                                 return;
                             };
@@ -1927,7 +1929,7 @@ impl WhatsAppApp {
                             // ordinary — the person closed the window at the
                             // same moment the tray asked for it — so a stale
                             // handle is a debug line, not an error.
-                            for window in cx.windows() {
+                            for window in own_windows(cx) {
                                 if window
                                     .update(cx, |_, window, _| window.activate_window())
                                     .is_err()
@@ -1942,7 +1944,7 @@ impl WhatsAppApp {
                     // link: raise it, then show the invite prompt here.
                     FromDaemon::OpenLink(url) => {
                         cx.update(|cx| {
-                            for target in cx.windows() {
+                            for target in own_windows(cx) {
                                 let _ = target.update(cx, |_, window, cx| {
                                     window.activate_window();
                                     let _ = entity.update(cx, |app, cx| {
@@ -3526,6 +3528,8 @@ impl WhatsAppApp {
         self.pending_attachment_previews.clear();
         self.notified_messages.clear();
         crate::platform::clear_notifications();
+        #[cfg(windows)]
+        crate::own_notification::clear(cx);
         self.pending_notification_tags.clear();
         self.latest_notification_tag = None;
         self.notification_retry_task = None;
@@ -5475,6 +5479,12 @@ impl WhatsAppApp {
         });
         let avatar_key = chat.avatar_cache_key.clone();
         let is_group = chat.is_group;
+        #[cfg(windows)]
+        let words = chat
+            .messages
+            .iter()
+            .rfind(|message| message.id == message_id)
+            .map(notified::words);
         self.notified_messages.insert(key, ());
         while self.notified_messages.len() > REMEMBERED_MESSAGES {
             self.notified_messages.shift_remove_index(0);
@@ -5489,6 +5499,20 @@ impl WhatsAppApp {
             None => title,
         };
         let tag = notification_tag(chat_jid);
+        #[cfg(windows)]
+        if let Some(words) = words {
+            let people = self.unasked_people([chat_jid, sender]);
+            self.demand_people(people);
+            let card = crate::own_notification::Message {
+                chat: chat_jid.to_owned(),
+                title: title.clone(),
+                group: is_group,
+                words,
+            };
+            if crate::own_notification::show(card, cx) {
+                return;
+            }
+        }
         let media_cache = self.media_cache();
         crate::platform::notifications::play_message_chime(is_group);
         // The native path can include a cached profile image as a content
@@ -6081,6 +6105,15 @@ fn notification_body(message: &ChatMessage, is_group: bool) -> String {
         Some(velo_core::ForMe::Reply) => crate::tr!(replied_to_you, name, text),
         None => format!("{name}: {text}"),
     }
+}
+
+/// Every window a person opens and sees, without those of notifications.
+fn own_windows(cx: &App) -> Vec<gpui::AnyWindowHandle> {
+    #[allow(unused_mut, reason = "only Windows has any to leave out")]
+    let mut windows = cx.windows();
+    #[cfg(windows)]
+    windows.retain(|window| !crate::own_notification::owns(window.window_id(), cx));
+    windows
 }
 
 /// Stable, opaque identity for one conversation's desktop notification.

@@ -351,6 +351,9 @@ hindi_catalog! {
     React => "प्रतिक्रिया दें";
     Reactions => "रिएक्शन";
     Reply => "जवाब दें";
+    NotificationNow => "अभी";
+    OneMoreMessage => "1 और संदेश";
+    TestNotificationWorks => "आपके नोटिफ़िकेशन काम कर रहे हैं।";
     ImageTapToDownload => "फ़ोटो";
     Image => "[तस्वीर]";
     StickerTapToDownload => "स्टिकर";
@@ -384,6 +387,7 @@ hindi_catalog! {
     DownloadingAudio => "ऑडियो डाउनलोड हो रहा है…";
     AudioUnavailable => "ऑडियो उपलब्ध नहीं";
     PlaybackSpeed => "चलाने की गति";
+    NotSent => "नहीं भेजा गया";
     NotSentRetry => "नहीं भेजा गया · फिर कोशिश करें";
     SendThisMessageAgain => "यह संदेश फिर से भेजें";
     Edit => "बदलें";

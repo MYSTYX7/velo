@@ -30,6 +30,9 @@
 //! VELO_REVIEW_MENU opens the menu of the message VELO_REVIEW_MENU_ID, at
 //! VELO_REVIEW_MENU_AT (parts of the window, like `0.5x0.9`), and presses
 //! VELO_REVIEW_MENU_KEYS. VELO_REVIEW_PHOTO=own makes that a photo of ours.
+//! VELO_REVIEW_NOTIFICATION shows the notification Velo draws itself on Windows:
+//! `one`, `long`, `photo`, `photo-alone`, `group`, `busy`, `two` or `pile`, and
+//! with VELO_REVIEW_NOTIFICATION_REAL also in the corner of the screen.
 use super::*;
 use crate::components::{BubbleText, message_bubble::BubbleProps};
 use crate::theme::{self, Preset, ThemeSettings};
@@ -1684,6 +1687,133 @@ fn seed_group_review_chat(app: &mut WhatsAppApp) {
     app.invalidate_chat_cache();
 }
 
+/// The notification's cards, on a plain ground instead of the desktop.
+#[cfg(windows)]
+struct NotificationSheet {
+    cards: Entity<crate::own_notification::Cards>,
+    /// The cards only borrow it.
+    _app: Entity<WhatsAppApp>,
+}
+
+#[cfg(windows)]
+impl gpui::Render for NotificationSheet {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+        use gpui::{ParentElement as _, Styled as _};
+        gpui::div()
+            .size_full()
+            .bg(gpui::rgb(0x5b6b7a))
+            .child(self.cards.clone())
+    }
+}
+
+#[cfg(windows)]
+fn review_notification(
+    app: Entity<WhatsAppApp>,
+    kind: &str,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> Entity<gpui_component::Root> {
+    const GROUP: &str = "hikes@g.us";
+    const PEOPLE: [(&str, &str); 4] = [
+        ("kai@example.invalid", "Kai"),
+        ("mira@example.invalid", "Mira"),
+        ("lea@example.invalid", "Lea"),
+        ("theo@example.invalid", "Theo"),
+    ];
+    let script: Vec<(&str, usize, &str)> = match kind {
+        "group" => vec![
+            (GROUP, 2, "Bring something warm"),
+            (GROUP, 2, "And good shoes"),
+            (GROUP, 0, "I have the map"),
+            (GROUP, 3, "@You which bus do we take?"),
+        ],
+        "busy" => (0..9)
+            .map(|n| (GROUP, n % 4, "Then we take the early bus"))
+            .collect(),
+        "two" => vec![
+            ("", 0, "Shall I bring the rope too?"),
+            (GROUP, 3, "The one at nine"),
+        ],
+        "pile" => vec![
+            ("", 0, "One"),
+            ("", 1, "Two"),
+            ("", 2, "Three"),
+            (GROUP, 3, "Four"),
+            ("", 3, "Five"),
+        ],
+        "photo" => vec![("", 1, "photo:The view this morning")],
+        "photo-alone" => vec![("", 1, "photo:")],
+        "long" => vec![(
+            "",
+            0,
+            "If the weather stays like this we could also go around the lake and come back over the ridge, it is a bit longer but the view is much better and there is a hut where we can eat something warm before the last part of the way down to the station",
+        )],
+        _ => vec![
+            ("", 0, "I have the map"),
+            ("", 0, "And two thermos flasks 🎉"),
+            ("", 0, "Shall I bring the rope too?"),
+        ],
+    };
+    let messages = app.update(cx, |app, cx| {
+        app.app_state = AppState::Connected;
+        app.account_jid = Some("1@example.invalid".into());
+        for (jid, name) in PEOPLE.into_iter().chain([(GROUP, "Weekend hikes")]) {
+            app.chats
+                .push(Arc::new(Chat::with_name(jid.into(), name.into())));
+        }
+        for (jid, _) in &PEOPLE[..3] {
+            review_member_picture(app, jid);
+        }
+        let mut messages = Vec::new();
+        for (n, (chat, who, text)) in script.into_iter().enumerate() {
+            let (jid, name) = PEOPLE[who];
+            let chat = if chat.is_empty() { jid } else { chat };
+            let (photo, text) = match text.strip_prefix("photo:") {
+                Some(text) => (true, text),
+                None => (false, text),
+            };
+            let mut message = ChatMessage::new_incoming(format!("n{n}"), jid.into(), text.into());
+            message.sender_name = Some(name.into());
+            if text.starts_with("@You") {
+                message.mentions = Some(std::iter::once(0..4).collect());
+                message.for_me = Some(velo_core::ForMe::Mention);
+            }
+            if photo {
+                message.media = Some(velo_core::MediaContent::image(
+                    Arc::new(include_bytes!("../../assets/wallpapers/sunset-coast.jpg").to_vec()),
+                    "image/jpeg".into(),
+                    true,
+                ));
+            }
+            if n == 2 && kind == "one" {
+                message.add_reaction("👍".into(), "1@example.invalid".into());
+            }
+            let title = app.find_chat(chat).unwrap().name.clone();
+            messages.push(crate::own_notification::Message {
+                chat: chat.into(),
+                title,
+                group: chat == GROUP,
+                words: super::notified::words(&message),
+            });
+            app.add_message_to_chat(chat, message, cx);
+        }
+        messages
+    });
+    let real = std::env::var_os("VELO_REVIEW_NOTIFICATION_REAL").is_some();
+    if real {
+        crate::own_notification::start(app.downgrade(), window.window_handle(), cx);
+        for message in messages.clone() {
+            assert!(
+                crate::own_notification::show(message, cx),
+                "Windows says no"
+            );
+        }
+    }
+    let cards = crate::own_notification::review(&app, messages, window, cx);
+    let sheet = cx.new(|_| NotificationSheet { cards, _app: app });
+    cx.new(|cx| gpui_component::Root::new(sheet, window, cx))
+}
+
 #[test]
 #[ignore = "interactive GPUI review using synthetic chats"]
 fn synthetic_desktop() {
@@ -1760,6 +1890,10 @@ fn synthetic_desktop() {
             if let Ok(page) = std::env::var("VELO_REVIEW_PHOTOS") {
                 let sheet = cx.new(|_| PhotoSheet::new(app, &page));
                 return cx.new(|cx| gpui_component::Root::new(sheet, window, cx));
+            }
+            #[cfg(windows)]
+            if let Ok(kind) = std::env::var("VELO_REVIEW_NOTIFICATION") {
+                return review_notification(app, &kind, window, cx);
             }
             app.update(cx, |app, cx| {
                 app.account_window = Some(window.window_handle());

@@ -79,6 +79,13 @@ impl Avatar {
         self
     }
 
+    /// A group's avatar without the marker, for where a badge is too much.
+    #[cfg(windows)]
+    pub fn unmarked_group(mut self, is_group: bool) -> Self {
+        self.is_group = is_group;
+        self
+    }
+
     /// The surface behind the avatar, so a badge can ring itself in it.
     ///
     /// Without this the ring uses the panel colour, which is wrong on a
