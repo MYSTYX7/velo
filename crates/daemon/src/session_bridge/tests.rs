@@ -854,6 +854,14 @@ fn an_outgoing_call_is_state_a_new_window_can_attach_to() {
         placeholder_id: "ui-call-1".into(),
         is_video: false,
     });
+    let shown = |bridge: &Bridge| bridge.hub.call_state().outgoing().unwrap().state;
+    assert_eq!(
+        shown(&bridge),
+        velo_core::OutgoingCallState::Initiating,
+        "the server has the call, and nothing rings yet"
+    );
+    bridge.observe(UiEvent::OutgoingCallRinging("call-1".into()));
+    assert_eq!(shown(&bridge), velo_core::OutgoingCallState::Ringing);
     bridge.observe(UiEvent::CallAccepted("call-1".into()));
 
     let calls = bridge.hub.call_state();

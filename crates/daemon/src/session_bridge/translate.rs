@@ -53,6 +53,7 @@ impl Bridge {
                     | UiEvent::PairCode { .. }
                     | UiEvent::IncomingCall(_)
                     | UiEvent::OutgoingCallStarted { .. }
+                    | UiEvent::OutgoingCallRinging(_)
                     | UiEvent::CallAccepted(_)
                     | UiEvent::CallAnswered { .. }
             )
@@ -156,22 +157,19 @@ impl Bridge {
                 placeholder_id,
                 is_video,
             } => {
-                // Renamed *and* advanced: the placeholder id was ours, and the
-                // server answering with the real one is also what says the
-                // call has started ringing at the far end. Leaving the state
-                // to say "calling…" for the rest of the call was a difference
-                // between the daemon and a front end that applied both.
+                // Renamed and no more: the server has the call, and whether
+                // anything rings at the far end is for the far end to say. A
+                // phone that is off never does.
                 //
                 // Matched on the placeholder, not the recipient: see
                 // `CallState::update_outgoing_call_id`.
-                let mut adopted = false;
                 self.hub.calls(|s| {
-                    adopted = s.update_outgoing_call_id(placeholder_id, call_id.clone(), *is_video);
-                    if adopted {
-                        s.set_outgoing_ringing(call_id);
-                    }
+                    s.update_outgoing_call_id(placeholder_id, call_id.clone(), *is_video);
                 });
             }
+            UiEvent::OutgoingCallRinging(id) => self.hub.calls(|s| {
+                s.set_outgoing_ringing(id);
+            }),
             // Answered, from either side: the call becomes live rather than
             // being cleared. A front end attaching now has to find a call in
             // progress, not an empty state over running audio.
@@ -264,7 +262,11 @@ impl Bridge {
         // worker while this one has not applied the message yet. `read_plan`
         // would refuse it as stale, after the client had cleared its own badge
         // and with nothing to make it ask again.
-        let pending = self.hub.wants_session_events().then(|| event.clone());
+        //
+        // That a phone rings stays here: the call state says it to a window.
+        let pending = (self.hub.wants_session_events()
+            && !matches!(event, UiEvent::OutgoingCallRinging(_)))
+        .then(|| event.clone());
         // Kept for the plugins, which are told once the state below is
         // written; `translate` consumes the event. Cloned only when one of
         // them would actually be handed it — not merely when any are loaded:
