@@ -65,7 +65,7 @@ fn moved(id: &str, who: &str, joined: bool, at: i64) -> Event {
         GroupUpdate::builder()
             .group_jid(jid(GROUP))
             .notification_id(id.to_owned())
-            .timestamp(ts(at))
+            .timestamp(velo_core::clock::library(ts(at)))
             .is_lid_addressing_mode(false)
             .action(Box::new(action))
             .build(),

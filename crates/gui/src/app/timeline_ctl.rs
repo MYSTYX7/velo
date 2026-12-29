@@ -568,7 +568,7 @@ mod jump_button_tests {
                 app.destination = Destination::Chats;
                 let mut chat = Chat::new(JID.into());
                 chat.name = "Test chat".into();
-                let now = wacore::time::now_utc();
+                let now = velo_core::clock::now_utc();
                 for i in 0..count {
                     let id = format!("message-{i}");
                     let body = format!("Message number {i}");

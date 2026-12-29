@@ -29,7 +29,7 @@ pub(super) fn apply_inbound(
         return Ok(());
     }
     let sender = info.source.sender.to_string();
-    let ts_ms = info.timestamp.timestamp_millis();
+    let ts_ms = info.timestamp.as_millis();
 
     // Live push names ride on every message; keep contacts warm from them.
     if !info.push_name.is_empty() && !info.source.is_from_me {

@@ -12,7 +12,6 @@ use log::warn;
 use velo_chat_store::ChatStore;
 use velo_core::{ChatMessage, UiEvent};
 use whatsapp_rust::client::Client;
-use whatsapp_rust::wacore;
 use whatsapp_rust::wacore::types::events::InboundMessage;
 use whatsapp_rust::wacore_binary::jid::{Jid, JidExt as _};
 use whatsapp_rust::waproto::whatsapp as wa;
@@ -179,7 +178,7 @@ impl WhatsAppClient {
                 message_id.clone(),
                 sent.message_id.to_string(),
                 body,
-                wacore::time::now_utc(),
+                velo_core::clock::now_utc(),
             );
             let kept = match kept {
                 Ok(()) => store.flush().await,

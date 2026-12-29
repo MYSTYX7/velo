@@ -1498,7 +1498,7 @@ async fn sync_subscribed_channels(
         .iter()
         .map(|(jid, _, _, revision)| (jid.clone(), *revision))
         .collect();
-    let now = wacore::time::now_utc().timestamp_millis();
+    let now = velo_core::clock::now_utc().timestamp_millis();
     let local: HashMap<_, _> = local
         .into_iter()
         .map(|(jid, name, until, _)| (jid, (name, until.is_some_and(|ms| ms > now))))
@@ -2077,8 +2077,7 @@ mod tests {
                 ..Default::default()
             },
             id: id.to_string().into(),
-            timestamp: whatsapp_rust::wacore::time::from_secs(1_700_000_000)
-                .expect("test timestamp"),
+            timestamp: wacore::time::from_secs(1_700_000_000).expect("test timestamp"),
             ..Default::default()
         };
         Event::Messages(

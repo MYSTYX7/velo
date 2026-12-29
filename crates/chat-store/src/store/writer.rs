@@ -478,7 +478,7 @@ fn apply_writer_msg(
             device_id,
             &chat.to_string(),
             operation_id,
-            wacore::time::now_utc().timestamp_millis(),
+            velo_core::clock::now_utc().timestamp_millis(),
         ),
         WriterMsg::InboundDurability { event, .. } => {
             apply_event(conn, device_id, event, cs, deferred)
@@ -577,7 +577,7 @@ fn apply_writer_msg(
                 while let Some(ack) = deferred.take_matching(
                     msg_id,
                     &chat_str,
-                    wacore::time::now_utc().timestamp_millis(),
+                    velo_core::clock::now_utc().timestamp_millis(),
                 ) {
                     if let AckApplied::Deferrable(_) =
                         apply_server_ack_with_operations(conn, device_id, &ack, cs, deferred)?
@@ -839,7 +839,7 @@ fn apply_writer_msg(
                 )
                 .set((
                     dsl::muted.eq(0),
-                    dsl::decided_at_ms.eq(wacore::time::now_utc().timestamp_millis()),
+                    dsl::decided_at_ms.eq(velo_core::clock::now_utc().timestamp_millis()),
                     dsl::in_snapshot.eq(1),
                 ))
                 .execute(conn)?;
@@ -989,7 +989,7 @@ fn apply_writer_msg(
             // page can bring rows after the window already drew them. Kept as
             // pending evidence so the row is marked watched when it lands;
             // the batch consumes or prunes it.
-            let now = wacore::time::now_utc().timestamp_millis();
+            let now = velo_core::clock::now_utc().timestamp_millis();
             for id in msg_ids.as_slice() {
                 let stored =
                     diesel::select(diesel::dsl::exists(message_row(device_id, &chat_str, id)))

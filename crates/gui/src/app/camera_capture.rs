@@ -71,7 +71,7 @@ impl WhatsAppApp {
                     document: None,
                     file_name: format!(
                         "Velo photo {}.jpg",
-                        wacore::time::now_utc()
+                        velo_core::clock::now_utc()
                             .with_timezone(&chrono::Local)
                             .format("%Y-%m-%d at %H.%M.%S")
                     ),

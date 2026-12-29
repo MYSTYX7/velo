@@ -205,7 +205,7 @@ fn seed_chats(app: &mut WhatsAppApp) {
         .filter(|v| matches!(v, 1000 | 5000 | 10000));
     let stress = std::env::var_os("VELO_REVIEW_10K").is_some() || mixed_size.is_some();
     let images = stress.then(review_images);
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let conversation = if std::env::var_os("VELO_REVIEW_ARABIC").is_some() {
         ARABIC
     } else if std::env::var("VELO_REVIEW_MIXED").as_deref() == Ok("1") {
@@ -438,7 +438,7 @@ fn card_messages(mode: &str, jid: &str) -> Vec<ChatMessage> {
             .unwrap();
         jpeg.into_inner()
     };
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let incoming = |id: &str, text: &str| {
         let mut msg = ChatMessage::new_incoming(id.into(), jid.into(), text.into());
         msg.timestamp = now;
@@ -653,7 +653,7 @@ fn review_group(app: &mut WhatsAppApp, window: &mut Window, cx: &mut Context<Wha
 /// "Message info" over a group or a direct chat, with made-up receipts.
 fn review_message_info(app: &mut WhatsAppApp, mode: &str, cx: &mut Context<WhatsAppApp>) {
     use velo_core::{GroupMember, GroupRoster, MessageInfo, RecipientReceipt};
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let ago = |minutes: i64| Some(now - chrono::TimeDelta::minutes(minutes));
     let people = [
         ("Mira", ago(7), ago(2), None),
@@ -767,7 +767,7 @@ fn review_sender_devices(
             .expect("fixture WebP");
         Arc::new(bytes)
     };
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let long = "Around four would be perfect. The sun comes through the west windows just before five, so we can try the lamps in the dark as well.";
     let rows = [
         ("AC000000000000000000000000000001", "Mira", "ok"),
@@ -1027,7 +1027,7 @@ fn seed_files_review_chat(app: &mut WhatsAppApp, mode: &str, cx: &mut App) -> St
     let mut chat = Chat::new(jid.into());
     chat.is_group = mode == "files-group";
     chat.name = "Studio Eight".into();
-    let start = wacore::time::now_utc() - chrono::TimeDelta::minutes(90);
+    let start = velo_core::clock::now_utc() - chrono::TimeDelta::minutes(90);
     let mut minute = 0;
     let mut add = |from: &str, text: &str, file: Option<(&str, f64, Option<usize>)>| {
         // Files follow each other at once, and anything else after a while.
@@ -1156,7 +1156,7 @@ fn seed_mentions_review_chat(app: &mut WhatsAppApp) {
     let mut group = Chat::new(jid.into());
     group.is_group = true;
     group.name = "Weekend walks".into();
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let people = [("9990001", "Leela Raman"), ("9990002", "Ana Maria Lima")];
     let rows = [
         (
@@ -1215,7 +1215,7 @@ fn seed_poll_review_chat(app: &mut WhatsAppApp) {
     let mut group = Chat::new(jid.into());
     group.is_group = true;
     group.name = "Weekend walks".into();
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let ago = |minutes| now - chrono::TimeDelta::minutes(minutes);
     let people = [
         "Mira",
@@ -1435,7 +1435,7 @@ fn seed_runs_review_chat(app: &mut WhatsAppApp, mode: &str) {
             (MIRA_LAPTOP, "business", None),
         ],
     };
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     for (i, (sender, body, media)) in rows.into_iter().enumerate() {
         let id = format!("review-runs-{i}");
         let mut msg = ChatMessage::new_incoming(id, sender.into(), body.into());
@@ -1516,7 +1516,7 @@ fn seed_unread_review_chat(app: &mut WhatsAppApp) {
     };
     let chat = Arc::make_mut(&mut app.chats[at]);
     chat.messages.clear();
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let rows = [
         (false, "The map looks good.", true),
         (true, "I'll bring the printed version.", true),
@@ -1542,7 +1542,7 @@ const ANNOUNCEMENTS_CHAT: &str = "review-announcements@g.us";
 
 /// Three posts, one of them ours, and the replies to the first.
 fn seed_announcements_review_chat(app: &mut WhatsAppApp) -> Vec<ChatMessage> {
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let said = |id: &str, name: &str, text: &str, minutes: i64| {
         let sender = format!("{}@example.invalid", name.to_lowercase());
         let mut message = ChatMessage::new_incoming(id.into(), sender, text.into());
@@ -1714,7 +1714,7 @@ fn seed_reactions_review_chat(app: &mut WhatsAppApp) {
     let mut group = Chat::new(REACTIONS_CHAT.into());
     group.is_group = true;
     group.name = "Studio collective".into();
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     for (i, (sender, body, reactions)) in rows.into_iter().enumerate() {
         let id = format!("review-reactions-{i}");
         let mut msg = if sender == ME {
@@ -1817,7 +1817,7 @@ fn seed_group_review_chat(app: &mut WhatsAppApp) {
     let mut group = Chat::new(jid.into());
     group.is_group = true;
     group.name = "Studio collective".into();
-    let now = wacore::time::now_utc();
+    let now = velo_core::clock::now_utc();
     let rows = [
         (
             "sample1@example.invalid",
@@ -2169,7 +2169,7 @@ fn synthetic_desktop() {
                                 qr_code: Some(velo_core::Issued::new(
                                     velo_core::CachedQrCode { data, png_bytes },
                                     60,
-                                    wacore::time::now_utc(),
+                                    velo_core::clock::now_utc(),
                                 )),
                                 pair_code: None,
                             }
@@ -2199,7 +2199,7 @@ fn synthetic_desktop() {
                 let account = std::env::var("VELO_REVIEW_ACCOUNTS").unwrap_or_default();
                 if account == "all" {
                     app.show_all_accounts(window, cx);
-                    let now = wacore::time::now_utc();
+                    let now = velo_core::clock::now_utc();
                     let chats = [
                         ("Client: Harbour", 3, 2),
                         ("Mira", 0, 40),
@@ -2757,7 +2757,7 @@ fn review_video(
         ("video-after", photo()),
     ] {
         let mut message = velo_core::fixtures::message(id, CHAT, "");
-        message.timestamp = wacore::time::now_utc();
+        message.timestamp = velo_core::clock::now_utc();
         message.media = media;
         rows.push(message);
     }

@@ -4415,7 +4415,7 @@ impl WhatsAppApp {
 mod hub_date_tests {
     #[test]
     fn pictures_are_filed_under_the_right_heading() {
-        let now = wacore::time::now_utc();
+        let now = velo_core::clock::now_utc();
         let day = chrono::TimeDelta::days(1);
         assert_eq!(super::date_group(now, now), "Today");
         assert_eq!(super::date_group(now - day, now), "Yesterday");

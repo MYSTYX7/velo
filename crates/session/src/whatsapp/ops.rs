@@ -1431,7 +1431,7 @@ const CHANNEL_HISTORY_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 /// queues the request; any reply arrives asynchronously through the normal
 /// history-sync handler.
 async fn request_channel_backfill(client: &std::sync::Arc<whatsapp_rust::Client>, channel: &Jid) {
-    let now = wacore::time::now_utc().timestamp_millis();
+    let now = velo_core::clock::now_utc().timestamp_millis();
     let request = client.fetch_message_history(channel, "", false, now, 50);
     match velo_platform::with_timeout(request, CHANNEL_HISTORY_TIMEOUT).await {
         Some(Ok(_)) => log::debug!("requested channel history from phone"),
@@ -1494,7 +1494,7 @@ pub(super) async fn fetch_channel_history(
             .unwrap_or_else(|| msg.server_id.to_string())
             .into();
         let timestamp = chrono::DateTime::from_timestamp(msg.timestamp as i64, 0)
-            .unwrap_or_else(wacore::time::now_utc);
+            .unwrap_or_else(velo_core::clock::now_utc);
         let source = wacore::types::message::MessageSource {
             chat: channel.clone(),
             sender: channel.clone(),
@@ -1505,7 +1505,7 @@ pub(super) async fn fetch_channel_history(
             source,
             id,
             newsletter_server_id: Some(msg.server_id),
-            timestamp,
+            timestamp: velo_core::clock::library(timestamp),
             ..Default::default()
         };
         batch.push(

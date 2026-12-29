@@ -73,7 +73,7 @@ impl ChatStore {
         Ok(self
             .db()
             .read(move |conn| {
-                let now = wacore::time::now_utc().with_timezone(&Local);
+                let now = velo_core::clock::now_utc().with_timezone(&Local);
                 summarize(conn, device, year, hidden, now).map_err(db_err)
             })
             .await?)
