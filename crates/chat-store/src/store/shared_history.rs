@@ -71,7 +71,7 @@ impl ChatStore {
         preflight(&bytes).map_err(invalid)?;
         let history =
             waproto::codec::group_history_decode(&bytes).map_err(|e| invalid(e.to_string()))?;
-        if history.messages.len() > MAX_MESSAGES {
+        if history.messages.len() + history.comment_messages.len() > MAX_MESSAGES {
             return Err(invalid("message count limit".into()));
         }
         self.tx
@@ -190,7 +190,8 @@ pub(super) fn apply(
     };
     let own = own_participant_jids(conn, device)?;
     let mut quotes = Vec::new();
-    for original in &history.messages {
+    // The replies come after what they answer, which may hold their secret.
+    for original in history.messages.iter().chain(&history.comment_messages) {
         let mut message = original.clone();
         let Some(key) = message.key.as_option_mut() else {
             continue;
@@ -275,7 +276,10 @@ pub(super) fn apply(
             target.from_me = Some(own.contains(&author));
             target.participant = Some(author);
         }
-        if crate::message_kind(content) == "unknown" && content.protocol_message.is_unset() {
+        if crate::message_kind(content) == "unknown"
+            && content.protocol_message.is_unset()
+            && crate::materialize::plain_reply(content).is_none()
+        {
             continue;
         }
         // Aggregated reaction keys use the same sharing-account perspective

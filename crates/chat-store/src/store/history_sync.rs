@@ -183,10 +183,11 @@ fn apply_history_conversation(
     // inline snapshot at insert time (the parent is not visible yet); the
     // post-pass strips them once everything is in.
     let mut pending_quotes: Vec<PendingQuote> = Vec::new();
-    for hist_msg in &conv.messages {
-        let Some(wmi) = hist_msg.message.as_option() else {
-            continue;
-        };
+    let messages = conv.messages.iter().filter_map(|m| m.message.as_option());
+    // Newest first is how these come, so a sealed reply is ahead of the
+    // announcement whose secret opens it.
+    let (sealed, open): (Vec<_>, Vec<_>) = messages.partition(|wmi| is_sealed_reply(wmi));
+    for wmi in open.into_iter().chain(sealed) {
         apply_history_message(conn, device_id, chat, wmi, cs, &mut pending_quotes, false)?;
     }
     strip_pending_quotes(conn, device_id, chat, &pending_quotes)?;
@@ -328,6 +329,27 @@ fn apply_history_conversation(
     Ok(())
 }
 
+/// The announcement this history message is a reply to, where it says so
+/// beside its content.
+fn reply_parent(wmi: &wa::WebMessageInfo) -> Option<&str> {
+    wmi.comment_metadata
+        .as_option()?
+        .comment_parent_key
+        .as_option()?
+        .id
+        .as_deref()
+        .filter(|id| !id.is_empty())
+}
+
+/// Whether this one can only be opened once what it answers is stored.
+fn is_sealed_reply(wmi: &wa::WebMessageInfo) -> bool {
+    wmi.message.as_option().is_some_and(|message| {
+        crate::materialize::normalized_message(message)
+            .enc_comment_message
+            .is_set()
+    })
+}
+
 pub(super) fn apply_history_message(
     conn: &mut SqliteConnection,
     device_id: i32,
@@ -388,7 +410,56 @@ pub(super) fn apply_history_message(
     }
 
     if let Some(message) = wmi.message.as_option() {
-        match classify(message) {
+        let op = match (classify(message), reply_parent(wmi)) {
+            // An announcement's reply can also be an ordinary message with
+            // the link beside it.
+            (MessageOp::Store { .. }, Some(parent_id)) => MessageOp::ThreadReply {
+                parent_id: parent_id.to_owned(),
+                body: Box::new(message.clone()),
+            },
+            (op, _) => op,
+        };
+        match op {
+            MessageOp::ThreadReply { parent_id, body } => {
+                super::thread_replies::apply(
+                    conn,
+                    device_id,
+                    chat,
+                    &super::thread_replies::Reply {
+                        id: msg_id,
+                        parent_id: &parent_id,
+                        sender,
+                        from_me,
+                        timestamp_ms: ts_ms,
+                        body: &body,
+                    },
+                    cs,
+                )?;
+            }
+            MessageOp::SealedThreadReply {
+                parent_id,
+                payload,
+                iv,
+            } => {
+                super::thread_replies::apply_sealed(
+                    conn,
+                    device_id,
+                    chat,
+                    &super::thread_replies::Sealed {
+                        payload: &payload,
+                        iv: &iv,
+                    },
+                    &super::thread_replies::Reply {
+                        id: msg_id,
+                        parent_id: &parent_id,
+                        sender,
+                        from_me,
+                        timestamp_ms: ts_ms,
+                        body: message,
+                    },
+                    cs,
+                )?;
+            }
             MessageOp::Store { kind, text } => {
                 if kind == "history_notice"
                     && !super::shared_history::notice_visible(conn, device_id, message, from_me)?

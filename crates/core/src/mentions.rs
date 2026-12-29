@@ -106,6 +106,9 @@ pub fn name_mentions(
     }
 }
 
+/// What follows the digits where a message tags another group.
+const GROUP_SERVER: &str = "@g.us";
+
 /// `text` with its names in, where they went, and whether every entry of
 /// `mentions` was in it.
 fn substitute(text: &str, mentions: &[(&str, &str)]) -> (String, Vec<Range<usize>>, bool) {
@@ -131,6 +134,10 @@ fn substitute(text: &str, mentions: &[(&str, &str)]) -> (String, Vec<Range<usize
             out.push_str(&text[rest..digits]);
             rest = digits;
             continue;
+        }
+        // A group is tagged by its whole address, server and all.
+        if text[digits..].starts_with(GROUP_SERVER) {
+            digits += GROUP_SERVER.len();
         }
         let user = &text[token + 1..digits];
         out.push_str(&text[rest..token]);

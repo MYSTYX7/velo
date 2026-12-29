@@ -2456,6 +2456,136 @@ impl ChatStore {
         Ok(by_poll)
     }
 
+    /// How many replies stand under each of these announcements. One without
+    /// any is absent.
+    pub async fn thread_reply_counts(
+        &self,
+        chat: &Jid,
+        parent_ids: Vec<String>,
+    ) -> Result<HashMap<String, u32>> {
+        use schema::thread_replies::dsl;
+        if parent_ids.is_empty() || !chat.is_group() {
+            return Ok(HashMap::new());
+        }
+        let device_id = self.device_id();
+        let chat = chat.to_string();
+        let counted: Vec<(String, i64)> = self
+            .db()
+            .read(move |conn| {
+                let mut counted = Vec::new();
+                for page in parent_ids.chunks(BIND_CHUNK) {
+                    counted.extend(
+                        dsl::thread_replies
+                            .filter(
+                                dsl::device_id
+                                    .eq(device_id)
+                                    .and(dsl::chat_jid.eq(&chat))
+                                    .and(dsl::parent_id.eq_any(page))
+                                    .and(dsl::revoked.eq(false)),
+                            )
+                            .group_by(dsl::parent_id)
+                            .select((dsl::parent_id, diesel::dsl::count_star()))
+                            .load::<(String, i64)>(conn)
+                            .map_err(db_err)?,
+                    );
+                }
+                Ok(counted)
+            })
+            .await?;
+        Ok(counted
+            .into_iter()
+            .map(|(id, count)| (id, u32::try_from(count).unwrap_or(u32::MAX)))
+            .collect())
+    }
+
+    /// The newest `limit` replies under one announcement, oldest first.
+    pub async fn thread_replies(
+        &self,
+        chat: &Jid,
+        parent_id: &str,
+        limit: i64,
+    ) -> Result<Vec<StoredMessage>> {
+        use schema::thread_replies::dsl;
+        type Row = (
+            String,
+            String,
+            bool,
+            i64,
+            String,
+            Option<String>,
+            Option<Vec<u8>>,
+            Option<i64>,
+        );
+        let device_id = self.device_id();
+        let (chat, parent_id) = (chat.to_string(), parent_id.to_owned());
+        let limit = limit.max(0);
+        Ok(self
+            .db()
+            .read(move |conn| {
+                let mut rows: Vec<Row> = dsl::thread_replies
+                    .filter(
+                        dsl::device_id
+                            .eq(device_id)
+                            .and(dsl::chat_jid.eq(&chat))
+                            .and(dsl::parent_id.eq(&parent_id))
+                            .and(dsl::revoked.eq(false)),
+                    )
+                    .order((dsl::timestamp_ms.desc(), dsl::msg_id.desc()))
+                    .limit(limit)
+                    .select((
+                        dsl::msg_id,
+                        dsl::sender_jid,
+                        dsl::from_me,
+                        dsl::timestamp_ms,
+                        dsl::kind,
+                        dsl::text_content,
+                        dsl::proto,
+                        dsl::edited_at_ms,
+                    ))
+                    .load(conn)
+                    .map_err(db_err)?;
+                rows.reverse();
+                let rows = rows
+                    .into_iter()
+                    .map(
+                        |(
+                            msg_id,
+                            sender_jid,
+                            from_me,
+                            timestamp_ms,
+                            kind,
+                            text_content,
+                            proto,
+                            edited_at_ms,
+                        )| MessageRow {
+                            // No arrival order of its own: the clock is what
+                            // these are listed by.
+                            id: 0,
+                            device_id,
+                            chat_jid: chat.clone(),
+                            msg_id,
+                            sender_jid,
+                            from_me,
+                            timestamp_ms,
+                            kind,
+                            text_content,
+                            proto,
+                            proto_codec: crate::storage_proto::CODEC_RAW,
+                            status: wa::web_message_info::Status::SERVER_ACK as i32,
+                            starred: false,
+                            edited_at_ms,
+                            revoked: false,
+                            local_revoke_placeholder: false,
+                            received_as_shared_history: false,
+                            group_membership: None,
+                        },
+                    )
+                    .collect();
+                finalize_messages(conn, device_id, rows)
+            })
+            .await?)
+    }
+
     /// Every reaction on a page of messages, keyed by message id.
     ///
     /// One query for the page rather than one per message. The per-message

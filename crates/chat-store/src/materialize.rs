@@ -27,6 +27,18 @@ pub(crate) enum MessageOp {
         iv: Vec<u8>,
         sender_timestamp_ms: Option<i64>,
     },
+    /// A reply under a community announcement, which is no message of the
+    /// conversation.
+    ThreadReply {
+        parent_id: String,
+        body: Box<wa::Message>,
+    },
+    /// The same, still sealed with the announcement's own secret.
+    SealedThreadReply {
+        parent_id: String,
+        payload: Vec<u8>,
+        iv: Vec<u8>,
+    },
     /// An edit of another message: replace its content in place.
     Edit {
         target_id: String,
@@ -226,6 +238,7 @@ pub(crate) fn is_control_carrier(base: &wa::Message) -> bool {
     base.poll_update_message.is_set()
         || base.enc_reaction_message.is_set()
         || base.enc_comment_message.is_set()
+        || base.comment_message.is_set()
         || base.enc_event_response_message.is_set()
         || base.keep_in_chat_message.is_set()
         || base.pin_in_chat_message.is_set()
@@ -255,6 +268,16 @@ pub fn sticker_reaction_target(msg: &wa::Message) -> Option<&str> {
         .and_then(|link| link.parent_message_key.as_option())
         .and_then(|key| key.id.as_deref())
         .filter(|id| !id.is_empty())
+}
+
+/// A reply under an announcement that says in the clear what it answers, as
+/// the phone's history has them: the announcement's id, and the reply itself.
+pub(crate) fn plain_reply(msg: &wa::Message) -> Option<(&str, &wa::Message)> {
+    let reply = normalized_message(msg).comment_message.as_option()?;
+    let parent = reply.target_message_key.as_option()?.id.as_deref()?;
+    let body = reply.message.as_option()?;
+    // One that itself only changes something else is not a reply to read.
+    (!parent.is_empty() && !is_control_only(body)).then_some((parent, body))
 }
 
 /// Classify one decrypted message into its materialization op.
@@ -331,6 +354,28 @@ pub(crate) fn classify(msg: &wa::Message) -> MessageOp {
             payload: payload.clone(),
             iv: iv.clone(),
             sender_timestamp_ms: update.sender_timestamp_ms,
+        };
+    }
+
+    if let Some((parent_id, body)) = plain_reply(msg) {
+        return MessageOp::ThreadReply {
+            parent_id: parent_id.to_owned(),
+            body: Box::new(body.clone()),
+        };
+    }
+
+    if let Some(sealed) = base.enc_comment_message.as_option()
+        && let Some(parent_id) = sealed
+            .target_message_key
+            .as_option()
+            .and_then(|key| key.id.clone())
+            .filter(|id| !id.is_empty())
+        && let (Some(payload), Some(iv)) = (&sealed.enc_payload, &sealed.enc_iv)
+    {
+        return MessageOp::SealedThreadReply {
+            parent_id,
+            payload: payload.clone(),
+            iv: iv.clone(),
         };
     }
 

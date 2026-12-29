@@ -507,6 +507,10 @@ pub(super) fn apply_event(
                 .as_ref()
                 .map(ToString::to_string)
                 .unwrap_or_else(|| chat.clone());
+            if super::thread_replies::forget(conn, device_id, &chat, &update.message_id)? {
+                cs.message_chats.insert(chat);
+                return Ok(());
+            }
             let Some(target) = resolve_target(
                 conn,
                 device_id,

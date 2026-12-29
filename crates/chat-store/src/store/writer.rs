@@ -706,6 +706,30 @@ fn apply_writer_msg(
             }
             Ok(())
         }
+        WriterMsg::ThreadReply {
+            chat,
+            msg_id,
+            parent_id,
+            body,
+            timestamp_ms,
+        } => {
+            let chat = route_chat(conn, device_id, chat.to_string(), cs)?;
+            super::thread_replies::apply(
+                conn,
+                device_id,
+                &chat,
+                &super::thread_replies::Reply {
+                    id: msg_id,
+                    parent_id,
+                    sender: "",
+                    from_me: true,
+                    timestamp_ms: *timestamp_ms,
+                    body,
+                },
+                cs,
+            )?;
+            Ok(())
+        }
         WriterMsg::PollVote { chat, message } => {
             use crate::materialize::{MessageOp, classify};
             let MessageOp::PollVote {
