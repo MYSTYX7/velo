@@ -152,7 +152,7 @@ fn open_the_window() {
             ..Default::default()
         };
         crate::platform::window_identity::apply(&mut options, cx);
-        if let Err(error) = cx.open_window(options, move |window, cx| {
+        let opening = cx.open_window(options, move |window, cx| {
             crate::platform::window_placement::keep_title_bar_on_screen(window);
             let view = cx.new(WhatsAppApp::new);
             let notification_view = view.downgrade();
@@ -160,7 +160,7 @@ fn open_the_window() {
             let app_notification_window = notification_window;
             cx.on_system_notification_response(move |response, cx| {
                 let tag = response.tag.to_string();
-                cx.dismiss_system_notification(&tag);
+                cx.dismiss_system_notification(&tag).detach();
                 cx.activate(true);
                 if notification_window
                     .update(cx, |_, window, cx| {
@@ -203,15 +203,19 @@ fn open_the_window() {
                 app.start(cx);
             });
             cx.new(|cx| Root::new(view, window, cx))
-        }) {
-            log::error!("Failed to open main window: {error}");
-            cx.quit();
-            return;
-        }
-        // The tray starts this process from a daemon that is never the active
-        // application, and macOS then leaves the new window behind whatever is
-        // in front: a click on the icon would seem to do nothing.
-        cx.activate(true);
+        });
+        cx.spawn(async move |cx| {
+            match opening.await {
+                // When the tray starts Velo, the daemon is not the active
+                // application. Bring the new window forward once it exists.
+                Ok(_) => cx.update(|cx| cx.activate(true)),
+                Err(error) => {
+                    log::error!("Failed to open main window: {error}");
+                    cx.update(|cx| cx.quit());
+                }
+            }
+        })
+        .detach();
     };
 
     let application = crate::platform::application().with_assets(assets::Assets);

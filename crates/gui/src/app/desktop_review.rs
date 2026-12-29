@@ -1967,7 +1967,7 @@ fn synthetic_desktop() {
             }),
             ..Default::default()
         };
-        cx.open_window(options, |window, cx| {
+        let opening = cx.open_window(options, move |window, cx| {
             // Fitting the viewport reinstalls the theme, including its family.
             // Resolve it first so the first render keeps the requested face.
             theme::fit_to_viewport(window.viewport_size(), cx);
@@ -2391,11 +2391,14 @@ fn synthetic_desktop() {
                 return cx.new(|cx| gpui_component::Root::new(hover, window, cx));
             }
             cx.new(|cx| gpui_component::Root::new(app, window, cx))
+        });
+        cx.spawn(async move |cx| {
+            opening.await.expect("review window");
+            if !passive {
+                cx.update(|cx| cx.activate(true));
+            }
         })
-        .expect("review window");
-        if !passive {
-            cx.activate(true);
-        }
+        .detach();
     });
 }
 

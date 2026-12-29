@@ -39,7 +39,7 @@ use crate::theme::ActiveProductTheme as _;
 /// Tabular figures: every digit the same width, so a column of times and
 /// a counter that ticks do not shimmer as their digits change.
 pub fn tabular() -> gpui::FontFeatures {
-    gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
+    gpui::FontFeatures::new([(gpui::FontFeatureTag::expect_valid(*b"tnum"), 1)])
 }
 
 /// The type of metadata — timestamps, counts, the small print under a name:

@@ -1,13 +1,18 @@
 # Velo changes to gpui-fast
 
-Source is the Apache-2.0 crates.io release 0.1.13 from Longbridge. The root
-lockfile governs the build. The original license is in LICENSE.
+Based on Longbridge's Apache-2.0 release 0.1.25 from crates.io, SHA-256
+`3e92d16cd2805572bc5085c93439be1d418f01ef1b328a596a3e495d04a785ed`.
+The root lockfile governs the build. The original license is in LICENSE.
 
-Everything here is about right-to-left text (Arabic, Hebrew, Urdu, Persian):
+## Right-to-left text
+
+Upstream now wraps bidirectional text in reading order. Velo also shapes
+each wrapped row with its own direction markers so neutral characters at
+a row edge keep their context. Use only one wrapping pass per paragraph.
 
 - src/text_system/bidi.rs wraps a paragraph in reading order, shapes each row
-  in the paragraph's direction and joins the rows into one line. Upstream cuts
-  the shaped paragraph from left to right, which puts its last words first.
+  in the paragraph's direction and joins the rows into one line. After
+  removing the direction markers, it rebuilds the ShapedGlyphs order metadata.
 - src/text_system/line_layout.rs calls it for text that holds such letters,
   keeps glyphs in visual order whatever order the shaper answered in, and
   answers caret positions in reading order. Other text takes upstream's path.
@@ -16,7 +21,7 @@ Everything here is about right-to-left text (Arabic, Hebrew, Urdu, Persian):
 - src/elements/text.rs and src/fast/ remember the alignment, so a click on
   right-aligned text finds the character under the pointer.
 
-Knowing where the rows of a list were painted:
+## List placement
 
 - src/elements/list.rs has `ListState::placed_items`, the rows in the viewport
   with the places the last layout gave them, also while the list rests at its
@@ -26,10 +31,11 @@ vendor/gpui-fast-windows places each DirectWrite run where DirectWrite says.
 When upgrading, run the tests in bidi.rs and Velo's right-to-left tests on
 Windows, macOS and Linux.
 
-Smooth scrolling with the wheel:
+## Wheel scrolling
 
 - src/fast/wheel_turn.rs has `WheelHandler`, a global that is asked what a
   turn of the wheel does, and `ScrollTarget`, the list or element under the
   pointer, which can be moved in later frames. src/elements/div.rs and
   src/elements/list.rs offer a turn in lines to it before they move by it.
-  Without a handler nothing changes. The spring is Velo's own.
+  Steps reuse the platform's ListWheelScroll path. Page and pixel events
+  continue through GPUI unchanged. The spring is Velo's own.

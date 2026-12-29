@@ -140,14 +140,6 @@ impl Measured {
     }
 }
 
-impl IntoElement for Measured {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for Measured {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -404,14 +396,6 @@ impl HoverIcons {
                 Part::Reply => self.reply(cx),
             }))
             .into_any_element()
-    }
-}
-
-impl IntoElement for HoverIcons {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

@@ -30,7 +30,7 @@ to the GPUI mask while preserving the original shape. Invalidate pooled pixels o
 resize, device reset, account change, chat change and lock. Never import desktop
 pixels. Inactive windows must not request decorative frames.
 
-Windows gpui-fast-windows 0.1.13 uses BGRA8_UNORM in directx_renderer.rs.
+On Windows, `gpui-fast-d3d11` 0.1.25 uses BGRA8_UNORM in `directx_renderer.rs`.
 draw_surfaces currently succeeds without rendering. Handle the direct and retained
 paths explicitly. Never advertise sampled glass based on OS backdrop support.
 If no matching source exists, use the accessible opaque material for that pane.

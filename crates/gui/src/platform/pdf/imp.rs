@@ -18,19 +18,20 @@ pub(super) fn worker() -> bool {
 
 pub(super) fn open(path: &Path, cx: &mut App) {
     let source = path.to_owned();
-    if cx
-        .open_window(WindowOptions::default(), move |window, cx| {
-            window.set_window_title(&format!(
-                "{} · Velo",
-                source.file_name().unwrap_or_default().to_string_lossy()
-            ));
-            let reader = cx.new(|cx| Reader::new(source, window, cx));
-            cx.new(|cx| Root::new(reader, window, cx))
-        })
-        .is_err()
-    {
-        log::warn!("Could not create the PDF viewer window");
-    }
+    let opening = cx.open_window(WindowOptions::default(), move |window, cx| {
+        window.set_window_title(&format!(
+            "{} · Velo",
+            source.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        let reader = cx.new(|cx| Reader::new(source, window, cx));
+        cx.new(|cx| Root::new(reader, window, cx))
+    });
+    cx.spawn(async move |_| {
+        if let Err(error) = opening.await {
+            log::warn!("Could not create the PDF viewer window: {error}");
+        }
+    })
+    .detach();
 }
 
 /// The synthetic desktop runner has a test main instead of a worker entry
