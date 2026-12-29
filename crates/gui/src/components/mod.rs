@@ -21,6 +21,7 @@ mod media_viewer;
 mod mentions;
 pub mod message_bubble;
 mod message_list;
+pub(crate) mod message_pile;
 mod nav_rail;
 pub mod notice;
 pub mod parts;

@@ -46,6 +46,7 @@ mod media_materialization;
 pub(crate) mod message_actions;
 pub(crate) mod message_info;
 pub(crate) mod message_menu;
+pub(crate) mod message_pile;
 pub(crate) mod message_pins;
 mod messages;
 pub mod notices;
@@ -1217,6 +1218,8 @@ pub struct WhatsAppApp {
     /// that expires them. A view of its own, hung off the root. See
     /// [`notices`].
     notices: Entity<notices::Notices>,
+    /// New messages of other chats, while the window is in front.
+    message_pile: Entity<message_pile::MessagePile>,
     /// Message ids whose media is being fetched right now, so a bubble can
     /// say so and a second tap cannot start the same download twice.
     downloads_in_flight: std::collections::HashSet<String>,
@@ -2136,6 +2139,10 @@ impl WhatsAppApp {
             pending_media_request: None,
             recovery: cx.new(|_| recovery::Recovering::new()),
             notices: cx.new(|_| notices::Notices::new()),
+            message_pile: {
+                let app = cx.weak_entity();
+                cx.new(|_| message_pile::MessagePile::new(app))
+            },
             downloads_in_flight: std::collections::HashSet::new(),
             media_materialization: media_materialization::Materialization::default(),
             #[cfg(test)]
@@ -3581,6 +3588,7 @@ impl WhatsAppApp {
         // be sent" is about an account that has gone, shown to whoever pairs
         // next, and a reset is a departure rather than a clear.
         self.notices.update(cx, |notices, _| notices.forget());
+        self.message_pile.update(cx, |pile, _| pile.forget());
         // What the *old* account occupied, and the query that is still
         // measuring it. See [`settings::Settings::forget`].
         self.settings.update(cx, |settings, cx| settings.forget(cx));
@@ -4453,6 +4461,7 @@ impl WhatsAppApp {
         cx: &mut Context<Self>,
     ) {
         self.wrapped.close();
+        self.message_pile.update(cx, |pile, cx| pile.read(&jid, cx));
         // What is scheduled here, for the strip above the composer: cheap,
         // a small file the daemon reads.
         self.refresh_scheduled(cx);
@@ -5535,12 +5544,15 @@ impl WhatsAppApp {
         });
         let avatar_key = chat.avatar_cache_key.clone();
         let is_group = chat.is_group;
-        #[cfg(windows)]
-        let words = chat
+        let arrived = chat
             .messages
             .iter()
-            .rfind(|message| message.id == message_id)
-            .map(notified::words);
+            .rfind(|message| message.id == message_id);
+        #[cfg(windows)]
+        let words = arrived.map(notified::words);
+        let said = arrived
+            .filter(|_| self.shows_messages_itself(cx))
+            .map(message_pile::said);
         self.notified_messages.insert(key, ());
         while self.notified_messages.len() > REMEMBERED_MESSAGES {
             self.notified_messages.shift_remove_index(0);
@@ -5554,6 +5566,25 @@ impl WhatsAppApp {
             Some(account) => format!("{title} · {account}"),
             None => title,
         };
+        if self.shows_messages_itself(cx)
+            && let Some(said) = said
+        {
+            let people = self.unasked_people([chat_jid, sender]);
+            self.demand_people(people);
+            let incoming = message_pile::Incoming {
+                chat: chat_jid.to_owned(),
+                title,
+                group: is_group,
+                said,
+            };
+            if self
+                .message_pile
+                .update(cx, |pile, cx| pile.receive(incoming, cx))
+            {
+                crate::platform::notifications::play_message_chime(is_group);
+            }
+            return;
+        }
         let tag = notification_tag(chat_jid);
         #[cfg(windows)]
         if let Some(words) = words {
@@ -6781,6 +6812,12 @@ impl Render for WhatsAppApp {
             .input_area()
             .filter(|_| conversation_strip)
             .map_or(gpui::Pixels::ZERO, |input| input.read(cx).drawn_height());
+        // Below the bar of the conversation, whose buttons stay in reach.
+        let cards_top = if conversation_strip {
+            self.responsive_layout(window, cx).header_height() + cx.product().metrics.space_xxl()
+        } else {
+            cx.product().metrics.space_md()
+        };
         let offline_banner =
             self.offline_recovery()
                 .filter(|_| !conversation_strip)
@@ -6817,9 +6854,19 @@ impl Render for WhatsAppApp {
                 .children(window_bar)
                 .child(
                     div()
+                        .relative()
                         .flex_1()
                         .min_h_0()
-                        .child(body.cached(gpui::StyleRefinement::default().size_full())),
+                        .child(body.cached(gpui::StyleRefinement::default().size_full()))
+                        // Under the menus, the dialogs and a call. A view of
+                        // its own, so its clock repaints nothing else.
+                        .child(
+                            div()
+                                .absolute()
+                                .top(cards_top)
+                                .right(cx.product().metrics.space_xl())
+                                .child(self.message_pile().clone()),
+                        ),
                 )
                 .children(offline_banner),
         )

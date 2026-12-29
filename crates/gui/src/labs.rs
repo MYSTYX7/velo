@@ -127,10 +127,12 @@ pub enum Trial {
     Block,
     /// Velo's own notifications on Windows, answered in place.
     OwnNotifications,
+    /// Messages for other chats as cards in the window while it is in front.
+    MessageCards,
 }
 
 impl Trial {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Accounts,
         Self::EarlierVotes,
         Self::StickerReactions,
@@ -138,6 +140,7 @@ impl Trial {
         Self::StatusReplies,
         Self::Block,
         Self::OwnNotifications,
+        Self::MessageCards,
     ];
 
     /// Whether this build has the feature at all.
