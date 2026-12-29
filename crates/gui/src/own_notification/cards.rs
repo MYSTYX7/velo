@@ -889,8 +889,10 @@ impl Cards {
                 .px(ink.u(10.))
                 .gap(ink.u(3.))
                 .children(
-                    WhatsAppApp::QUICK_REACTIONS
-                        .into_iter()
+                    cx.product()
+                        .quick_reactions
+                        .iter()
+                        .copied()
                         .take(EMOJI)
                         .enumerate()
                         .map(|(index, emoji)| {
