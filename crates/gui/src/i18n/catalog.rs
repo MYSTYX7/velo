@@ -634,7 +634,6 @@ catalog! {
     CouldNotDownloadThatAudio => ("Could not download that audio", "Não foi possível baixar o áudio");
     CouldNotDownloadThatImage => ("Could not download that image", "Não foi possível baixar a imagem");
     CouldNotDownloadThatFile => ("Could not download that file", "Não foi possível baixar o arquivo");
-    ThatFileIsNoLongerInDownloadsSaveItAgainToOpenIt => ("That file is no longer on this computer. Download it again to open it.", "O arquivo não está mais neste computador. Baixe novamente para abri-lo.");
     ThatFileIsNoLongerInDownloadsSaveItAgainToShowIt => ("That file is no longer on this computer. Download it again to show it.", "O arquivo não está mais neste computador. Baixe novamente para mostrá-lo.");
     CouldNotDownloadThatVideo => ("Could not download that video", "Não foi possível baixar o vídeo");
     FinishEditingTheMessageBeforeAddingAFile => ("Finish editing the message before adding a file.", "Termine de editar a mensagem antes de adicionar um arquivo.");

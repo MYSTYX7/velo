@@ -712,6 +712,11 @@ pub(super) fn media_keys(message: &DaemonMessage, pending: &Pending) -> Vec<Stri
         {
             return;
         }
+        if media.media_type == velo_core::MediaType::Document {
+            into.extend(media.preview_cache_key.clone());
+            into.extend(media.cache_key.clone());
+            return;
+        }
         let Some(key) = media
             .cache_key
             .as_ref()
@@ -1077,9 +1082,18 @@ fn fill_many<'a>(
 
 fn fill_with(
     media: &mut Option<MediaContent>,
-    read: impl FnOnce(&str) -> Result<Arc<Vec<u8>>, String>,
+    mut read: impl FnMut(&str) -> Result<Arc<Vec<u8>>, String>,
 ) {
     let Some(media) = media else { return };
+    // A document has two things to read: its page picture and its file.
+    if media.media_type == velo_core::MediaType::Document
+        && let Some(key) = media.preview_cache_key.take()
+    {
+        match read(&key) {
+            Ok(picture) => media.page_picture = Some(picture),
+            Err(e) => debug!("page picture {key} is not available: {e}"),
+        }
+    }
     let reference = media
         .cache_key
         .take()
@@ -1104,6 +1118,29 @@ mod tests {
     use super::*;
     use velo_core::CallState;
     use velo_ipc::StateVersion;
+
+    #[test]
+    fn a_page_picture_is_filled_beside_the_file() {
+        let read = |key: &str| match key {
+            "picture" => Ok(Arc::new(vec![1])),
+            "file" => Ok(Arc::new(vec![2, 2])),
+            _ => Err("missing".to_string()),
+        };
+        let mut media = MediaContent::document("application/pdf".into(), None);
+        media.preview_cache_key = Some("picture".into());
+        let mut only_picture = Some(media.clone());
+        fill_with(&mut only_picture, read);
+        let only_picture = only_picture.unwrap();
+        assert!(!only_picture.has_data(), "the picture is not the file");
+        assert_eq!(only_picture.page_picture, Some(Arc::new(vec![1])));
+
+        media.cache_key = Some("file".into());
+        let mut both = Some(media);
+        fill_with(&mut both, read);
+        let both = both.unwrap();
+        assert_eq!(both.data.as_slice(), [2, 2]);
+        assert_eq!(both.page_picture, Some(Arc::new(vec![1])));
+    }
 
     #[test]
     fn wire_preview_bytes_keep_their_mime_and_retry_flag_until_full_media_arrives() {

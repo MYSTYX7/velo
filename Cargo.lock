@@ -10549,6 +10549,7 @@ dependencies = [
  "smol",
  "symphonia",
  "tokio",
+ "unicode-segmentation",
  "ureq",
  "velo-audio",
  "velo-core",

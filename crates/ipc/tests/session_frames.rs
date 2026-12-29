@@ -183,6 +183,7 @@ fn an_omitted_field_comes_back_as_what_it_was() {
     full.media = Some(MediaContent {
         media_type: MediaType::Image,
         data: Default::default(),
+        page_picture: None,
         cache_key: Some("f-3EB0".into()),
         preview_cache_key: Some("d-preview-fixture".into()),
         preview_downloadable: Some(serde_json::from_value(serde_json::json!({

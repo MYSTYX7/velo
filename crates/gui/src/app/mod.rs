@@ -22,6 +22,9 @@ mod commands;
 mod desktop_review;
 pub(crate) mod editing;
 mod events;
+#[cfg(test)]
+mod file_tile_tests;
+pub(crate) mod file_tiles;
 pub(crate) mod forward;
 mod transfer_meter;
 mod uploads;
@@ -1291,7 +1294,7 @@ pub struct WhatsAppApp {
     /// Uses RefCell for interior mutability since we need to cache during immutable render.
     /// Uses IndexMap to maintain insertion order for deterministic FIFO eviction.
     decoded_images: RefCell<IndexMap<String, (Cached, RetainedImage)>>,
-    /// The small pictures on location and link cards, by message, with the
+    /// The small pictures on location, link and file cards, by message, with the
     /// bytes each was made from.
     card_images: RefCell<IndexMap<String, CardImage>>,
     sticker_validation: RefCell<IndexMap<String, StickerValidation>>,
@@ -6417,6 +6420,11 @@ impl Render for WhatsAppApp {
             .on_action(cx.listener(|app, download: &DownloadMessage, _window, cx| {
                 app.download_media(&download.id, cx);
             }))
+            .on_action(
+                cx.listener(|app, command: &file_tiles::FileCommand, _, cx| {
+                    app.run_file_command(command, cx)
+                }),
+            )
             .on_action(cx.listener(|app, delete: &DeleteMessage, _window, cx| {
                 app.begin_message_delete_choice(&delete.jid, &delete.id, cx);
             }))

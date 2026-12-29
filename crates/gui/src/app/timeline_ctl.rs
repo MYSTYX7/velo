@@ -69,13 +69,24 @@ impl WhatsAppApp {
         // Timeline coordinates, not message coordinates: dividers and the
         // typing row are items too, so the two indices diverge.
         let cache = self.message_list_cache.borrow();
-        let item_ix = cache
-            .get(&chat.jid)
-            .and_then(|cache| cache.items.iter().position(|item| item.shows(position)));
+        let found = cache.get(&chat.jid).and_then(|cache| {
+            let row = cache.items.iter().position(|item| item.shows(position))?;
+            Some((row, cache.file_line(row, position)))
+        });
         drop(cache);
 
-        if let Some(item_ix) = item_ix {
+        if let Some((item_ix, line)) = found {
             self.message_list.scroll_to_reveal_item(item_ix);
+            // A long block of files may be taller than the view, and then its
+            // edge is not where this file is.
+            if line > 1 {
+                let metrics = cx.product().metrics;
+                let height = metrics.file_page_height() + metrics.space_xl() * 2.;
+                self.message_list.scroll_to(gpui::ListOffset {
+                    item_ix,
+                    offset_in_item: height * (line - 1) as f32,
+                });
+            }
             cx.notify();
         }
     }

@@ -597,6 +597,21 @@ tokens! {
     /// Between a photo or video and the edge of its bubble, on every side.
     media_inset = dense(4.0);
 
+    /// A file drawn as a tile: alone, and as one of the two columns of a block.
+    file_tile_width = scaled(240.0);
+    file_column_width = scaled(200.0);
+    /// The page on a tile, and its width where the name stands beside it.
+    file_page_height = scaled(112.0);
+    file_page_beside = scaled(150.0);
+    /// Between the tiles of a block, and their corners there.
+    file_tile_gap = scaled(3.0);
+    file_tile_joint = scaled(7.0);
+    /// A file's type in letters, where it has no page to show.
+    text_file_type = scaled(21.0);
+    /// The control on a page, and the ring of a transfer.
+    file_control = scaled(36.0);
+    file_ring = scaled(52.0);
+
     /// A sticker's square canvas, compact like WhatsApp Web rather than
     /// matching full-size photo/GIF bubbles.
     sticker_size = scaled(160.0);

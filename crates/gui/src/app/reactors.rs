@@ -33,6 +33,7 @@ pub struct ShowReactors {
 }
 
 /// One small picture in a chip.
+#[derive(Clone)]
 pub struct ReactionFace {
     pub jid: String,
     /// Its key in the avatar cache.
