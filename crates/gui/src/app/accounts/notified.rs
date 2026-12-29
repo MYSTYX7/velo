@@ -4,10 +4,11 @@
 //! card. What somebody does on the card goes out through the connection that
 //! follows the account's chat list, so nothing has to be switched for it.
 
-use velo_core::{ChatMessage, MediaType};
+use velo_core::{CallState, ChatMessage, MediaType};
 use velo_ipc::ChatAction;
 
 use super::*;
+use crate::app::calls_ctl::alerts::{self, AlertKey, Ring};
 
 /// A chat a notification was shown for.
 pub(super) struct Notified {
@@ -19,6 +20,13 @@ pub(super) struct Notified {
     /// What was answered from here, and whether it is known not to have gone
     /// out.
     sent: Vec<(String, bool)>,
+}
+
+/// A call to an account that is not shown.
+pub(super) struct Ringing {
+    key: AlertKey,
+    /// Dropped to stop the ringing here, while the caller goes on.
+    ring: Option<Ring>,
 }
 
 /// What a card calls a chat of an account that is not shown.
@@ -125,7 +133,7 @@ impl WhatsAppApp {
 
     /// The connection `chat`'s account is followed over, if that account can
     /// send now.
-    fn session_elsewhere(&self, chat: &str) -> Option<&Session> {
+    pub(in crate::app) fn session_elsewhere(&self, chat: &str) -> Option<&Session> {
         let (account, _) = self.elsewhere(chat)?;
         self.overview(account).filter(|account| account.connected)?;
         self.accounts.others.get(&account)?.session.as_ref()
@@ -245,6 +253,144 @@ impl WhatsAppApp {
     }
 }
 
+/// Calls to the accounts this window is not showing. They ring here, and are
+/// answered after switching to their account.
+impl WhatsAppApp {
+    pub(super) fn follow_calls_elsewhere(
+        &mut self,
+        account: AccountId,
+        calls: &CallState,
+        cx: &mut Context<Self>,
+    ) {
+        let call = calls.incoming().filter(|call| !call.is_offline);
+        let known = self.accounts.ringing.get(&account);
+        if known.map(|known| known.key.call_id.as_str()) == call.map(|call| call.call_id.as_str()) {
+            return;
+        }
+        if let Some(over) = self.accounts.ringing.remove(&account) {
+            crate::own_notification::over(&over.key.call_id, cx);
+            cx.dismiss_system_notification(&over.key.tag());
+        }
+        let Some(call) = call else { return };
+        let key = AlertKey {
+            account,
+            call_id: call.call_id.to_string(),
+        };
+        let mut call = call.clone();
+        let chat = place(account, &call.caller_jid);
+        let known = self.notified_chat(&chat).map(|chat| chat.name.clone());
+        let replies = known.is_some();
+        if let Some(name) = known {
+            call.caller_name = name;
+        }
+        let whose = self.account_name_of(account);
+        let shown = crate::own_notification::ring(
+            crate::own_notification::Call {
+                id: key.call_id.clone(),
+                chat: chat.clone(),
+                name: crate::utils::capped_name(&call.caller_name),
+                account: Some(whose.clone()),
+                video: call.is_video,
+                shown: false,
+                answerable: true,
+                replies,
+            },
+            cx,
+        );
+        if shown {
+            match self.notified_picture(&chat) {
+                Some(key) => {
+                    let owner = Some((account, call.caller_jid.clone()));
+                    self.warm_picture(&key, owner, cx);
+                }
+                None => self.ask_for_picture(account, &call.caller_jid),
+            }
+            self.picture_caller(&key.call_id, &chat, cx);
+        } else {
+            alerts::post(&key, &call, Some(&whose), cx);
+        }
+        let session = self.accounts.others.get(&account);
+        let ring = session
+            .and_then(|other| other.session.as_ref())
+            .filter(|_| crate::platform::notifications::call_alert::supported())
+            .map(|session| Ring::start(key.clone(), session, cx));
+        self.accounts.ringing.insert(account, Ringing { key, ring });
+    }
+
+    /// Only the accounts in `followed` ring from here.
+    pub(super) fn leave_calls_elsewhere(&mut self, followed: &[AccountId], cx: &mut Context<Self>) {
+        let left: Vec<_> = self.accounts.ringing.keys().copied().collect();
+        for account in left.into_iter().filter(|id| !followed.contains(id)) {
+            self.follow_calls_elsewhere(account, &CallState::default(), cx);
+        }
+    }
+
+    pub(in crate::app) fn hush_call_elsewhere(&mut self, id: &str, chat: &str) {
+        let account = self.elsewhere(chat).map(|(account, _)| account);
+        let ringing = account.and_then(|id| self.accounts.ringing.get_mut(&id));
+        if let Some(ringing) = ringing.filter(|ringing| ringing.key.call_id == id) {
+            ringing.ring = None;
+        }
+    }
+
+    pub(in crate::app) fn refuse_call_elsewhere(&mut self, id: &str, chat: &str) {
+        self.hush_call_elsewhere(id, chat);
+        // Also while that account is reconnecting: the daemon has the call.
+        let account = self.elsewhere(chat).map(|(account, _)| account);
+        let other = account.and_then(|id| self.accounts.others.get(&id));
+        if let Some(session) = other.and_then(|other| other.session.as_ref()) {
+            session.decline_call(id);
+        }
+    }
+
+    pub(in crate::app) fn come_to_call_elsewhere(
+        &mut self,
+        id: &str,
+        chat: &str,
+        accept: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((account, _)) = self.elsewhere(chat) else {
+            return;
+        };
+        self.accounts.answering = accept.then(|| (account, id.to_owned()));
+        if account == self.account_selection.active {
+            self.answer_after_switch(cx);
+        } else {
+            self.request_account(account, window, cx);
+        }
+    }
+
+    /// Answer the call this window changed account for, once it is told of it.
+    pub(in crate::app) fn answer_after_switch(&mut self, cx: &mut Context<Self>) {
+        let shown = self.client.as_ref().map(Session::account);
+        let Some((_, id)) = self
+            .accounts
+            .answering
+            .take_if(|(account, _)| Some(*account) == shown)
+        else {
+            return;
+        };
+        let ringing = self.call_state(cx).incoming();
+        if ringing.is_some_and(|call| call.call_id == id) {
+            self.return_to_call(cx);
+            self.accept_call(cx);
+        }
+    }
+
+    /// Windows' own notification of such a call was clicked.
+    pub(in crate::app) fn open_call_elsewhere(&mut self, tag: &str, cx: &mut Context<Self>) {
+        let mut ringing = self.accounts.ringing.values();
+        if let Some(call) = ringing.find(|call| call.key.tag() == tag) {
+            let account = call.key.account;
+            self.in_account_window(cx, move |app, window, cx| {
+                app.request_account(account, window, cx);
+            });
+        }
+    }
+}
+
 /// As Velo's own card, or as Windows' where it may not draw one.
 fn announce(chat: String, title: String, message: &ChatMessage, cx: &mut gpui::App) {
     let jid = chat.rsplit('/').next().unwrap_or(&chat);
@@ -291,6 +437,51 @@ mod tests {
         app.accounts.others = HashMap::from([(AccountId::new(2).unwrap(), other)]);
         app.invalidate_chat_cache();
         cx.notify();
+    }
+
+    /// A call to another account rings here until that account says it is
+    /// over, and pressing accept waits for the account to be the shown one.
+    #[gpui::test]
+    fn a_call_to_another_account_rings_until_it_is_over(cx: &mut gpui::TestAppContext) {
+        let (mut cx, app) = crate::app::body::tests::connected_app_fixture(cx);
+        app.update_in(&mut cx, |app, window, cx| {
+            let work = AccountId::new(2).unwrap();
+            let caller = "9@s.whatsapp.net";
+            let chat = Chat::with_name(caller.into(), "Mira".into());
+            list_sample_accounts(app, vec![chat], cx);
+            let mut calls = CallState::default();
+            calls.set_incoming(velo_core::IncomingCall {
+                call_id: "one".into(),
+                caller_name: "9".into(),
+                caller_jid: caller.into(),
+                is_video: true,
+                is_offline: false,
+                received_at: wacore::time::now_utc(),
+            });
+            app.follow_event(work, FromDaemon::Calls(Box::new(calls.clone())), cx);
+            let ringing = |app: &WhatsAppApp| {
+                let ringing = app.accounts.ringing.get(&work);
+                ringing.map(|ringing| ringing.key.call_id.clone())
+            };
+            assert_eq!(ringing(app).as_deref(), Some("one"));
+            // Never one of the shown account's.
+            assert!(app.call_state(cx).incoming().is_none());
+
+            // Hushed is not over: the same call must not ring a second time.
+            app.hush_call("one", &place(work, caller), cx);
+            app.follow_event(work, FromDaemon::Calls(Box::new(calls.clone())), cx);
+            assert_eq!(ringing(app).as_deref(), Some("one"));
+
+            app.come_to_call("one", &place(work, caller), true, window, cx);
+            let waiting = (work, "one".to_owned());
+            assert_eq!(app.accounts.answering, Some(waiting.clone()));
+            app.answer_after_switch(cx);
+            assert_eq!(app.accounts.answering, Some(waiting), "not there yet");
+
+            calls.end_all();
+            app.follow_event(work, FromDaemon::Calls(Box::new(calls)), cx);
+            assert_eq!(ringing(app), None);
+        });
     }
 
     /// The card names the account, and what is asked about it is answered

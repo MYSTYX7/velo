@@ -1618,6 +1618,12 @@ pub enum ClientRequest {
     ResolvePhone {
         jid: String,
     },
+    /// Fetch a person's whole profile picture; the one a chat list uses is too
+    /// small to fill a card. Answered with [`DaemonMessage::ChatFound`], whose
+    /// `Some` is the key it has in the media cache.
+    LargePicture {
+        jid: String,
+    },
     /// Whether this account has blocked a person. Asked of WhatsApp each time,
     /// since the phone can change it. Answered with
     /// [`DaemonMessage::ChatFound`], whose `Some` is the blocked address.

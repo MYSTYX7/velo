@@ -84,6 +84,12 @@ pub(super) struct Accounts {
     /// The other accounts' chats a notification was shown for.
     #[cfg(windows)]
     notified: HashMap<String, notified::Notified>,
+    /// Who is calling the other accounts.
+    #[cfg(windows)]
+    ringing: HashMap<AccountId, notified::Ringing>,
+    /// The call a switch is on its way to answer.
+    #[cfg(windows)]
+    answering: Option<(AccountId, String)>,
 }
 
 /// An account whose chats are listed beside the shown one's.
@@ -330,6 +336,8 @@ impl WhatsAppApp {
             Vec::new()
         };
         self.accounts.others.retain(|id, _| wanted.contains(id));
+        #[cfg(windows)]
+        self.leave_calls_elsewhere(&wanted, cx);
         for id in wanted {
             let other = self.accounts.others.entry(id).or_default();
             if other.follow.is_none() {
@@ -361,10 +369,12 @@ impl WhatsAppApp {
                     }
                     // The rows stay, a little stale, rather than blinking out
                     // while the daemon restarts.
-                    let _ = app.update(cx, |app, _| {
+                    let _ = app.update(cx, |app, _cx| {
                         if let Some(other) = app.accounts.others.get_mut(&id) {
                             other.session = None;
                         }
+                        #[cfg(windows)]
+                        app.follow_calls_elsewhere(id, &velo_core::CallState::default(), _cx);
                     });
                 }
                 crate::platform::sleep(FOLLOW_AGAIN).await;
@@ -412,6 +422,11 @@ impl WhatsAppApp {
                 }
             }
             FromDaemon::SummaryGone(jid) => other.chats.retain(|chat| chat.jid != jid),
+            #[cfg(windows)]
+            FromDaemon::Calls(calls) => {
+                self.follow_calls_elsewhere(id, &calls, cx);
+                return;
+            }
             _ => return,
         }
         if self.showing_all_accounts() {
@@ -722,6 +737,10 @@ impl WhatsAppApp {
         let open = self.accounts.confirming.take().is_some();
         if open {
             self.accounts.opening = None;
+            #[cfg(windows)]
+            {
+                self.accounts.answering = None;
+            }
             cx.notify();
         }
         open

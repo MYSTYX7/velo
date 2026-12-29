@@ -411,6 +411,29 @@ pub(super) fn has_selection(hub: &StateHub, jid: &str) -> bool {
         .contains(&(hub.id(), jid.to_owned()))
 }
 
+/// Put somebody's whole picture into the media cache, and answer its key.
+///
+/// Beside the small one rather than instead of it: that one is a chat's own
+/// avatar, with a descriptor, and this is only for whoever asked.
+pub async fn fetch_large(
+    hub: &Arc<StateHub>,
+    jid: &str,
+    picture_id: &str,
+    url: &str,
+) -> anyhow::Result<String> {
+    let media = crate::media::AccountMedia::new(hub.account_id());
+    let key = media.key(&velo_core::avatar_cache_key(
+        jid,
+        &format!("{picture_id}-large"),
+    ));
+    if !media.has(&key) {
+        let epoch = media.epoch();
+        let bytes = accept(fetch(url, hub).await?)?;
+        media.put_since(epoch, &key, &bytes)?;
+    }
+    Ok(key)
+}
+
 async fn fetch(url: &str, hub: &Arc<StateHub>) -> anyhow::Result<AvatarResponse> {
     #[cfg(not(target_family = "wasm"))]
     {

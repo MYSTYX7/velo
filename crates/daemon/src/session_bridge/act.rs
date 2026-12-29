@@ -208,6 +208,34 @@ impl Bridge {
                 });
                 None
             }
+            Action::LargePicture { id, jid, answer_to } => {
+                let Some(permit) = self.permit() else {
+                    let _ = reply.send(too_busy());
+                    return None;
+                };
+                let task = client.large_picture(jid.clone());
+                let hub = Arc::clone(&self.hub);
+                velo_session::spawn(async move {
+                    let result = match task.await {
+                        Ok(Ok(Some((picture, url)))) => {
+                            crate::avatar::fetch_large(&hub, &jid, &picture, &url)
+                                .await
+                                .map(Some)
+                                .map_err(|error| error.to_string())
+                        }
+                        Ok(Ok(None)) => Ok(None),
+                        Ok(Err(error)) => Err(error),
+                        Err(error) => Err(error.to_string()),
+                    };
+                    answer_now(
+                        &answer_to,
+                        answered(id, Ok(DaemonMessage::ChatFound { id, result })),
+                    );
+                    let _ = reply.send(CommandOutcome::Accepted);
+                    drop(permit);
+                });
+                None
+            }
             Action::FindBlocked { id, jid, answer_to } => {
                 let Some(permit) = self.permit() else {
                     let _ = reply.send(too_busy());
@@ -2527,6 +2555,7 @@ impl Bridge {
             | Action::JoinGroupInvite { .. }
             | Action::JoinChannelInvite { .. }
             | Action::ResolvePhone { .. }
+            | Action::LargePicture { .. }
             | Action::FindBlocked { .. }
             | Action::SaveContact { .. }
             | Action::LoadPinnedMessage { .. }
