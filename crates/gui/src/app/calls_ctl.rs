@@ -1449,19 +1449,7 @@ impl WhatsAppApp {
     /// to change, and every window-level shortcut stayed dead until a click
     /// gave the window a focus of its own.
     pub fn sync_overlay_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ringing = self
-            .calls
-            .read(cx)
-            .state()
-            .stage()
-            .filter(|stage| !matches!(stage, Stage::Active(_)))
-            .map(|stage| stage.call_id().to_string());
-        let wanted = keyboard_owner_for(
-            ringing,
-            self.keyboard_surfaces,
-            self.keyboard_intent,
-            self.showing_settings(cx),
-        );
+        let wanted = self.wanted_keyboard_owner(cx);
         if self.keyboard_owner.as_ref() == Some(&wanted) {
             return;
         }
@@ -1513,6 +1501,29 @@ impl WhatsAppApp {
             KeyboardOwner::Composer => self.focus_composer(window, cx),
         }
         self.keyboard_owner = Some(wanted);
+    }
+
+    /// Whether [`Self::sync_overlay_focus`] has something to do. Asked first,
+    /// because it is asked every frame: an update of the app, even one that
+    /// changes nothing, has every row of the conversation built again.
+    pub(super) fn overlay_focus_is_stale(&self, cx: &App) -> bool {
+        self.keyboard_owner.as_ref() != Some(&self.wanted_keyboard_owner(cx))
+    }
+
+    fn wanted_keyboard_owner(&self, cx: &App) -> KeyboardOwner {
+        let ringing = self
+            .calls
+            .read(cx)
+            .state()
+            .stage()
+            .filter(|stage| !matches!(stage, Stage::Active(_)))
+            .map(|stage| stage.call_id().to_string());
+        keyboard_owner_for(
+            ringing,
+            self.keyboard_surfaces,
+            self.keyboard_intent,
+            self.showing_settings(cx),
+        )
     }
 
     /// Put the names this window knows onto the calls the daemon sent.

@@ -179,13 +179,8 @@ pub fn render_message_list(
 
     let gutter = layout.conversation_padding();
     let media_state = state.clone();
-    let media_hits = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let painted_media = std::rc::Rc::clone(&media_hits);
-    let date_rows = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(
-        usize,
-        gpui::Bounds<gpui::Pixels>,
-    )>::new()));
-    let painted_dates = std::rc::Rc::clone(&date_rows);
+    let media_items = Arc::clone(&items);
+    let media_messages = Arc::clone(&messages);
     let media_entity = entity.clone();
     let media_chat = chat_jid.clone();
     let list_gap = layout.conversation_gap();
@@ -207,7 +202,15 @@ pub fn render_message_list(
         .min_h_0()
         .relative()
         .overflow_hidden()
+        // The rows are looked at from out here, by where the list says it placed
+        // them. A listener on a row would have the list drop what it holds of
+        // its rows and draw them all again while it scrolls.
         .on_children_prepainted(move |_, _, cx| {
+            if media_entity.read(cx).wants_older_timeline(&media_chat, cx) {
+                let entity = media_entity.clone();
+                let jid = media_chat.clone();
+                cx.defer(move |cx| entity.update(cx, |app, cx| app.want_older_messages(&jid, cx)));
+            }
             // After every layout rather than on scrolling alone: opening a
             // chat, a new message and a resized window move the foot too.
             let away = newest_row
@@ -227,21 +230,26 @@ pub fn render_message_list(
                 return;
             }
             let viewport = media_state.viewport_bounds();
-            let mut visible: Vec<(usize, String)> =
-                std::mem::take(&mut *painted_media.borrow_mut())
-                    .into_iter()
-                    .filter(
-                        |(_, bounds): &((usize, String), gpui::Bounds<gpui::Pixels>)| {
-                            bounds.bottom() > viewport.top()
-                                && bounds.top() < viewport.bottom()
-                                && bounds.right() > viewport.left()
-                                && bounds.left() < viewport.right()
-                        },
-                    )
-                    .map(|(id, _)| id)
-                    .collect();
+            let app = media_entity.read(cx);
+            let mut visible: Vec<(usize, String)> = media_state
+                .placed_items()
+                .into_iter()
+                .filter(|(_, row)| row.bottom() > viewport.top() && row.top() < viewport.bottom())
+                .filter_map(|(row, _)| match media_items.get(row)? {
+                    TimelineItem::Message { ix, album, .. } => Some((ix, album)),
+                    _ => None,
+                })
+                // An album names its first photo again.
+                .flat_map(|(ix, album)| std::iter::once(ix).chain(album.iter().skip(1)))
+                .filter_map(|ix| Some((*ix, media_messages.get(*ix)?)))
+                .filter(|(_, message)| app.has_deferred_media_reference(message))
+                .map(|(ix, message)| (ix, message.id.clone()))
+                .collect();
             visible.sort();
             visible.dedup();
+            if !app.visible_media_is_news(&media_chat, &visible, cx) {
+                return;
+            }
             let entity = media_entity.clone();
             let jid = media_chat.to_string();
             cx.defer(move |cx| {
@@ -265,19 +273,6 @@ pub fn render_message_list(
             // a gutter there hung the scrollbar a gutter's width inside the
             // pane, floating over the conversation rather than at its edge.
             list(state.clone(), move |ix, _window, cx| {
-                let media_ids: Vec<(usize, String)> = match items.get(ix) {
-                    Some(TimelineItem::Message { ix, album, .. }) => std::iter::once(ix)
-                        // An album names its first photo again.
-                        .chain(album.iter().skip(1))
-                        .filter_map(|ix| Some((*ix, messages.get(*ix)?)))
-                        .filter(|(_, message)| {
-                            entity.read(cx).has_deferred_media_reference(message)
-                        })
-                        .map(|(ix, message)| (ix, message.id.clone()))
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                let is_date = matches!(items.get(ix), Some(TimelineItem::DateDivider(_)));
                 let picture_place = is_group
                     .then(|| {
                         run_pictures::place_in(ix, &items, &messages, &ids, &chat_jid, &entity, cx)
@@ -287,23 +282,6 @@ pub fn render_message_list(
                     .relative()
                     .w_full()
                     .px(gutter)
-                    .when(is_date, |element| {
-                        let rows = std::rc::Rc::clone(&date_rows);
-                        element.on_children_prepainted(move |bounds, _, _| {
-                            if let Some(bounds) = bounds.first() {
-                                rows.borrow_mut().push((ix, *bounds));
-                            }
-                        })
-                    })
-                    .when(!media_ids.is_empty(), |element| {
-                        let hits = std::rc::Rc::clone(&media_hits);
-                        element.on_children_prepainted(move |bounds, _, _| {
-                            if let Some(bounds) = bounds.first() {
-                                hits.borrow_mut()
-                                    .extend(media_ids.iter().map(|id| (id.clone(), *bounds)));
-                            }
-                        })
-                    })
                     .child(render_row(
                         &items,
                         &messages,
@@ -356,61 +334,58 @@ pub fn render_message_list(
                 ),
         )
         .when(!cx.reduce_motion() && cache.items.len() > 8, |el| {
-            let top = state.logical_scroll_top().item_ix;
-            el.when_some(sticky_date(&cache, top), |el, (divider, label)| {
-                let list = state.clone();
-                // Decided after the rows are placed, because only then is it
-                // known whether the day's own heading is on screen.
-                el.child(
-                    canvas(
-                        move |bounds, window, cx| {
-                            // Opening the sticker tray shortens the viewport. At
-                            // the latest message a floating date would cover the
-                            // first readable line even without scrolling.
-                            if newest_row
-                                .is_none_or(|row| newest_in_view(&list, row, list_gap, underlap))
-                            {
-                                return None;
-                            }
-                            // The heading hands over where its pill meets the
-                            // floating one, so the two are never seen at once.
-                            let heading_shows = painted_dates
-                                .borrow()
-                                .iter()
-                                .rev()
-                                .find(|(ix, _)| *ix == divider)
-                                .is_some_and(|(_, row)| {
-                                    row.top() + metrics.space_lg() >= bounds.top()
-                                        && row.top() < list.viewport_bounds().bottom()
-                                });
-                            (!heading_shows).then(|| {
-                                let width = bounds.size.width;
-                                let mut pill = render_floating_date(label, width, metrics, cx)
-                                    .into_any_element();
-                                pill.prepaint_as_root(
-                                    bounds.origin,
-                                    size(
-                                        AvailableSpace::Definite(width),
-                                        AvailableSpace::MinContent,
-                                    ),
-                                    window,
-                                    cx,
-                                );
-                                pill
-                            })
-                        },
-                        |_, pill, window, cx| {
-                            if let Some(mut pill) = pill {
-                                pill.paint(window, cx);
-                            }
-                        },
-                    )
-                    .absolute()
-                    .top(metrics.space_sm())
-                    .left_0()
-                    .right_0(),
+            let list = state.clone();
+            let items = Arc::clone(&cache.items);
+            // Decided after the rows are placed, because only then is it known
+            // whether the day's own heading is on screen. Asking where the list
+            // is before that also has it draw every row again as it scrolls.
+            el.child(
+                canvas(
+                    move |bounds, window, cx| {
+                        // Opening the sticker tray shortens the viewport. At
+                        // the latest message a floating date would cover the
+                        // first readable line even without scrolling.
+                        if newest_row
+                            .is_none_or(|row| newest_in_view(&list, row, list_gap, underlap))
+                        {
+                            return None;
+                        }
+                        let top = list.logical_scroll_top().item_ix;
+                        let (divider, label) = sticky_date(&items, top)?;
+                        // The heading hands over where its pill meets the
+                        // floating one, so the two are never seen at once.
+                        let heading_shows = list
+                            .placed_items()
+                            .into_iter()
+                            .find(|(ix, _)| *ix == divider)
+                            .is_some_and(|(_, row)| {
+                                row.top() + metrics.space_lg() >= bounds.top()
+                                    && row.top() < list.viewport_bounds().bottom()
+                            });
+                        (!heading_shows).then(|| {
+                            let width = bounds.size.width;
+                            let mut pill =
+                                render_floating_date(label, width, metrics, cx).into_any_element();
+                            pill.prepaint_as_root(
+                                bounds.origin,
+                                size(AvailableSpace::Definite(width), AvailableSpace::MinContent),
+                                window,
+                                cx,
+                            );
+                            pill
+                        })
+                    },
+                    |_, pill, window, cx| {
+                        if let Some(mut pill) = pill {
+                            pill.paint(window, cx);
+                        }
+                    },
                 )
-            })
+                .absolute()
+                .top(metrics.space_sm())
+                .left_0()
+                .right_0(),
+            )
         })
         .into_any_element()
 }
@@ -418,12 +393,12 @@ pub fn render_message_list(
 /// The day of the row at `top`: which row is its heading, and what it says.
 ///
 /// At its end the list reports one past the last row, which is the last day.
-fn sticky_date(cache: &MessageListCache, top: usize) -> Option<(usize, String)> {
+fn sticky_date(items: &[TimelineItem], top: usize) -> Option<(usize, String)> {
     if top == 0 {
         return None;
     }
-    let shown = cache.items.len().min(top.saturating_add(1));
-    cache.items[..shown]
+    let shown = items.len().min(top.saturating_add(1));
+    items[..shown]
         .iter()
         .enumerate()
         .rev()
@@ -1007,7 +982,7 @@ mod tests {
         };
         // The encryption notice, then a heading and a message for each day.
         let cache = MessageListCache::new(&[on(13), on(14)], false, None);
-        let heading = |top| sticky_date(&cache, top).map(|(ix, _)| ix);
+        let heading = |top| sticky_date(&cache.items, top).map(|(ix, _)| ix);
         assert_eq!(heading(0), None);
         assert_eq!(heading(1), Some(1));
         assert_eq!(heading(2), Some(1));

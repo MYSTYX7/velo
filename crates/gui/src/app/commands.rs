@@ -9,7 +9,12 @@ use super::*;
 impl WhatsAppApp {
     /// Move the open conversation by one viewport and let normal paging fetch
     /// older rows when the movement reaches the loaded history's start.
-    pub fn page_chat_history(&mut self, forward: bool, window: &Window, cx: &mut Context<Self>) {
+    pub fn page_chat_history(
+        &mut self,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(selected_chat) = self.selected_chat.as_deref() else {
             return;
         };
@@ -19,9 +24,12 @@ impl WhatsAppApp {
             return;
         }
         let distance = crate::platform::keyboard::page_scroll_distance(window);
-        self.message_list
-            .scroll_by(if forward { distance } else { -distance });
-        cx.notify();
+        let distance = if forward { distance } else { -distance };
+        let drawn_by = self
+            .body
+            .as_ref()
+            .map_or(cx.entity_id(), |body| body.entity_id());
+        crate::glide::page(&self.message_list, distance, drawn_by, window, cx);
     }
 
     /// Move focus to the conversation search field.

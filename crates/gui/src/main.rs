@@ -19,6 +19,7 @@
 mod app;
 mod assets;
 mod components;
+mod glide;
 mod i18n;
 mod labs;
 mod motion;
