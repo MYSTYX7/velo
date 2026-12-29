@@ -37,6 +37,8 @@ use gpui::AnimationExt as _;
 /// Events emitted by the input area to communicate with the parent app.
 #[derive(Clone, Debug)]
 pub enum InputAreaEvent {
+    /// What is written changed.
+    Edited,
     /// User wants to send the current message
     SendMessage(
         String,
@@ -385,6 +387,7 @@ impl InputAreaView {
             InputEvent::Change => {
                 // Handle typing indicator - minimal work, no notify
                 self.on_keystroke(cx);
+                cx.emit(InputAreaEvent::Edited);
                 self.follow_quick_replies(window, cx);
                 self.refresh_mentions(cx);
                 self.refresh_emoji_names(cx);
@@ -546,6 +549,11 @@ impl InputAreaView {
         self.swap_content(new_text.into(), window, cx)
             .text()
             .to_string()
+    }
+
+    /// What is written now, mentions included.
+    pub fn content(&self, cx: &App) -> gpui_component::input::InputContent {
+        self.input.read(cx).content()
     }
 
     pub fn swap_content(

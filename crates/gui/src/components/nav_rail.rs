@@ -270,8 +270,7 @@ pub fn render_nav_rail(
         // Settings and your photo sit at the foot of the strip, apart from the
         // places you go between: they are about you, not about a conversation.
         .when(!is_mobile, |el| el.child(div().flex_1()))
-        .when_some(update.available(), |rail, release| {
-            let version = &release.version;
+        .when_some(update.offered(), |rail, version| {
             rail.child(crate::motion::pop_in(
                 div().child(render_item(
                     Item {

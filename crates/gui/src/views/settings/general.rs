@@ -206,6 +206,16 @@ pub fn updates(
         UpdateState::Installing(progress) => {
             (ProductIcon::Download, cx.theme().primary, progress.label())
         }
+        UpdateState::Ready(downloaded) => (
+            ProductIcon::CheckCheck,
+            cx.theme().success,
+            crate::tr!(update_ready, downloaded.release.version),
+        ),
+        UpdateState::Installed(version) => (
+            ProductIcon::CheckCheck,
+            cx.theme().success,
+            crate::tr!(update_installed, version),
+        ),
         UpdateState::Failed(error) => (
             ProductIcon::WifiOff,
             cx.theme().warning,
@@ -221,10 +231,14 @@ pub fn updates(
         .flex()
         .flex_wrap()
         .gap(metrics.space_md())
-        .when(state.available().is_some(), |row| {
+        .when(state.offered().is_some(), |row| {
             row.child(
                 Button::new("install-update")
-                    .label(crate::tr!(UpdateNow))
+                    .label(if matches!(state, UpdateState::Ready(_)) {
+                        crate::tr!(InstallUpdate)
+                    } else {
+                        crate::tr!(UpdateNow)
+                    })
                     .primary()
                     .cursor_pointer()
                     .on_click(move |_, _, cx| {
@@ -234,11 +248,11 @@ pub fn updates(
         })
         .when(state.progress().is_some_and(|p| !p.verifying), |row| {
             row.child(
-                on_card(Button::new("cancel-update"), cx)
-                    .label(crate::tr!(CancelDownload))
+                on_card(Button::new("pause-update"), cx)
+                    .label(crate::tr!(PauseDownload))
                     .cursor_pointer()
                     .on_click(move |_, _, cx| {
-                        cancel.update(cx, |app, cx| app.cancel_update(cx));
+                        cancel.update(cx, |app, cx| app.pause_update(cx));
                     }),
             )
         })
@@ -309,7 +323,55 @@ pub fn updates(
         metrics,
         cx,
     );
-    card.into_any_element()
+    let labs = crate::labs::current();
+    let choice = |id: &'static str,
+                  title: &'static str,
+                  hint: &'static str,
+                  on: bool,
+                  set: fn(&mut crate::labs::Labs, bool)| {
+        let entity = entity.clone();
+        setting_row(
+            title,
+            Some(hint),
+            Switch::new(id)
+                .accessibility_label(title)
+                .checked(on)
+                .cursor_pointer()
+                .on_click(move |checked, _, cx| {
+                    let checked = *checked;
+                    entity.update(cx, |app, cx| {
+                        app.change_labs(move |labs| set(labs, checked), cx);
+                    });
+                }),
+            metrics,
+            cx,
+        )
+    };
+    stack(metrics)
+        .child(card)
+        .when(crate::updates::SUPPORTED, |el| {
+            el.child(setting_card(
+                vec![
+                    choice(
+                        "check-by-itself",
+                        crate::tr!(UpdateChecks),
+                        crate::tr!(UpdateChecksHint),
+                        !labs.no_update_checks,
+                        |labs, on| labs.no_update_checks = !on,
+                    ),
+                    choice(
+                        "download-by-itself",
+                        crate::tr!(UpdateDownloads),
+                        crate::tr!(UpdateDownloadsHint),
+                        labs.download_updates,
+                        |labs, on| labs.download_updates = on,
+                    ),
+                ],
+                metrics,
+                cx,
+            ))
+        })
+        .into_any_element()
 }
 
 /// The window's shortcuts. Written here by hand rather than read from the

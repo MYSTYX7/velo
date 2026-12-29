@@ -5,21 +5,23 @@
 //! every kind of call and the shape a group call takes is a decision worth
 //! making before the week the library gains it.
 //!
-//! A pane draws the newest frame it has and nothing else. There is no
-//! "connecting" spinner over a picture and no last frame kept after a camera
-//! goes off: the call state says which cameras are running, and a pane with
-//! no frame for a camera that is on is a camera whose first frame has not
-//! arrived — which is a second, not a state worth naming.
+//! A pane draws the newest frame it has. No last frame is kept after a camera
+//! goes off: the call state says which cameras are running. A picture that
+//! stops coming while its camera is on stays, with a line saying that it has
+//! stopped.
+
+use std::sync::Arc;
 
 use gpui::{
-    App, Entity, InteractiveElement as _, IntoElement, ParentElement, Styled, StyledImage as _,
-    div, img,
+    App, Entity, InteractiveElement as _, IntoElement, ParentElement, RenderImage,
+    StatefulInteractiveElement as _, Styled, StyledImage as _, div, img,
+    prelude::FluentBuilder as _,
 };
-use gpui_component::ActiveTheme as _;
+use gpui_component::{ActiveTheme as _, Icon};
 
 use crate::app::WhatsAppApp;
-use crate::components::Avatar;
 use crate::components::parts;
+use crate::components::{Avatar, ProductIcon};
 use crate::theme::Metrics;
 use velo_core::{ActiveCall, VideoStream};
 
@@ -34,9 +36,11 @@ pub fn active_video(
     app: &WhatsAppApp,
     cx: &App,
 ) -> impl IntoElement + use<> {
+    let fills = app.call_maximized(cx);
     div()
         .flex()
         .flex_col()
+        .when(fills, |el| el.flex_1().min_h_0())
         .child(live_header(
             format!("{} · {}", call.peer_name, call.elapsed_label()),
             entity.clone(),
@@ -47,7 +51,15 @@ pub fn active_video(
         .child(
             div()
                 .relative()
-                .child(panes(call, app, metrics, picture_height, cx))
+                .when(fills, |el| el.flex_1().min_h_0())
+                .child(panes(
+                    call,
+                    entity.clone(),
+                    app,
+                    metrics,
+                    picture_height,
+                    cx,
+                ))
                 // Over the pictures rather than between them and the dock:
                 // the dock must not move under the pointer.
                 .children(
@@ -83,13 +95,14 @@ pub(super) fn picture_height(
 }
 
 /// The peer's picture with ours inset in the corner, which is how every
-/// video client lays a 1:1 call out.
+/// video client lays a 1:1 call out. Pressing the small one swaps them.
 ///
 /// Shared with the phone layout rather than rebuilt there: the panes *are*
 /// the call, and a second copy of them would be a second set of decisions
 /// about what an absent frame says.
 pub(super) fn panes(
     call: &ActiveCall,
+    entity: Entity<WhatsAppApp>,
     app: &WhatsAppApp,
     metrics: Metrics,
     height: gpui::Pixels,
@@ -97,20 +110,49 @@ pub(super) fn panes(
 ) -> impl IntoElement + use<> {
     let remote = app.call_picture(VideoStream::Remote, cx).cloned();
     let local = app.call_picture(VideoStream::Local, cx).cloned();
+    // Only two pictures can change places: a swap that left a sentence in the
+    // middle and a face in the corner would be a worse view of the same call.
+    let swapped = app.call_card(cx).swapped && remote.is_some() && local.is_some();
+    let still = app.call_picture_is_still(cx);
+    let (large, small) = if swapped {
+        (local, remote)
+    } else {
+        (remote, local)
+    };
+    // A camera that is on without a picture yet is a second worth holding the
+    // place for. One that is off has nothing to show, and the dock says so.
+    let small_expected = small.is_some() || call.video.is_on(VideoStream::Local);
+    let maximize = entity.clone();
     div()
+        .id("call-video-panes")
         .relative()
         .debug_selector(|| "call-video-panes".into())
-        .m(metrics.space_lg())
-        .h(height)
-        .rounded(metrics.radius_lg())
-        .bg(cx.theme().background)
-        .border_1()
-        .border_color(cx.theme().border)
+        .w_full()
+        // The height is what there is about room for. A call that fills the
+        // window takes what is left between its header and its dock.
+        .map(|el| {
+            if app.call_maximized(cx) {
+                el.h_full()
+            } else {
+                el.h(height)
+            }
+        })
+        // Dark behind a picture in every theme, as white beside a face glares.
+        .bg(if large.is_some() {
+            parts::scrim(cx)
+        } else {
+            cx.theme().background
+        })
         .overflow_hidden()
         .flex()
         .items_center()
         .justify_center()
-        .child(match remote {
+        .on_click(move |event, _, cx| {
+            if event.click_count() == 2 {
+                maximize.update(cx, |app, cx| app.toggle_call_maximized(cx));
+            }
+        })
+        .child(match large {
             // `object_fit` is deliberately not `cover`: a call is faces, and
             // cropping one to fill a pane is how you cut somebody's head off.
             // The letterbox is the theme's deepest surface, so the picture
@@ -119,75 +161,119 @@ pub(super) fn panes(
                 .size_full()
                 .object_fit(gpui::ObjectFit::Contain)
                 .into_any_element(),
-            None => waiting_for(call, VideoStream::Remote, metrics, cx).into_any_element(),
+            None => waiting_for_them(call, height, metrics, cx).into_any_element(),
         })
-        // Our own picture sits over the peer's, small and in the corner.
-        .child(
-            div()
-                .absolute()
-                .bottom(metrics.space_md())
-                .right(metrics.space_md())
-                .w(metrics.avatar_call())
-                .h(metrics.avatar_call() * 0.75)
-                .rounded(metrics.radius_sm())
-                .bg(cx.theme().secondary)
-                .border_1()
-                .border_color(cx.theme().border)
-                .overflow_hidden()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(match local {
-                    Some(picture) => img(crate::video::video_image(picture))
-                        .size_full()
-                        .object_fit(gpui::ObjectFit::Contain)
-                        .into_any_element(),
-                    None => waiting_for(call, VideoStream::Local, metrics, cx).into_any_element(),
-                }),
-        )
+        .when(still, |el| el.child(stopped(metrics, cx)))
+        .when(small_expected, |el| {
+            el.child(corner(small, entity, height, metrics, cx))
+        })
 }
 
-/// What a pane says when it has no frame.
-///
-/// Three different sentences, because they are three different situations: a
-/// camera that is off is a decision somebody made, a camera that is on with
-/// no frame yet is a moment, and our own camera being off during a video call
-/// is the one the user can do something about.
-///
-/// There used to be a fourth, for a build that could draw the panes and
-/// decode nothing into them: a page attaches to a daemon that may well be
-/// holding a video call, so both panes were drawn with their cameras on while
-/// every access unit was dropped where it arrived, and "connecting…" would
-/// have been the label for the whole call. A page decodes now, so the
-/// sentence has nothing left to describe.
-fn waiting_for(
-    call: &ActiveCall,
-    stream: VideoStream,
+/// The small picture over the corner of the large one.
+fn corner(
+    picture: Option<Arc<RenderImage>>,
+    entity: Entity<WhatsAppApp>,
+    pane: gpui::Pixels,
     metrics: Metrics,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let label = match (stream, call.video.is_on(stream)) {
-        (_, true) => crate::tr!(ConnectingText),
-        (VideoStream::Local, false) => crate::tr!(CameraOff),
-        (VideoStream::Remote, false) => crate::tr!(NoCamera),
+    // A share of the pane rather than one size, so it stays a face when the
+    // call fills the window and leaves room for theirs when it does not.
+    let height = (pane * 0.28).clamp(
+        metrics.avatar_call() * 1.2,
+        (metrics.call_card_width() * 0.5).max(metrics.avatar_call() * 1.2),
+    );
+    // As wide as the picture itself: no bars beside it, and nothing cut off.
+    let shape = picture.as_ref().map_or(4.0 / 3.0, |picture| {
+        let size = picture.size(0);
+        (i32::from(size.width) as f32 / i32::from(size.height).max(1) as f32).clamp(0.5, 1.8)
+    });
+    let ready = picture.is_some();
+    div()
+        .id("call-picture-corner")
+        .debug_selector(|| "call-picture-corner".into())
+        .absolute()
+        .bottom(metrics.space_md())
+        .right(metrics.space_md())
+        .w(height * shape)
+        .h(height)
+        .rounded(metrics.radius_md())
+        .bg(cx.theme().secondary)
+        .border_1()
+        .border_color(cx.theme().border)
+        .shadow_lg()
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(match picture {
+            Some(picture) => img(crate::video::video_image(picture))
+                .size_full()
+                .rounded(metrics.radius_md())
+                .object_fit(gpui::ObjectFit::Contain)
+                .into_any_element(),
+            None => sentence(crate::tr!(ConnectingText), metrics, cx).into_any_element(),
+        })
+        .when(ready, |el| {
+            el.cursor_pointer()
+                .hover(|el| el.border_color(cx.theme().primary))
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new(crate::tr!(SwapCallPictures))
+                        .build(window, cx)
+                })
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    entity.update(cx, |app, cx| app.swap_call_pictures(cx));
+                })
+        })
+}
+
+/// Said over a picture that no longer moves, which otherwise passes for
+/// somebody sitting very still.
+fn stopped(metrics: Metrics, cx: &App) -> impl IntoElement + use<> {
+    div()
+        .debug_selector(|| "call-picture-still".into())
+        .absolute()
+        .bottom(metrics.space_md())
+        .left(metrics.space_md())
+        .flex()
+        .items_center()
+        .gap(metrics.space_sm())
+        .px(metrics.space_md())
+        .py(metrics.space_xs())
+        .rounded_full()
+        .bg(parts::scrim(cx).opacity(0.72))
+        .text_size(metrics.text_meta())
+        .text_color(parts::on_scrim(cx))
+        .child(Icon::new(ProductIcon::WifiOff).size(metrics.icon_small()))
+        .child(crate::tr!(TheirVideoStopped))
+}
+
+/// Who the call is with, where their picture will be.
+///
+/// A camera that is off is a decision somebody made, and one that is on with
+/// no frame yet is a moment. The two are different sentences.
+fn waiting_for_them(
+    call: &ActiveCall,
+    pane: gpui::Pixels,
+    metrics: Metrics,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let label = if call.video.is_on(VideoStream::Remote) {
+        crate::tr!(ConnectingText)
+    } else {
+        crate::tr!(TheirCameraIsOff)
     };
+    let avatar = (pane * 0.3).clamp(metrics.avatar_call(), metrics.avatar_call() * 2.0);
     div()
         .flex()
         .flex_col()
         .items_center()
-        .gap(metrics.space_sm())
-        .children(match stream {
-            VideoStream::Remote => Some(
-                Avatar::new(
-                    call.peer_jid.clone(),
-                    &call.peer_name,
-                    metrics.avatar_inline(),
-                )
-                .on(cx.theme().background),
-            ),
-            VideoStream::Local => None,
-        })
-        .child(placeholder(label, metrics, cx))
+        .gap(metrics.space_md())
+        .child(
+            Avatar::new(call.peer_jid.clone(), &call.peer_name, avatar).on(cx.theme().background),
+        )
+        .child(sentence(label, metrics, cx))
 }
 
 /// A group call: a grid of participants, the speaker ringed.
@@ -258,12 +344,11 @@ fn participant_tile(jid: &str, name: &str, metrics: Metrics, cx: &App) -> impl I
         )
 }
 
-fn placeholder(label: &str, metrics: Metrics, cx: &App) -> impl IntoElement + use<> {
+fn sentence(label: &'static str, metrics: Metrics, cx: &App) -> impl IntoElement + use<> {
     div()
-        .font_features(crate::components::parts::tabular())
-        .text_size(metrics.text_micro())
-        .text_color(parts::faint(cx))
-        .child(label.to_string())
+        .text_size(metrics.text_meta())
+        .text_color(parts::subtle(cx))
+        .child(label)
 }
 
 /// The dock under the pictures.
@@ -280,6 +365,6 @@ fn video_controls(
         .flex()
         .flex_shrink_0()
         .justify_center()
-        .pb(metrics.space_lg())
+        .py(metrics.space_lg())
         .child(super::dock::dock(call, entity, app, metrics, cx))
 }

@@ -683,6 +683,9 @@ pub fn render(
                                             voice_speed: l.voice_speed,
                                             auto_download: l.auto_download,
                                             no_link_previews: l.no_link_previews,
+                                            no_update_checks: l.no_update_checks,
+                                            download_updates: l.download_updates,
+                                            dictation_language: l.dictation_language.take(),
                                             ..Labs::default()
                                         }
                                     },

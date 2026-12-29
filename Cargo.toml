@@ -262,8 +262,6 @@ opt-level = "z"
 opt-level = "z"
 [profile.release.package.resvg]
 opt-level = "z"
-[profile.release.package.rustybuzz]
-opt-level = "z"
 [profile.release.package.tiny-skia]
 opt-level = "z"
 [profile.release.package.regex-automata]

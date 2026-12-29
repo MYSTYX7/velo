@@ -169,11 +169,15 @@ fn entries() -> Vec<(S, &'static str, &'static str)> {
             }),
     );
     if crate::updates::SUPPORTED {
-        entries.push((
-            S::Updates,
-            tr!(CheckForUpdates),
-            "upgrade new version release",
-        ));
+        entries.extend([
+            (
+                S::Updates,
+                tr!(SettingsUpdates),
+                "upgrade new version release",
+            ),
+            (S::Updates, tr!(UpdateChecks), "automatic automatically"),
+            (S::Updates, tr!(UpdateDownloads), "automatic automatically"),
+        ]);
     }
     entries
 }

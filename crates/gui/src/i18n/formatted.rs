@@ -97,4 +97,10 @@ formatted_catalog! {
     version_available(version) => ("Velo {version} is available.", "O Velo {version} está disponível.");
     update_check_failed(error) => ("Couldn’t check for updates: {error}", "Não foi possível buscar atualizações: {error}");
     log_level_forced(source, level) => ("{source} asked for {level} when this started. The level above is the one in use now.", "{source} pediu {level} ao iniciar. O nível acima é o que está em uso agora.");
+    update_downloading(version) => ("Downloading Velo {version}", "Baixando o Velo {version}");
+    update_verifying(version) => ("Checking the download of Velo {version}…", "Verificando o download do Velo {version}…");
+    seconds_left(seconds) => ("~{seconds}s left", "~{seconds}s restantes");
+    update_ready(version) => ("Velo {version} is ready to install.", "O Velo {version} está pronto para instalar.");
+    update_installed(version) => ("Velo {version} is installed. Close and open Velo to use it.", "O Velo {version} está instalado. Feche e abra o Velo para usá-lo.");
+    update_not_installed(error) => ("The update was not installed: {error}", "A atualização não foi instalada: {error}");
 }

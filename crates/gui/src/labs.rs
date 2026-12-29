@@ -100,6 +100,12 @@ pub struct Labs {
     /// Privacy preference: never ask a site about a link being written.
     /// Not an experiment either. Off is the default, as in WhatsApp.
     pub no_link_previews: bool,
+    /// Never look for a newer Velo by itself.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_update_checks: bool,
+    /// Bring a newer Velo in the background. Installing it is still asked.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub download_updates: bool,
     /// Show what each message was sent from, beside its time.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub show_sender_device: bool,

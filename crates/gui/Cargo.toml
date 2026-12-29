@@ -47,7 +47,7 @@ gpui-base.workspace = true
 gpui-component.workspace = true
 gpui-kit-assets.workspace = true
 
-resvg = "0.46.0"
+resvg = "0.49.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 # Ordered maps for deterministic cache eviction
 indexmap = "2.14.2"
@@ -247,6 +247,7 @@ gpui = { workspace = true, features = ["test-support"] }
 gpui_wgpu = { package = "gpui-fast-wgpu", version = "=0.1.25" }
 # The same synthetic chats and messages every crate above core tests against.
 velo-core = { workspace = true, features = ["fixtures"] }
+tempfile = "3"
 
 # What the right-to-left tests shape with. A headless platform on Windows has
 # no real text system, and on macOS it can only be made on the main thread.
