@@ -78,6 +78,11 @@ const CHANGE_CHANNEL_CAPACITY: usize = 256;
 /// Includes writes waiting in the channel, executing, and retained after rollback.
 const WRITE_QUEUE_CAPACITY: usize = 1024;
 
+/// Places only what the person at the keyboard does may take. A first sync
+/// can fill every other place for a while, and that is no reason to refuse
+/// the message they are sending.
+const OWN_WRITE_CAPACITY: usize = 64;
+
 struct QueuedWrite {
     message: WriterMsg,
     write_loss: bool,
@@ -88,13 +93,23 @@ struct QueuedWrite {
 struct WriterSender {
     tx: mpsc::UnboundedSender<QueuedWrite>,
     capacity: Arc<tokio::sync::Semaphore>,
+    own: Arc<tokio::sync::Semaphore>,
     barriers: Arc<tokio::sync::Semaphore>,
     rejected: Arc<Mutex<bool>>,
 }
 
 impl WriterSender {
     fn send(&self, message: WriterMsg) -> std::result::Result<(), &'static str> {
-        let permit = match Arc::clone(&self.capacity).try_acquire_owned() {
+        let permit = Arc::clone(&self.capacity)
+            .try_acquire_owned()
+            .or_else(|full| {
+                if message.is_own() {
+                    Arc::clone(&self.own).try_acquire_owned()
+                } else {
+                    Err(full)
+                }
+            });
+        let permit = match permit {
             Ok(permit) => Some(permit),
             Err(_) => {
                 *self.rejected.lock().unwrap_or_else(|e| e.into_inner()) = true;
@@ -274,6 +289,16 @@ pub(crate) enum WriterMsg {
     /// caught up — which a flush cannot say, since the writer answers one and
     /// goes straight back to waiting with the handle still open.
     Stop(oneshot::Sender<BarrierOutcome>),
+}
+
+impl WriterMsg {
+    /// Whether the person using this device did it, just now.
+    fn is_own(&self) -> bool {
+        matches!(
+            self,
+            Self::Outgoing { .. } | Self::Edit { .. } | Self::Revoke { .. } | Self::Reaction { .. }
+        )
+    }
 }
 
 /// A barrier keeps custody of a temporal error until the public future returns
@@ -661,6 +686,7 @@ impl ChatStore {
         let tx = WriterSender {
             tx: queue_tx,
             capacity: Arc::new(tokio::sync::Semaphore::new(WRITE_QUEUE_CAPACITY)),
+            own: Arc::new(tokio::sync::Semaphore::new(OWN_WRITE_CAPACITY)),
             barriers: Arc::new(tokio::sync::Semaphore::new(1)),
             rejected: Arc::clone(&rejected),
         };

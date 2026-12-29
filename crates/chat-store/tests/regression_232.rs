@@ -221,6 +221,32 @@ async fn retained_writes_recover_in_order_and_survive_reopening() {
     reopened.close().await.unwrap();
 }
 
+/// Issue 143: while a first sync filled the queue, sending was refused with
+/// "writer queue full".
+#[tokio::test]
+async fn a_message_can_be_sent_while_a_sync_fills_the_queue() {
+    let (_db, store) = test_store().await;
+    // No await lets the writer drain any of this.
+    let background = (0..2048)
+        .take_while(|_| store.reconcile_chat(&jid(PEER)).is_ok())
+        .count();
+    assert_eq!(background, 1024);
+    store
+        .record_outgoing(
+            &jid(PEER),
+            "MINE",
+            &wa::Message::text("sent during the sync"),
+            ts(1_700_000_000),
+        )
+        .unwrap();
+    assert!(store.reconcile_chat(&jid(PEER)).is_err());
+    let _ = store.flush().await;
+    store.flush().await.unwrap();
+    let row = store.message(&jid(PEER), "MINE").await.unwrap().unwrap();
+    assert_eq!(row.text.as_deref(), Some("sent during the sync"));
+    store.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn queued_writes_have_a_finite_admission_bound() {
     let (_db, store) = test_store().await;
@@ -238,7 +264,7 @@ async fn queued_writes_have_a_finite_admission_bound() {
         })
         .count();
     assert!(
-        accepted > 0 && accepted <= 1024,
+        accepted > 0 && accepted <= 1024 + 64,
         "queued writes must be bounded, accepted {accepted}"
     );
     assert!(
