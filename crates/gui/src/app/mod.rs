@@ -28,6 +28,7 @@ pub(crate) mod file_tiles;
 pub(crate) mod forward;
 mod transfer_meter;
 mod uploads;
+mod waiting_files;
 pub use editing::EditMessage;
 pub(crate) mod camera_capture;
 pub(crate) mod command_palette;
@@ -179,9 +180,8 @@ enum KeyboardOwner {
     MessageEdit,
     /// An addressed sent-message deletion awaiting final confirmation.
     MessageDelete,
-    /// Files pasted or dropped into the composer, waiting for explicit
-    /// confirmation before anything is uploaded.
-    PastePreview,
+    /// The frame of a picture being cropped, moved with the arrow keys.
+    Crop,
     /// The fullscreen viewer, which owns the arrow keys while it is up.
     Viewer,
     /// A screen with its own controls — Settings. It is handed the window's
@@ -212,36 +212,12 @@ pub struct KeyboardSurfaces {
     /// `leave_connected_view` does not close it — while the error screen that
     /// replaces the conversation draws nothing of it.
     pub viewer: bool,
-    /// The modal preview for files waiting to be sent.
-    pub paste_preview: bool,
+    /// The crop frame, in place of the conversation.
+    pub crop: bool,
     pub message_edit: bool,
     pub message_delete: bool,
     /// The call card, which only the connected screens float.
     pub call_card: bool,
-}
-
-/// Files waiting in the send-confirmation modal: pasted from the clipboard
-/// or dropped onto the conversation, previewed with an optional caption
-/// before anything is uploaded.
-struct PendingPastePreview {
-    jid: String,
-    reply: Option<ReplyDraft>,
-    files: Vec<crate::components::PreviewFile>,
-    /// The caption box. `None` where no window was available to build one
-    /// in — the modal still confirms, it just sends without a caption.
-    caption: Option<Entity<gpui_component::input::InputState>>,
-    /// The file list's scroll position, so a batch taller than the modal
-    /// scrolls instead of painting into the caption and the controls.
-    list_scroll: gpui::ScrollHandle,
-    /// Whether the captured destination was the conversation on screen before
-    /// this modal deliberately hid it from read/paging accounting.
-    chat_was_visible: bool,
-    /// Turns and crop on a sole photo.
-    photo_edit: crate::components::photo_edit::PhotoEdit,
-    /// The size photos go out at: Standard or HD.
-    photo_quality: crate::components::photo_edit::PhotoQuality,
-    /// Counts preview redraws, so a slow one cannot land over a newer edit.
-    preview_epoch: u64,
 }
 
 /// The layout a set of row heights was measured against.
@@ -532,8 +508,7 @@ pub struct DeleteSentMessage {
 }
 
 use crate::components::{
-    AccountSummary, InputAreaEvent, InputAreaView, PastePreviewProps, ReplyDraft,
-    new_timeline_state, render_paste_preview,
+    AccountSummary, InputAreaEvent, InputAreaView, ReplyDraft, new_timeline_state,
 };
 use crate::retained_image::RetainedImage;
 use log::{debug, error, info, warn};
@@ -958,16 +933,22 @@ pub struct WhatsAppApp {
     /// the first returns would multiply that budget in wasm memory.
     incoming_file_reading: bool,
     uploads: uploads::Queue,
-    paste_preview: Option<PendingPastePreview>,
-    /// Accepted selections that completed while another confirmation was open.
-    /// Keeping these instead of dropping a late picker/drop result guarantees
-    /// every accepted attachment gets the same explicit confirmation surface.
-    pending_attachment_previews: VecDeque<PendingPastePreview>,
+    /// Files not sent yet, by the chat they were added in.
+    waiting_files: HashMap<String, crate::components::WaitingFiles>,
+    /// The number the last waiting file was given.
+    last_waiting_file: u64,
+    /// Their small copies are drawn one at a time.
+    drawing_waiting_file: bool,
+    /// The waiting picture that is open in place of the conversation.
+    picture_view: Option<crate::components::PictureView>,
     #[cfg(test)]
     /// What `send_attachment` was asked to send in tests: the file and the
     /// caption that would have travelled with it, recorded before the
     /// missing session refuses the send.
     attachment_attempts: Vec<(crate::platform::picker::Picked, Option<String>)>,
+    #[cfg(test)]
+    /// The chat and the edits of each of those.
+    attachment_edits: Vec<(String, crate::components::photo_edit::PhotoEdit)>,
     /// Scroll handle for chat list
     chat_list_scroll: VirtualListScrollHandle,
     /// What that list has its rows built through.
@@ -980,8 +961,8 @@ pub struct WhatsAppApp {
     /// Focus target for the call card, so its actions are reachable from
     /// the keyboard while it floats over the app.
     call_focus: FocusHandle,
-    /// Focus target for the pasted-image confirmation modal.
-    paste_preview_focus: FocusHandle,
+    /// Focus target for the crop frame.
+    crop_focus: FocusHandle,
     /// Focus target for the sent-message deletion confirmation modal.
     message_delete_focus: FocusHandle,
     /// Focus target for the window itself, so the actions hung off the root
@@ -2046,16 +2027,20 @@ impl WhatsAppApp {
             incoming_file_epoch: 0,
             incoming_file_reading: false,
             uploads: Default::default(),
-            paste_preview: None,
-            pending_attachment_previews: VecDeque::new(),
+            waiting_files: HashMap::new(),
+            last_waiting_file: 0,
+            drawing_waiting_file: false,
+            picture_view: None,
             #[cfg(test)]
             attachment_attempts: Vec::new(),
+            #[cfg(test)]
+            attachment_edits: Vec::new(),
             chat_list_scroll: VirtualListScrollHandle::new(),
             chat_list_rows: cx.new(|_| crate::components::ChatListRows),
             status_list_scroll: gpui::ScrollHandle::new(),
             chat_list_focus: cx.focus_handle(),
             call_focus: cx.focus_handle(),
-            paste_preview_focus: cx.focus_handle(),
+            crop_focus: cx.focus_handle(),
             message_delete_focus: cx.focus_handle(),
             root_focus: cx.focus_handle(),
             keyboard_owner: None,
@@ -2405,11 +2390,7 @@ impl WhatsAppApp {
                     chat,
                     self.presence.typing(&chat.jid),
                     (self.selected_chat.as_deref() != Some(chat.jid.as_str()))
-                        .then(|| {
-                            self.drafts
-                                .get(&chat.jid)
-                                .map(|draft| draft.text().as_str())
-                        })
+                        .then(|| self.unsent_label(&chat.jid))
                         .flatten(),
                     own,
                 ))
@@ -3527,9 +3508,9 @@ impl WhatsAppApp {
         self.uploads = Default::default();
         self.incoming_file_epoch = self.incoming_file_epoch.wrapping_add(1);
         self.incoming_file_reading = false;
-        self.paste_preview = None;
+        self.waiting_files.clear();
+        self.picture_view = None;
         self.delete_confirmation = None;
-        self.pending_attachment_previews.clear();
         self.notified_messages.clear();
         crate::platform::clear_notifications();
         #[cfg(windows)]
@@ -3792,11 +3773,6 @@ impl WhatsAppApp {
     /// to go.
     pub fn can_send(&self) -> bool {
         self.is_connected()
-    }
-
-    /// Whether the conversation is covered by the send-confirmation modal.
-    pub fn paste_preview_showing(&self) -> bool {
-        self.paste_preview.is_some()
     }
 
     /// Whether the user chose to stop waiting and read what is here.
@@ -4141,6 +4117,7 @@ impl WhatsAppApp {
             // And a draft for a conversation that is gone has nowhere to be
             // typed, let alone sent.
             self.drafts.remove(jid);
+            self.forget_waiting_files(jid);
         }
         self.forget_missing_selection(cx);
         // The viewer names a chat and a message in it, and resolves them every
@@ -4525,6 +4502,7 @@ impl WhatsAppApp {
         {
             self.unwritten_chat = None;
             if !self.drafts.contains_key(&left)
+                && !self.waiting_files.contains_key(&left)
                 && self
                     .find_chat(&left)
                     .is_some_and(|chat| chat.messages.is_empty())
@@ -4544,7 +4522,12 @@ impl WhatsAppApp {
         // shared composer, so a reply begun in A and sent from B quoted A's
         // message — putting A's text in front of B as the thing being
         // answered.
-        if self.selected_chat.as_deref() != Some(jid.as_str()) && self.reply_to.is_some() {
+        // Files waiting there keep theirs for when the chat is opened again.
+        let switched = self.selected_chat.as_deref() != Some(jid.as_str());
+        if switched {
+            self.stash_waiting_reply();
+        }
+        if switched && self.reply_to.is_some() {
             self.cancel_reply(cx);
         }
         if self.selected_chat.as_deref() != Some(jid.as_str()) {
@@ -4556,6 +4539,9 @@ impl WhatsAppApp {
             self.away_from_latest = false;
         }
         self.selected_chat = Some(jid.clone());
+        if switched {
+            self.restore_waiting_files(cx);
+        }
         self.sync_composer_mentions(cx);
         if let Some(chat) = self.find_chat(&jid).cloned() {
             self.demand_avatar_for_chat(&chat);
@@ -4912,6 +4898,13 @@ impl WhatsAppApp {
                     let quoted = self.reply_to.take().map(QuotedMessage::from);
                     let preview = preview.as_deref().cloned();
                     self.send_quoted(text, quoted, mentions.clone(), display, preview, cx);
+                }
+            }
+            InputAreaEvent::SendFiles(text, mentions, shown) => {
+                if self.send_waiting_files(uploads::Caption::new(text, mentions, shown), cx)
+                    && let Some(input) = self.input_area.clone()
+                {
+                    input.update(cx, |view, cx| view.clear_text(window, cx));
                 }
             }
             InputAreaEvent::PreviewLink(target) => self.preview_link(target.clone(), cx),
@@ -6281,7 +6274,6 @@ impl Render for WhatsAppApp {
             self.presence.forget_availability();
         }
         self.ensure_labs_inputs(window, cx);
-        self.ensure_caption(window, cx);
         let unread = self.unread_on_taskbar();
         let theme = gpui_component::ActiveTheme::theme(&**cx);
         let (fill, ink) = (theme.primary.to_rgb(), theme.primary_foreground.to_rgb());
@@ -6351,7 +6343,7 @@ impl Render for WhatsAppApp {
                 let surfaces = app.keyboard_surfaces;
                 if surfaces.composer
                     && !surfaces.viewer
-                    && !surfaces.paste_preview
+                    && !surfaces.crop
                     && !surfaces.message_delete
                     && !surfaces.call_card
                     && !surfaces.message_edit
@@ -6504,23 +6496,6 @@ impl Render for WhatsAppApp {
             self.open_queued_invite_link(window, cx);
         }
 
-        let paste_preview = self.paste_preview.as_ref().map(|preview| {
-            render_paste_preview(
-                PastePreviewProps {
-                    files: &preview.files,
-                    photo_edit: preview.photo_edit,
-                    photo_quality: preview.photo_quality,
-                    caption: preview.caption.as_ref(),
-                    list_scroll: &preview.list_scroll,
-                    app: cx.entity().clone(),
-                    can_send: self.can_send(),
-                    focus_handle: &self.paste_preview_focus,
-                    metrics: cx.product().metrics,
-                },
-                cx,
-            )
-            .into_any_element()
-        });
         let message_delete = self
             .delete_confirmation
             .as_ref()
@@ -6692,10 +6667,9 @@ impl Render for WhatsAppApp {
         // Modal surfaces own mouse and keyboard input while open. Keep the
         // call state alive underneath them, but do not render an interactive
         // call card above a fullscreen viewer or confirmation surface.
-        let paste_preview_open = paste_preview.is_some();
         let message_delete_open = message_delete.is_some();
         let media_viewer_open = self.viewer.read(cx).showing().is_some();
-        let modal_open = paste_preview_open || message_delete_open || media_viewer_open;
+        let modal_open = message_delete_open || media_viewer_open;
         let call_overlay = (connected && !modal_open)
             .then(|| render_call_overlay(self, window, cx))
             .flatten();
@@ -6774,7 +6748,6 @@ impl Render for WhatsAppApp {
                 )
                 .children(offline_banner),
         )
-        .children(paste_preview)
         .children(message_delete.map(|modal| {
             crate::motion::fade_in(div().absolute().inset_0().child(modal), "modal-in")
         }))
@@ -6806,7 +6779,6 @@ impl Render for WhatsAppApp {
                     let drawn = entity.read(cx).keyboard_surfaces;
                     let surfaces = KeyboardSurfaces {
                         call_card,
-                        paste_preview: paste_preview_open,
                         message_delete: message_delete_open,
                         ..drawn
                     };

@@ -91,15 +91,6 @@ pub struct Chosen {
     pub refused: Vec<String>,
 }
 
-impl Chosen {
-    /// Whether the chooser was dismissed without choosing anything, which is
-    /// not a failure and is not worth a line on screen.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.files.is_empty() && self.refused.is_empty()
-    }
-}
-
 /// Ask for files to send.
 ///
 /// Called from the window's own thread, because that is where both halves

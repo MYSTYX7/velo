@@ -14,7 +14,8 @@ formatted_catalog! {
     labs_waiting(value) => ("{value} waiting", "{value} pendentes", "{value} बाकी");
     labs_until(value) => ("Ghost mode is on until {value}.", "Modo fantasma até {value}.", "घोस्ट मोड {value} तक चालू है।");
     replying_to(name) => ("Replying to {name}", "Respondendo a {name}");
-    send_files(count) => ("Send {count} files?", "Enviar {count} arquivos?", "{count} फ़ाइलें भेजें?");
+    to_chat(name) => ("To {name}", "Para {name}", "{name} को");
+    remove_file(name) => ("Remove {name}", "Remover {name}", "{name} हटाएँ");
     on_call_with(name) => ("On call with {name}", "Em chamada com {name}");
     retry_in(secs) => ("Retry in {secs}s", "Tentar em {secs}s");
     also_calling(name) => ("{name} is also calling", "{name} também está ligando");

@@ -24,8 +24,8 @@ mod message_list;
 mod nav_rail;
 pub mod notice;
 pub mod parts;
-mod paste_preview;
 pub mod photo_edit;
+mod picture_view;
 pub mod plugin_ui;
 mod quoted_line;
 mod rich_text;
@@ -36,6 +36,7 @@ mod status_ticks;
 pub mod sticker_import;
 pub(crate) mod sticker_packs;
 pub mod voice_effects;
+mod waiting_files;
 #[cfg(not(target_family = "wasm"))]
 mod window_bar;
 
@@ -48,11 +49,11 @@ pub use chat_list::{AccountSummary, ChatListProps, ChatListRows, render_chat_lis
 pub use conversation_search::render_conversation_search;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use emoji_art::FONT as EMOJI_FONT;
-#[cfg(all(test, windows))]
-pub(crate) use emoji_grid::every_emoji;
 #[cfg(windows)]
 pub(crate) use emoji_art::symbol as emoji_symbol;
 pub(crate) use emoji_art::wrapped_bitmap;
+#[cfg(all(test, windows))]
+pub(crate) use emoji_grid::every_emoji;
 pub use empty_state::EmptyState;
 pub use icons::ProductIcon;
 pub use input_area_view::{InputAreaEvent, InputAreaView, PickerMedia, ReplyDraft};
@@ -61,7 +62,7 @@ pub(crate) use mentions::{candidates_from_members, jid_user, member_label, rewri
 pub use message_bubble::render_message_bubble;
 pub use message_list::{new_timeline_state, render_chat_backdrop, render_message_list};
 pub use nav_rail::{RailScreen, render_nav_rail};
-pub(crate) use paste_preview::{PastePreviewProps, PreviewFile, render_paste_preview};
+pub(crate) use picture_view::{CropDraft, PictureView, PictureViewProps, render_picture_view};
 pub use plugin_ui::PluginContext;
 pub(crate) use rich_text::render_message_segment;
 pub use rich_text::{BubbleText, render_rich_text};
@@ -70,5 +71,8 @@ pub use status::{
     StatusListProps, StatusSelection, StatusViewProps, render_status_list, render_status_view,
 };
 pub use status_ticks::{bubble_status_ticks, picture_status_ticks, status_ticks};
+pub(crate) use waiting_files::{
+    WaitingFile, WaitingFiles, cut, draw, render_waiting_files, turned, waiting_height,
+};
 #[cfg(not(target_family = "wasm"))]
 pub use window_bar::render_window_bar;

@@ -14,10 +14,11 @@ use gpui_component::{Icon, IconName};
 use crate::app::{Destination, MessageListCache, OfflineRecovery, WhatsAppApp};
 use crate::components::{
     ChatListProps, EmptyState, InputAreaView, PluginContext, ProductIcon, StatusListProps,
-    StatusSelection, StatusViewProps, ViewerProps, ViewerThumbnail, parts, plugin_ui,
+    StatusSelection, StatusViewProps, ViewerProps, ViewerThumbnail, WaitingFiles, parts, plugin_ui,
     render_call_card, render_chat_backdrop, render_chat_header, render_chat_list,
     render_conversation_search, render_media_viewer, render_message_list, render_nav_rail,
-    render_status_list, render_status_view,
+    render_picture_view, render_status_list, render_status_view, render_waiting_files,
+    waiting_height,
 };
 use crate::responsive::ResponsiveLayout;
 use crate::theme::{Metrics, material};
@@ -117,6 +118,7 @@ pub fn render_connected_view(
     // this side knows what that is: left to its own defaults it used the
     // desktop height and icon size on a phone.
     if let Some(input) = &input_area {
+        app.tell_message_box(cx);
         input.update(cx, |view, cx| {
             view.set_layout(layout.input_area_height(), layout.min_touch_target(), cx);
             view.set_waiting(app.arriving());
@@ -131,7 +133,7 @@ pub fn render_connected_view(
     let visible = (app.destination().has_conversations()
         && layout.show_chat_area()
         && !compact_details
-        && !app.paste_preview_showing()
+        && !app.picture_showing()
         && app.media_viewer(cx).is_none())
     .then(|| selected_jid.clone())
     .flatten();
@@ -403,7 +405,10 @@ pub fn render_connected_view(
             && !compact_details
             && !is_offline,
         viewer: viewer.is_some(),
-        paste_preview: false,
+        crop: destination.has_conversations()
+            && layout.show_chat_area()
+            && !compact_details
+            && app.picture_view().is_some_and(|view| view.crop.is_some()),
         message_edit: false,
         message_delete: false,
         // The card floats above this view rather than inside it, so the root
@@ -528,6 +533,8 @@ pub fn render_connected_view(
                 el.child(app.wrapped.viewer(entity.clone()))
             } else if destination == Destination::Status {
                 el.child(render_status_view(status_view, entity.clone(), layout, cx))
+            } else if let Some(picture) = app.picture_view_props() {
+                el.child(render_picture_view(picture, &entity, layout, cx))
             } else {
                 el.child(render_chat_area(
                     ChatAreaProps {
@@ -542,6 +549,7 @@ pub fn render_connected_view(
                             .map(|info| info.subscriber_count),
                         search_bar,
                         input_area,
+                        waiting: app.waiting_here(),
                         // Not greyed for the moment a switch takes.
                         can_send: can_send || app.arriving(),
                         composer_access,
@@ -771,6 +779,8 @@ struct ChatAreaProps<'a> {
     channel_subscribers: Option<u64>,
     search_bar: Option<gpui::AnyElement>,
     input_area: Option<Entity<InputAreaView>>,
+    /// Files waiting to be sent from here.
+    waiting: Option<&'a WaitingFiles>,
     /// How many messages are scheduled here, and when the next one goes.
     scheduled: Option<(usize, i64)>,
     /// Whether anything can be sent from here at all.
@@ -844,6 +854,7 @@ fn render_chat_area(
         channel_subscribers,
         search_bar,
         input_area,
+        waiting,
         can_send,
         composer_access,
         offline_recovery,
@@ -924,6 +935,12 @@ fn render_chat_area(
                 } else {
                     gpui::Pixels::default()
                 };
+                // The conversation goes on behind the waiting files as well.
+                let box_overlap = overlap;
+                let waiting_height = waiting.map_or(gpui::Pixels::ZERO, |waiting| {
+                    waiting_height(waiting, can_send, layout)
+                });
+                let overlap = overlap + waiting_height;
                 el.child(if chosen_messages > 0 {
                     crate::app::message_actions::render_selection_header(
                         entity.clone(),
@@ -1107,6 +1124,15 @@ fn render_chat_area(
                                     ))
                                 })
                         }))
+                        .children(waiting.map(|waiting| {
+                            div()
+                                .flex_shrink_0()
+                                .mt(-overlap)
+                                .mb(box_overlap)
+                                .child(render_waiting_files(
+                                    waiting, can_send, &entity, layout, cx,
+                                ))
+                        }))
                         .map(|el| {
                             if let Some(recovery) = offline_recovery {
                                 el.child(render_offline_strip(entity.clone(), recovery, metrics, cx))
@@ -1143,7 +1169,7 @@ fn render_chat_area(
                                                     .flex_shrink_0()
                                                     .mx(metrics.space_md())
                                                     .mb(metrics.space_sm())
-                                                    .mt(-overlap)
+                                                    .mt(-box_overlap)
                                                     .child(input)
                                                     .into_any_element()
                                             } else {

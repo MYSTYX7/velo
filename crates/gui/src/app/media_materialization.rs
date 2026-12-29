@@ -191,7 +191,7 @@ impl WhatsAppApp {
 
     fn materialization_owner(&self, cx: &App) -> Option<Owner> {
         if self.showing_settings(cx)
-            || self.paste_preview_showing()
+            || self.picture_showing()
             || !matches!(
                 self.app_state,
                 AppState::Connected | AppState::Offline | AppState::OfflineLoggedOut { .. }

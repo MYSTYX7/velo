@@ -123,6 +123,8 @@ pub struct Attachment {
     pub mime_type: String,
     pub file_name: String,
     pub caption: Option<String>,
+    /// Whom that line tags.
+    pub mentions: velo_core::OutgoingMentions,
 }
 
 /// What the reader hands the front end.
@@ -1376,6 +1378,7 @@ impl SessionHandle {
             mime_type,
             file_name,
             caption,
+            mentions,
         } = file;
         let request = |upload, local_id| {
             ClientRequest::SendMedia(Box::new(SendMedia {
@@ -1385,6 +1388,7 @@ impl SessionHandle {
                 mime_type,
                 file_name,
                 caption,
+                mentions,
                 local_id: Some(local_id),
                 quoted,
             }))

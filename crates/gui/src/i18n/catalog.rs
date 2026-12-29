@@ -88,8 +88,13 @@ catalog! {
     AttachRotate => ("Rotate", "Girar");
     AttachOriginal => ("Original", "Original");
     AttachSquare => ("Square", "Quadrado");
+    CropPhoto => ("Crop", "Cortar");
+    CropFree => ("Free", "Livre");
+    CropDone => ("Done", "Concluir");
+    CropFrame => ("Crop frame. The arrow keys move it, Shift and the arrow keys resize it.", "Moldura de corte. As setas movem; Shift com as setas redimensiona.");
+    AddMoreFiles => ("Add more files", "Adicionar mais arquivos");
+    FilesAreStillBeingAdded => ("The last files are still being added. Try again in a moment.", "Os últimos arquivos ainda estão sendo adicionados. Tente de novo em instantes.");
     AttachQuality => ("Full quality", "Qualidade máxima");
-    AttachStandard => ("Standard", "Padrão");
     GalleryAll => ("All themes", "Todos os temas");
     GalleryDark => ("Dark", "Escuro");
     GalleryLight => ("Light", "Claro");
@@ -255,9 +260,6 @@ catalog! {
     PreviousMatch => ("Previous match", "Resultado anterior");
     NextMatch => ("Next match", "Próximo resultado");
     CloseSearch => ("Close search", "Fechar busca");
-    SendThisImage => ("Send this image?", "Enviar esta imagem?");
-    SendThisVideo => ("Send this video?", "Enviar este vídeo?");
-    SendThisFile => ("Send this file?", "Enviar este arquivo?");
     NotSavedYetPressEnterOrClickSave => ("Not saved yet. Press Enter, or click Save.", "Ainda não foi salvo. Pressione Enter ou clique em Salvar.");
     Save => ("Save", "Salvar");
     Running => ("Running", "Em execução");
@@ -643,7 +645,6 @@ catalog! {
     ThatFileIsNoLongerInDownloadsSaveItAgainToShowIt => ("That file is no longer on this computer. Download it again to show it.", "O arquivo não está mais neste computador. Baixe novamente para mostrá-lo.");
     CouldNotDownloadThatVideo => ("Could not download that video", "Não foi possível baixar o vídeo");
     FinishEditingTheMessageBeforeAddingAFile => ("Finish editing the message before adding a file.", "Termine de editar a mensagem antes de adicionar um arquivo.");
-    FinishOrCancelThePendingFileFirstThenDropAgain => ("Finish or cancel the pending file first, then drop again.", "Envie ou cancele o arquivo pendente antes de soltar outro.");
     FilesCannotBeSentRightNowNotConnected => ("Files cannot be sent right now: not connected.", "Não é possível enviar arquivos agora: sem conexão.");
     AddACaption => ("Add a caption", "Adicione uma legenda");
     PreviewEnded => ("Preview ended.", "Prévia encerrada.");

@@ -1,5 +1,5 @@
 //! What happens to a photo between choosing it and sending it: a turn, a
-//! crop to a shape, and the size it goes out at.
+//! crop, and the size it goes out at.
 //!
 //! WhatsApp sends photos at one of two sizes. *Standard* is about 1600
 //! pixels on the long edge, small and quick; *HD* keeps up to 4096. A photo
@@ -39,10 +39,13 @@ impl PhotoQuality {
     }
 }
 
-/// A crop to a fixed shape, centred.
+/// The shape the crop frame keeps while it is dragged.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CropShape {
+    /// Any shape.
     #[default]
+    Free,
+    /// The shape the picture already has.
     Original,
     Square,
     /// 4:5, the tall shape phones post in.
@@ -52,10 +55,17 @@ pub enum CropShape {
 }
 
 impl CropShape {
-    pub const ALL: [Self; 4] = [Self::Original, Self::Square, Self::Portrait, Self::Wide];
+    pub const ALL: [Self; 5] = [
+        Self::Free,
+        Self::Original,
+        Self::Square,
+        Self::Portrait,
+        Self::Wide,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Free => crate::tr!(CropFree),
             Self::Original => crate::tr!(AttachOriginal),
             Self::Square => crate::tr!(AttachSquare),
             Self::Portrait => "4:5",
@@ -63,36 +73,238 @@ impl CropShape {
         }
     }
 
-    /// Width over height, where the shape fixes one.
-    fn ratio(self) -> Option<f64> {
-        match self {
-            Self::Original => None,
-            Self::Square => Some(1.0),
-            Self::Portrait => Some(4.0 / 5.0),
-            Self::Wide => Some(16.0 / 9.0),
+    /// Width over height of a frame of this shape, where both are measured
+    /// in parts of a picture whose own ratio is `picture`.
+    pub fn lock(self, picture: f32) -> Option<f32> {
+        let ratio = match self {
+            Self::Free => return None,
+            Self::Original => return Some(1.0),
+            Self::Square => 1.0,
+            Self::Portrait => 4.0 / 5.0,
+            Self::Wide => 16.0 / 9.0,
+        };
+        Some(ratio / picture.max(f32::EPSILON))
+    }
+}
+
+/// The part of a picture that is kept, in parts of its width and height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CropArea {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// The side or corner of the frame that is dragged: -1, 0 or 1 each way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CropHandle {
+    pub x: i8,
+    pub y: i8,
+}
+
+impl CropHandle {
+    /// Corners first, so they win where they meet a side.
+    pub const ALL: [Self; 8] = [
+        Self { x: -1, y: -1 },
+        Self { x: 1, y: -1 },
+        Self { x: -1, y: 1 },
+        Self { x: 1, y: 1 },
+        Self { x: 0, y: -1 },
+        Self { x: 0, y: 1 },
+        Self { x: -1, y: 0 },
+        Self { x: 1, y: 0 },
+    ];
+}
+
+impl CropArea {
+    pub const FULL: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        w: 1.0,
+        h: 1.0,
+    };
+
+    /// The largest centred frame of a locked shape.
+    pub fn largest(lock: Option<f32>) -> Self {
+        let Some(lock) = lock else {
+            return Self::FULL;
+        };
+        let (w, h) = if lock >= 1.0 {
+            (1.0, 1.0 / lock)
+        } else {
+            (lock, 1.0)
+        };
+        Self {
+            x: (1.0 - w) / 2.0,
+            y: (1.0 - h) / 2.0,
+            w,
+            h,
         }
+    }
+
+    /// Whether nothing is cut off.
+    pub fn is_full(self) -> bool {
+        self.w > 0.999 && self.h > 0.999
+    }
+
+    /// The same part after the picture took a quarter turn clockwise.
+    fn turned(self) -> Self {
+        Self {
+            x: (1.0 - self.y - self.h).max(0.0),
+            y: self.x,
+            w: self.h,
+            h: self.w,
+        }
+    }
+
+    /// Slide the frame, keeping it inside the picture.
+    pub fn moved(self, dx: f32, dy: f32) -> Self {
+        Self {
+            x: (self.x + dx).clamp(0.0, (1.0 - self.w).max(0.0)),
+            y: (self.y + dy).clamp(0.0, (1.0 - self.h).max(0.0)),
+            ..self
+        }
+    }
+
+    /// Drag one side or corner by a distance from where the frame was.
+    /// `min` is the smallest width and height.
+    pub fn dragged(
+        self,
+        handle: CropHandle,
+        (dx, dy): (f32, f32),
+        lock: Option<f32>,
+        min: (f32, f32),
+    ) -> Self {
+        // The room between the side that stays and the picture's edge.
+        let room = |side: i8, start: f32, length: f32| match side {
+            -1 => start + length,
+            1 => 1.0 - start,
+            _ => 1.0,
+        };
+        let (room_w, room_h) = (
+            room(handle.x, self.x, self.w),
+            room(handle.y, self.y, self.h),
+        );
+        let wish_w = self.w + dx * f32::from(handle.x);
+        let wish_h = self.h + dy * f32::from(handle.y);
+        let (w, h) = match lock {
+            None => (
+                wish_w.max(min.0.min(room_w)).min(room_w),
+                wish_h.max(min.1.min(room_h)).min(room_h),
+            ),
+            Some(lock) => {
+                let wish = match (handle.x, handle.y) {
+                    (_, 0) => wish_w,
+                    (0, _) => wish_h * lock,
+                    _ => wish_w.max(wish_h * lock),
+                };
+                let most = room_w.min(room_h * lock);
+                let least = min.0.max(min.1 * lock).min(most);
+                let w = wish.clamp(least, most);
+                (w, w / lock)
+            }
+        };
+        // The opposite side stays; a direction not dragged keeps its middle.
+        let place = |side: i8, start: f32, before: f32, after: f32| {
+            let start = match side {
+                -1 => start + before - after,
+                1 => start,
+                _ => start + (before - after) / 2.0,
+            };
+            start.clamp(0.0, (1.0 - after).max(0.0))
+        };
+        Self {
+            x: place(handle.x, self.x, self.w, w),
+            y: place(handle.y, self.y, self.h, h),
+            w,
+            h,
+        }
+    }
+
+    /// The kept pixels of a picture of this size.
+    pub fn pixels(self, (width, height): (u32, u32)) -> (u32, u32, u32, u32) {
+        let span = |start: f32, length: f32, full: u32| {
+            let from =
+                ((f64::from(start) * f64::from(full)).round() as u32).min(full.saturating_sub(1));
+            let to = ((f64::from(start + length) * f64::from(full)).round() as u32)
+                .clamp(from + 1, full.max(from + 1));
+            (from, to - from)
+        };
+        let (x, w) = span(self.x, self.w, width);
+        let (y, h) = span(self.y, self.h, height);
+        (x, y, w, h)
     }
 }
 
 /// The edits on one photo.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PhotoEdit {
     /// Quarter turns clockwise, 0 to 3.
     pub turns: u8,
-    pub crop: CropShape,
+    pub shape: CropShape,
+    /// The part kept of the turned picture; `None` keeps all of it.
+    pub area: Option<CropArea>,
 }
 
 impl PhotoEdit {
     pub fn is_identity(self) -> bool {
-        self.turns.is_multiple_of(4) && self.crop == CropShape::Original
+        self.turns.is_multiple_of(4) && self.area.is_none()
     }
 
+    /// A quarter turn more. The same part of the picture stays kept, so a
+    /// frame that was 4:5 or 16:9 lies on its side afterwards.
     pub fn rotated(self) -> Self {
         Self {
             turns: (self.turns + 1) % 4,
-            ..self
+            shape: match self.shape {
+                CropShape::Portrait | CropShape::Wide => CropShape::Free,
+                shape => shape,
+            },
+            area: self.area.map(CropArea::turned),
         }
     }
+
+    /// The size of an upright picture once it is only turned.
+    pub fn turned_size(self, (width, height): (u32, u32)) -> (u32, u32) {
+        if self.turns.is_multiple_of(2) {
+            (width, height)
+        } else {
+            (height, width)
+        }
+    }
+
+    /// The size of an upright picture with every edit applied.
+    pub fn size(self, picture: (u32, u32)) -> (u32, u32) {
+        let turned = self.turned_size(picture);
+        self.area.map_or(turned, |area| {
+            let (_, _, width, height) = area.pixels(turned);
+            (width, height)
+        })
+    }
+}
+
+/// The size of a picture as it is shown: the header only, with the camera's
+/// orientation tag applied.
+pub fn upright_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let mut decoder = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_decoder()
+        .ok()?;
+    let (width, height) = decoder.dimensions();
+    let sideways = matches!(
+        decoder.orientation(),
+        Ok(image::metadata::Orientation::Rotate90
+            | image::metadata::Orientation::Rotate270
+            | image::metadata::Orientation::Rotate90FlipH
+            | image::metadata::Orientation::Rotate270FlipH)
+    );
+    Some(if sideways {
+        (height, width)
+    } else {
+        (width, height)
+    })
 }
 
 /// Decode, upright according to the camera's orientation tag.
@@ -118,17 +330,9 @@ fn transform(mut picture: DynamicImage, edit: PhotoEdit) -> DynamicImage {
         3 => picture.rotate270(),
         _ => picture,
     };
-    if let Some(ratio) = edit.crop.ratio() {
-        let (width, height) = picture.dimensions();
-        let current = f64::from(width) / f64::from(height.max(1));
-        let (crop_width, crop_height) = if current > ratio {
-            (((f64::from(height) * ratio).round() as u32).max(1), height)
-        } else {
-            (width, ((f64::from(width) / ratio).round() as u32).max(1))
-        };
-        let x = (width - crop_width.min(width)) / 2;
-        let y = (height - crop_height.min(height)) / 2;
-        picture = picture.crop_imm(x, y, crop_width.min(width), crop_height.min(height));
+    if let Some(area) = edit.area {
+        let (x, y, width, height) = area.pixels(picture.dimensions());
+        picture = picture.crop_imm(x, y, width, height);
     }
     picture
 }
@@ -186,20 +390,25 @@ pub fn prepare(
     jpeg(&fit(picture, quality.long_edge()), quality.jpeg_quality()).map(Some)
 }
 
-/// A preview of the edited photo, small enough to redraw at once.
+/// The edited photo to draw on screen, no larger than `long_edge`. Decode on
+/// the background executor.
 ///
 /// # Errors
 ///
-/// The photo could not be decoded or encoded.
-pub fn preview(bytes: &[u8], edit: PhotoEdit) -> Result<Vec<u8>, String> {
+/// The photo could not be decoded.
+pub fn preview(bytes: &[u8], edit: PhotoEdit, long_edge: u32) -> Result<image::RgbaImage, String> {
     let picture = decode(bytes)?;
-    let picture = picture.thumbnail(1280, 1280);
-    jpeg(&transform(picture, edit), 85)
-}
-
-/// Bounded list preview. Decode on the background executor.
-pub(crate) fn thumbnail(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    jpeg(&decode(bytes)?.thumbnail(128, 128), 80)
+    // Scaled before it is turned, by what the kept part needs, so a small
+    // crop stays sharp and a large photo is not copied at full size.
+    let (width, height) = edit.size(picture.dimensions());
+    let picture = if width.max(height) > long_edge {
+        let scale = f64::from(long_edge) / f64::from(width.max(height));
+        let side = |side: u32| ((f64::from(side) * scale).round() as u32).max(1);
+        picture.thumbnail_exact(side(picture.width()), side(picture.height()))
+    } else {
+        picture
+    };
+    Ok(transform(picture, edit).into_rgba8())
 }
 
 #[cfg(test)]
@@ -254,22 +463,136 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(dimensions(&sent), (200, 400));
-        let square = PhotoEdit {
-            crop: CropShape::Square,
+        let cut = |shape: CropShape, picture: f32| PhotoEdit {
+            shape,
+            area: Some(CropArea::largest(shape.lock(picture))),
             ..PhotoEdit::default()
         };
-        let sent = prepare(&original, square, PhotoQuality::Hd)
+        let sent = prepare(&original, cut(CropShape::Square, 2.0), PhotoQuality::Hd)
             .unwrap()
             .unwrap();
         assert_eq!(dimensions(&sent), (200, 200));
-        let wide = PhotoEdit {
-            crop: CropShape::Wide,
-            ..PhotoEdit::default()
-        };
-        let sent = prepare(&png(400, 400), wide, PhotoQuality::Hd)
+        let sent = prepare(&png(400, 400), cut(CropShape::Wide, 1.0), PhotoQuality::Hd)
             .unwrap()
             .unwrap();
         assert_eq!(dimensions(&sent), (400, 225));
+    }
+
+    /// Four differently coloured quarters: red, green over blue, white.
+    fn quarters() -> Vec<u8> {
+        let picture = image::RgbaImage::from_fn(400, 200, |x, y| {
+            image::Rgba(match (x < 200, y < 100) {
+                (true, true) => [255, 0, 0, 255],
+                (false, true) => [0, 255, 0, 255],
+                (true, false) => [0, 0, 255, 255],
+                (false, false) => [255, 255, 255, 255],
+            })
+        });
+        let mut bytes = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(picture)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    }
+
+    #[test]
+    fn a_crop_is_of_the_turned_picture_and_a_later_turn_keeps_the_same_part() {
+        // Turned once clockwise, blue is at the top left and red beside it.
+        let blue = PhotoEdit {
+            area: Some(CropArea {
+                x: 0.0,
+                y: 0.0,
+                w: 0.5,
+                h: 0.5,
+            }),
+            ..PhotoEdit::default().rotated()
+        };
+        let is_blue = |bytes: &[u8]| {
+            image::load_from_memory(bytes)
+                .unwrap()
+                .to_rgb8()
+                .pixels()
+                .all(|p| p[2] > 230 && p[0] < 25 && p[1] < 25)
+        };
+        let sent = prepare(&quarters(), blue, PhotoQuality::Hd)
+            .unwrap()
+            .unwrap();
+        assert_eq!(dimensions(&sent), (100, 200));
+        assert!(is_blue(&sent));
+
+        let mut edit = blue;
+        for size in [(200, 100), (100, 200), (200, 100), (100, 200)] {
+            edit = edit.rotated();
+            let sent = prepare(&quarters(), edit, PhotoQuality::Hd)
+                .unwrap()
+                .unwrap();
+            assert_eq!(dimensions(&sent), size);
+            assert_eq!(edit.size((400, 200)), size);
+            assert!(is_blue(&sent), "the kept part moved at {edit:?}");
+        }
+        assert_eq!(edit.turns, blue.turns);
+    }
+
+    #[test]
+    fn the_preview_shows_what_is_sent_and_stays_small() {
+        let edit = PhotoEdit {
+            area: Some(CropArea {
+                x: 0.5,
+                y: 0.0,
+                w: 0.5,
+                h: 0.5,
+            }),
+            ..PhotoEdit::default()
+        };
+        let drawn = preview(&quarters(), edit, 50).unwrap();
+        assert_eq!(drawn.dimensions(), (50, 25));
+        assert!(drawn.pixels().all(|p| p[1] > 230 && p[0] < 25));
+    }
+
+    fn inside(area: CropArea) -> bool {
+        area.x >= 0.0
+            && area.y >= 0.0
+            && area.x + area.w <= 1.0001
+            && area.y + area.h <= 1.0001
+            && area.w > 0.0
+            && area.h > 0.0
+    }
+
+    #[test]
+    fn the_frame_stays_in_the_picture_and_keeps_its_shape() {
+        for shape in CropShape::ALL {
+            for picture in [0.4, 1.0, 2.5] {
+                let lock = shape.lock(picture);
+                let start = CropArea::largest(lock)
+                    .dragged(CropHandle { x: 1, y: 1 }, (-0.4, -0.4), lock, (0.1, 0.1))
+                    .moved(0.1, 0.05);
+                assert!(inside(start));
+                for handle in CropHandle::ALL {
+                    for step in [(-2.0, -2.0), (0.1, -0.05), (2.0, 2.0), (-0.1, 0.3)] {
+                        let area = start.dragged(handle, step, lock, (0.1, 0.1));
+                        assert!(inside(area), "{shape:?} {handle:?} {step:?} {area:?}");
+                        if let Some(lock) = lock {
+                            assert!((area.w / area.h / lock - 1.0).abs() < 0.001);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dragging_a_side_leaves_the_opposite_one_where_it_is() {
+        let start = CropArea {
+            x: 0.2,
+            y: 0.2,
+            w: 0.5,
+            h: 0.5,
+        };
+        let area = start.dragged(CropHandle { x: -1, y: 0 }, (0.1, 0.4), None, (0.1, 0.1));
+        assert!((area.x - 0.3).abs() < 0.0001 && (area.w - 0.4).abs() < 0.0001);
+        assert_eq!((area.y, area.h), (start.y, start.h));
+        let moved = start.moved(3.0, -3.0);
+        assert_eq!((moved.x, moved.y, moved.w, moved.h), (0.5, 0.0, 0.5, 0.5));
     }
 
     #[test]
