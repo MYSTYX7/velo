@@ -674,6 +674,7 @@ mod tests {
             sender_name: String::new(),
             preview: "ping".into(),
             kind: None,
+            from_status: false,
         });
         // Assigned the way hydration assigns a page.
         chat.messages = vec![original, reply];
@@ -702,6 +703,7 @@ mod tests {
                 sender_name: "Ana".into(),
                 preview: String::new(),
                 kind,
+                from_status: false,
             });
 
             let mut reloaded = Chat::new("120363000000000001@g.us".to_string());
@@ -740,6 +742,7 @@ mod tests {
             sender_name: String::new(),
             preview: "ping".into(),
             kind: None,
+            from_status: false,
         });
         chat.messages = vec![original, reply];
 
@@ -765,6 +768,7 @@ mod tests {
                     sender_name: String::new(),
                     preview: "ping".into(),
                     kind: None,
+                    from_status: false,
                 });
                 reply
             },

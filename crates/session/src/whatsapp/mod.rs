@@ -57,6 +57,7 @@ mod paging;
 /// Stored ballots read back as who voted for what.
 mod polls;
 mod reactions;
+mod threads;
 mod ui_queue;
 
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -2205,7 +2206,14 @@ impl WhatsAppClient {
                         }
                     }
                 }
+                let mut answered = Vec::new();
                 for inbound in batch.iter() {
+                    // A reply under an announcement is no message of the
+                    // conversation: nothing to draw, count or announce.
+                    if let Some(parent) = threads::answered(inbound) {
+                        answered.push((inbound.info.source.chat.clone(), parent));
+                        continue;
+                    }
                     let cached_read = offline_reads
                         .get(&inbound.info.source.chat.to_non_ad_string())
                         .map(|state| {
@@ -2238,6 +2246,7 @@ impl WhatsAppClient {
                                 .await;
                         }
                     }
+                    threads::publish_counts(store, &client, &names, &ui_tx, answered).await;
                 }
                 if let (Some(resolve), Some(sighted)) = (&resolve_chat_names, sighted)
                     && !sighted.is_empty()
@@ -2768,6 +2777,7 @@ impl WhatsAppClient {
             for_me: (info.source.chat.is_group() && !info.source.is_from_me)
                 .then(|| crate::for_me::for_me(msg, &history::own_jids(client)))
                 .flatten(),
+            replies: 0,
         };
 
         if let Some(media) = media_result {

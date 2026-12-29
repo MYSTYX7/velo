@@ -99,6 +99,9 @@ pub struct BubbleProps {
     /// Whether the conversation is with your own number, which is what makes
     /// a sent message read the moment it lands.
     pub is_own_number: bool,
+    /// A community's announcement group, whose posts stand in the middle and
+    /// are replied to from under them.
+    pub announcements: bool,
     /// Resolved while the list holds the app, so rendering never re-enters it.
     pub quoted_sender_is_self: bool,
     /// First message of a run by this author, which is what earns the sender
@@ -227,7 +230,8 @@ pub fn render_message_bubble(
         .then(|| SharedString::from(message.author_label().into_owned()));
     let has_sender_name = sender_name.is_some();
     let corners = bubble_corners(is_from_me, !props.meets_above, !props.meets_below, metrics);
-    let group_avatar = props.is_group && !is_from_me;
+    // Announcements stand in the middle, away from the pictures' column.
+    let group_avatar = props.is_group && !is_from_me && !props.announcements;
     let layout = if group_avatar {
         layout.with_sender_avatar()
     } else {
@@ -237,6 +241,8 @@ pub fn render_message_bubble(
         .media
         .as_ref()
         .filter(|_| !crate::labs::hidden_by_delete(&message));
+    let replies = crate::app::thread_replies::button_count(props.announcements, &message)
+        .filter(|_| !props.selecting);
     let only_emoji = content.is_only_emoji();
     let bare = only_emoji || is_lone_sticker(&message);
     // A photo or video sits in its bubble with one small inset on every side,
@@ -336,6 +342,7 @@ pub fn render_message_bubble(
 
     // A finger has no hover: a phone keeps the bar with its three buttons.
     let on_phone = layout.is_mobile();
+    let announcements = props.announcements;
     let gutter = || div().flex_shrink_0().w(gutter_width(metrics));
     let bubble_bounds = Rc::new(Cell::new(None));
     let measured = Rc::clone(&bubble_bounds);
@@ -391,7 +398,9 @@ pub fn render_message_bubble(
             })
         })
         .map(|el| {
-            if is_from_me {
+            if props.announcements {
+                el.justify_center()
+            } else if is_from_me {
                 el.justify_end()
             } else {
                 el.justify_start()
@@ -452,9 +461,10 @@ pub fn render_message_bubble(
             metrics.bubble_gap_authored()
         })
         // What hangs under a bubble needs more air than the gap inside a run.
-        .when(props.meets_below && (can_retry || has_reactions), |el| {
-            el.pb(metrics.space_sm())
-        })
+        .when(
+            props.meets_below && (can_retry || has_reactions || replies.is_some()),
+            |el| el.pb(metrics.space_sm()),
+        )
         .items_end()
         .gap(metrics.space_md())
         // The actions sit outside the bubble on the side the reader's eye is
@@ -463,9 +473,11 @@ pub fn render_message_bubble(
         // While messages are being chosen a click anywhere on the row chooses
         // it, so the actions give their room to the circles. A block of files
         // has none: they could only act upon one of them, and not say which.
-        .when(is_from_me && !selecting && !is_block && !on_phone, |el| {
-            el.child(gutter())
-        })
+        // In the middle, the room is on both sides.
+        .when(
+            (is_from_me || announcements) && !selecting && !is_block && !on_phone,
+            |el| el.child(gutter()),
+        )
         .when(is_from_me && !selecting && !is_block && on_phone, |el| {
             el.child(
                 div()
@@ -1020,6 +1032,33 @@ pub fn render_message_bubble(
                         ),
                     )
                 })
+                .when_some(replies, |el, count| {
+                    let (chat, id) = (props.chat_jid.clone(), message_id.clone());
+                    let target = entity.clone();
+                    let selector = format!("thread-replies-{message_id}");
+                    // The reactions overlap the bubble's edge, so this goes
+                    // above them only when there are none.
+                    el.child(
+                        div()
+                            .mt(metrics.space_xs())
+                            .debug_selector(move || selector)
+                            .child(
+                                Button::new(SharedString::from(format!("replies-{message_id}")))
+                                    .icon(crate::components::ProductIcon::Reply)
+                                    .label(crate::app::thread_replies::button_label(count))
+                                    .ghost()
+                                    .xsmall()
+                                    .tab_stop(true)
+                                    .cursor_pointer()
+                                    .on_click(move |_, window, cx| {
+                                        cx.stop_propagation();
+                                        target.update(cx, |app, cx| {
+                                            app.open_thread_replies(&chat, &id, window, cx)
+                                        });
+                                    }),
+                            ),
+                    )
+                })
                 .when_some(picker_below, |el, picked| {
                     el.child(crate::motion::pop_in(
                         div().child(if props.reaction_picker_full {
@@ -1074,9 +1113,10 @@ pub fn render_message_bubble(
                     }
                 }),
         )
-        .when(!is_from_me && !selecting && !is_block && !on_phone, |el| {
-            el.child(gutter())
-        })
+        .when(
+            (!is_from_me || announcements) && !selecting && !is_block && !on_phone,
+            |el| el.child(gutter()),
+        )
         .when(!is_from_me && !selecting && !is_block && on_phone, |el| {
             el.child(
                 div()

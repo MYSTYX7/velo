@@ -779,3 +779,80 @@ async fn history_pin_metadata_restores_an_existing_pin() {
         )]
     );
 }
+
+/// A message the database will not take is left out of the history. It used to
+/// roll the whole batch back and stop the writer, and then neither the other
+/// chats nor anything that came later was stored.
+#[tokio::test]
+async fn a_refused_history_message_does_not_hold_back_the_others() {
+    let (store, chat_store) = test_store().await;
+    store
+        .shared()
+        .run(|conn| {
+            diesel::sql_query(
+                "CREATE UNIQUE INDEX refuse_twins ON messages(text_content) \
+                 WHERE text_content = 'twin'",
+            )
+            .execute(conn)
+            .map_err(db_err)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let said = |chat: &str, id: &str, text: &str, at: u64| {
+        let mut held = wa::HistorySyncMsg::default();
+        let message = held.message.get_or_insert_default();
+        let key = message.key.get_or_insert_default();
+        key.id = Some(id.into());
+        key.remote_jid = Some(chat.into());
+        key.from_me = Some(false);
+        if chat == GROUP {
+            message.participant = Some(PEER.into());
+        }
+        message.message_timestamp = Some(at);
+        *message.message.get_or_insert_default() = wa::Message::text(text);
+        held
+    };
+    let conversation = |chat: &str, messages| {
+        let mut held = wa::Conversation::default();
+        held.id = chat.into();
+        held.messages = messages;
+        held
+    };
+    let mut history = wa::HistorySync::default();
+    history.sync_type = wa::history_sync::HistorySyncType::RECENT;
+    history.conversations = vec![
+        conversation(
+            PEER,
+            vec![
+                said(PEER, "H1", "twin", 1_700_000_001),
+                said(PEER, "H2", "twin", 1_700_000_002),
+                said(PEER, "H3", "after them", 1_700_000_003),
+            ],
+        ),
+        conversation(GROUP, vec![said(GROUP, "H4", "next chat", 1_700_000_004)]),
+    ];
+    feed(
+        &chat_store,
+        [
+            history_sync_event(history),
+            message_event(
+                wa::Message::text("live"),
+                incoming_info(PEER, PEER, "L1", 1_700_000_005),
+            ),
+        ],
+    )
+    .await;
+
+    for (chat, id, held) in [
+        (PEER, "H1", true),
+        (PEER, "H2", false),
+        (PEER, "H3", true),
+        (GROUP, "H4", true),
+        (PEER, "L1", true),
+    ] {
+        let stored = chat_store.message(&jid(chat), id).await.unwrap();
+        assert_eq!(stored.is_some(), held, "{id}");
+    }
+}

@@ -212,6 +212,11 @@ impl<'a> Frames<'a> {
                     let _ = tx.send(result);
                 }
             }
+            DaemonMessage::ThreadReplies { id, result } => {
+                if let Some(Awaiting::ThreadReplies(tx)) = take_pending(self.pending, id) {
+                    let _ = tx.send(result);
+                }
+            }
             DaemonMessage::PinnedMessageContext { id, result } => {
                 if let Some(Awaiting::PinnedMessageContext(tx)) = take_pending(self.pending, id) {
                     let _ = tx.send(result);

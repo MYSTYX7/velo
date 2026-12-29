@@ -466,6 +466,14 @@ impl WhatsAppApp {
                 self.handle_reaction_received(chat_jid, message_id, sender, emoji, sticker, cx);
                 cx.notify();
             }
+            UiEvent::RepliesChanged {
+                chat_jid,
+                message_id,
+                count,
+            } => {
+                self.handle_replies_changed(&chat_jid, &message_id, count, cx);
+                cx.notify();
+            }
             UiEvent::PollVotesChanged {
                 chat_jid,
                 message_id,

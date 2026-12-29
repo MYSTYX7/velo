@@ -233,6 +233,7 @@ mod tests {
             sender_name: "Mira".into(),
             preview: "Lunch?".into(),
             kind: None,
+            from_status: false,
         });
         assert!(of_message(&reply).is_none());
 

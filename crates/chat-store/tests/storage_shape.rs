@@ -83,6 +83,7 @@ async fn every_account_scoped_table_cascades_with_its_device() {
         "messages",
         "reactions",
         "poll_votes",
+        "thread_replies",
         "contacts",
         "message_receipts",
         "media_refs",

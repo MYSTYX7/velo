@@ -509,6 +509,7 @@ pub(super) fn quote_of(stored: velo_chat_store::StoredMessage) -> velo_core::Quo
             .filter(|text| !text.trim().is_empty())
             .unwrap_or(body),
         kind,
+        from_status: false,
     }
 }
 

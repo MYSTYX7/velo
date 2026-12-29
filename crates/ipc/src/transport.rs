@@ -348,7 +348,11 @@ use std::path::PathBuf;
 ///
 /// 66 adds `LoadWrapped` and its `Wrapped` response, which a v65 daemon cannot
 /// answer, and the tags in a file's caption, which it would drop.
-pub const PROTOCOL_VERSION: u32 = 66;
+///
+/// 67 adds `ThreadReplies` and `SendThreadReply`, for the replies under a
+/// community announcement, and `UiEvent::RepliesChanged`, which a v66 window
+/// cannot read. It also adds `ChatAction::Block` and `FindBlocked`.
+pub const PROTOCOL_VERSION: u32 = 67;
 
 /// Where the daemon's web bridge listens when nobody says otherwise.
 ///

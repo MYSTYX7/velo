@@ -23,6 +23,10 @@ pub struct QuotedMessage {
     pub preview: String,
     /// What the original was, when it was not text.
     pub kind: Option<QuotedKind>,
+    /// Whether the original is a status update rather than a message of the
+    /// chat this answers in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_status: bool,
 }
 
 /// The non-text shape of a quoted message, so the quote can say `Photo`
@@ -99,6 +103,7 @@ mod tests {
             sender_name: "Ana".to_string(),
             preview: preview.to_string(),
             kind,
+            from_status: false,
         }
     }
 

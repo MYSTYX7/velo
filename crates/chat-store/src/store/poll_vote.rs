@@ -177,7 +177,7 @@ pub(crate) fn merge_direct_chat(
 }
 
 /// The secret a stored poll kept in its own envelope.
-fn secret_of(message: &wa::Message) -> Option<Vec<u8>> {
+pub(super) fn secret_of(message: &wa::Message) -> Option<Vec<u8>> {
     [message, crate::normalized_message(message)]
         .into_iter()
         .find_map(|message| {
@@ -190,7 +190,7 @@ fn secret_of(message: &wa::Message) -> Option<Vec<u8>> {
 
 /// The secret the library indexed when the poll arrived, for a poll stored
 /// before its envelope was kept. See [`crate::ChatStore::poll_secret`].
-fn indexed_secret(
+pub(super) fn indexed_secret(
     conn: &mut SqliteConnection,
     device: i32,
     chat: &str,

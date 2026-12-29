@@ -28,15 +28,25 @@ pub(crate) struct MentionList {
     jids: Vec<String>,
     /// The whole group, which has no address in the list.
     everyone: bool,
-    /// Whole groups, tagged by a name of their own.
-    groups: bool,
+    /// Whole groups, by the address the text has and the name each was tagged
+    /// by.
+    groups: Vec<(String, String)>,
+    /// A group was tagged and its name left out.
+    unnamed_group: bool,
 }
 
 impl MentionList {
     fn read(&mut self, context: &wa::ContextInfo) {
         self.jids.extend(context.mentioned_jid.iter().cloned());
         self.everyone |= context.non_jid_mentions.is_some_and(|count| count != 0);
-        self.groups |= !context.group_mentions.is_empty();
+        for group in &context.group_mentions {
+            match (&group.group_jid, &group.group_subject) {
+                (Some(jid), Some(name)) if !jid.is_empty() && !name.trim().is_empty() => {
+                    self.groups.push((jid.clone(), name.trim().to_owned()));
+                }
+                _ => self.unnamed_group = true,
+            }
+        }
     }
 }
 
@@ -68,11 +78,7 @@ pub(crate) async fn hydrate_mention_lists(
         let Some(list) = list else {
             continue;
         };
-        let pairs = if list.jids.is_empty() {
-            Vec::new()
-        } else {
-            mention_names(client, names, &list.jids, None).await
-        };
+        let pairs = names_in(client, names, list, None).await;
         let named = name_body(Some(list), &pairs, std::mem::take(&mut msg.content));
         msg.content = named.text;
         msg.mentions = named.mentions;
@@ -173,6 +179,8 @@ pub(crate) fn mention_list(message: Option<&wa::Message>) -> Option<MentionList>
     }
     list.jids.sort();
     list.jids.dedup();
+    list.groups.sort();
+    list.groups.dedup();
     readable.then_some(list)
 }
 
@@ -199,11 +207,27 @@ pub(crate) async fn resolve_for(
     message: Option<&wa::Message>,
     sender_offer: Option<(&Jid, &str)>,
 ) -> Vec<(String, String)> {
-    let jids = mentioned_jids(message);
-    if jids.is_empty() {
-        return Vec::new();
+    match mention_list(message) {
+        Some(list) => names_in(client, names, &list, sender_offer).await,
+        None => Vec::new(),
     }
-    mention_names(client, names, &jids, sender_offer).await
+}
+
+/// What everything `list` tags is called: the people by the book, the groups
+/// by the name that came with the message.
+async fn names_in(
+    client: &Arc<Client>,
+    names: &NameBook,
+    list: &MentionList,
+    sender_offer: Option<(&Jid, &str)>,
+) -> Vec<(String, String)> {
+    let mut pairs = if list.jids.is_empty() {
+        Vec::new()
+    } else {
+        mention_names(client, names, &list.jids, sender_offer).await
+    };
+    pairs.extend(list.groups.iter().cloned());
+    pairs
 }
 
 /// Rewrite the `@`-mentions in a reply's nested quoted preview.
@@ -236,7 +260,7 @@ pub(crate) fn name_body(
             mentions: None,
         };
     };
-    velo_core::name_mentions(&text, &borrowed(pairs), list.everyone, list.groups)
+    velo_core::name_mentions(&text, &borrowed(pairs), list.everyone, list.unnamed_group)
 }
 
 fn borrowed(pairs: &[(String, String)]) -> Vec<(&str, &str)> {
@@ -267,6 +291,12 @@ pub(crate) fn address_edit(
         !raw.parse::<Jid>().is_ok_and(|jid| {
             let token = format!("@{}", jid.user_base());
             original.contains(&token) && !text.contains(&token)
+        })
+    });
+    context.group_mentions.retain(|group| {
+        group.group_jid.as_ref().is_none_or(|jid| {
+            let token = format!("@{jid}");
+            !original.contains(&token) || text.contains(&token)
         })
     });
     let tags_everyone = |text: &str| !velo_core::everyone_mentions(text).is_empty();
@@ -450,6 +480,41 @@ mod tests {
         assert_eq!(text, "ola @559900000002!");
         assert_eq!(context.mentioned_jid, ["559900000002@s.whatsapp.net"]);
         assert_eq!(context.non_jid_mentions, None);
+    }
+
+    #[test]
+    fn a_tagged_group_reads_by_the_name_it_came_with() {
+        let mut message = text_message("see @120363000000000001@g.us", &[]);
+        let context = message
+            .extended_text_message
+            .get_or_insert_default()
+            .context_info
+            .get_or_insert_default();
+        let mut group = wa::GroupMention::default();
+        group.group_jid = Some("120363000000000001@g.us".into());
+        group.group_subject = Some("General".into());
+        context.group_mentions = vec![group];
+        let list = mention_list(Some(&message)).unwrap();
+        let named = name_body(
+            Some(&list),
+            &list.groups,
+            "see @120363000000000001@g.us".into(),
+        );
+        assert_eq!(named.text, "see @General");
+        assert_eq!(named.mentions, Some(std::iter::once(4..12).collect()));
+
+        // An edit that takes the tag out stops tagging the group.
+        let context = message
+            .extended_text_message
+            .get_or_insert_default()
+            .context_info
+            .get_or_insert_default();
+        let original = "see @120363000000000001@g.us";
+        let kept = address_edit(&list.groups, context, original, "go see @General");
+        assert_eq!(kept, "go see @120363000000000001@g.us");
+        assert_eq!(context.group_mentions.len(), 1);
+        address_edit(&list.groups, context, original, "never mind");
+        assert!(context.group_mentions.is_empty());
     }
 
     #[test]

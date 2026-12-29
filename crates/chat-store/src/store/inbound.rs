@@ -14,6 +14,7 @@ use crate::store::message_identity::{own_participant_jids, stored_sender};
 use crate::store::message_rows::{NewMessage, StoredRow, insert_message};
 use crate::store::reaction::{Sticker, apply_reaction, apply_sticker_reaction};
 use crate::store::revoke::apply_revoke;
+use crate::store::thread_replies::{Reply, Sealed};
 use crate::store::writer::{ChangeSet, route_chat};
 
 pub(super) fn apply_inbound(
@@ -57,8 +58,74 @@ pub(super) fn apply_inbound(
     )? {
         cs.message_chats.insert(chat.clone());
     }
+    // The library has opened this one already, and says beside it what it
+    // answers.
+    if let Some(parent_id) = inbound
+        .comment_target
+        .as_deref()
+        .and_then(|key| key.id.as_deref())
+    {
+        super::thread_replies::apply(
+            conn,
+            device_id,
+            &chat,
+            &Reply {
+                id: &info.id,
+                parent_id,
+                sender: &sender,
+                from_me: info.source.is_from_me,
+                timestamp_ms: ts_ms,
+                body: &inbound.message,
+            },
+            cs,
+        )?;
+        return Ok(());
+    }
     match classify(&inbound.message) {
+        MessageOp::ThreadReply { parent_id, body } => {
+            super::thread_replies::apply(
+                conn,
+                device_id,
+                &chat,
+                &Reply {
+                    id: &info.id,
+                    parent_id: &parent_id,
+                    sender: &sender,
+                    from_me: info.source.is_from_me,
+                    timestamp_ms: ts_ms,
+                    body: &body,
+                },
+                cs,
+            )?;
+        }
+        MessageOp::SealedThreadReply {
+            parent_id,
+            payload,
+            iv,
+        } => {
+            super::thread_replies::apply_sealed(
+                conn,
+                device_id,
+                &chat,
+                &Sealed {
+                    payload: &payload,
+                    iv: &iv,
+                },
+                &Reply {
+                    id: &info.id,
+                    parent_id: &parent_id,
+                    sender: &sender,
+                    from_me: info.source.is_from_me,
+                    timestamp_ms: ts_ms,
+                    body: &inbound.message,
+                },
+                cs,
+            )?;
+        }
         MessageOp::Store { kind, text } => {
+            if super::thread_replies::is_reply(conn, device_id, &chat, &info.id)? {
+                return Ok(());
+            }
             if kind == "history_notice"
                 && !super::shared_history::notice_visible(
                     conn,
