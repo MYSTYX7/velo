@@ -42,7 +42,7 @@ mod window_bar;
 pub use account_face::{AccountFace, render_other_accounts};
 pub use avatar::Avatar;
 pub use call_card::render_call_card;
-pub use chat_header::render_chat_header;
+pub use chat_header::{render_chat_header, typing_for_header};
 pub use chat_item::render_chat_item;
 pub use chat_list::{AccountSummary, ChatListProps, ChatListRows, render_chat_list};
 pub use conversation_search::render_conversation_search;

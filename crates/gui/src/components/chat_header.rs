@@ -98,6 +98,22 @@ fn count_of(thing: &str, n: usize) -> String {
     }
 }
 
+/// Whether the header says that somebody is typing.
+///
+/// The dots at the foot of the chat say it already, so the header does while
+/// they are scrolled out of sight. In a chat with one person it also does when
+/// the line under the name has nothing better to say: a "last seen" ends with
+/// the first word typed, and the name would move into its place.
+pub fn typing_for_header<'a>(
+    typing: Option<&'a TypingSummary>,
+    availability: Option<&Availability>,
+    is_group: bool,
+    away_from_latest: bool,
+) -> Option<&'a TypingSummary> {
+    let nothing_else = !is_group && availability != Some(&Availability::Online);
+    typing.filter(|_| away_from_latest || nothing_else)
+}
+
 /// What the header says under the name.
 ///
 /// Ordered by which fact is most current: someone typing now beats a presence
@@ -671,6 +687,19 @@ mod tests {
             total: 1,
             kind: ComposingKind::Text,
         }
+    }
+
+    #[test]
+    fn the_header_says_typing_only_when_the_dots_do_not() {
+        let summary = typing("Ana");
+        let said = |availability: Option<Availability>, is_group, away| {
+            typing_for_header(Some(&summary), availability.as_ref(), is_group, away).is_some()
+        };
+        assert!(!said(None, true, false));
+        assert!(said(None, true, true));
+        assert!(!said(Some(Availability::Online), false, false));
+        assert!(said(Some(Availability::Online), false, true));
+        assert!(said(None, false, false));
     }
 
     #[test]

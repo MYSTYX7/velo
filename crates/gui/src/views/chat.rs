@@ -928,7 +928,12 @@ fn render_chat_area(
                 } else {
                     render_chat_header(
                         chat,
-                        typing,
+                        crate::components::typing_for_header(
+                            typing,
+                            availability,
+                            chat.is_group,
+                            away_from_latest,
+                        ),
                         availability,
                         members,
                         channel_subscribers,
