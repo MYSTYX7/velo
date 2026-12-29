@@ -384,6 +384,10 @@ hindi_catalog! {
     DoodleSmall => "छोटा";
     DoodleMedium => "मध्यम";
     DoodleLarge => "बड़ा";
+    StartAtSignIn => "साइन इन करते ही Velo शुरू करें";
+    StartAtSignInDetail => "Velo बैकग्राउंड में चुपचाप चलता है, ताकि विंडो बंद होने पर भी मैसेज और कॉल आते रहें।";
+    OpenWindowAtSignIn => "विंडो भी खोलें";
+    OpenWindowAtSignInDetail => "Velo सिर्फ़ बैकग्राउंड में चलने के बजाय वहीं खुलता है जहाँ आपने उसे छोड़ा था।";
     AppearanceAutoSave => "थीम और वॉलपेपर अपने आप सेव होते हैं।";
     Copy => "कॉपी करें";
     CopyText => "टेक्स्ट कॉपी करें";

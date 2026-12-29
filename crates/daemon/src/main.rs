@@ -114,6 +114,16 @@ fn main() -> Result<()> {
     if let Err(e) = velo_platform::windows_desktop::register_identity() {
         log::warn!("could not register Velo's notification name and logo: {e}");
     }
+    #[cfg(windows)]
+    if let Err(e) = std::env::current_exe()
+        .map_err(|e| e.to_string())
+        .and_then(|me| {
+            let dir = me.parent().unwrap_or(&me);
+            velo_platform::windows_desktop::repair_start_at_sign_in(dir)
+        })
+    {
+        log::warn!("could not repair Velo's entry for starting at sign-in: {e}");
+    }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

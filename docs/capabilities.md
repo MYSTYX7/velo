@@ -56,6 +56,7 @@
 | Recurring scheduled messages | ✅ | Daily, weekly, monthly; unit tested |
 | Message sounds on Linux and macOS | 🟡 | 1.5.1: Velo's own chime, volume and on/off in Settings; respects GNOME Do Not Disturb and the per-app Sound switch. Needs a check on real hardware |
 | Incoming calls ring on Linux and macOS | 🟡 | 1.5.1: same ringtone path as Windows. Needs a check on real hardware |
+| Start at sign-in on Windows | 🟡 | Starts the background service, or the window as well when chosen. Off when Task Manager switched it off, and repaired when Velo was moved; unit tested, needs a real sign-in |
 | Start at sign-in on Linux | 🟡 | 1.5.1: an autostart entry for the background service. macOS ⬜ |
 | Personal / Unread / Groups / Archived filters | ✅ | Favourites (synced) not yet ⬜ |
 | Text selection inside a message | ✅ | Existing rich-text selection |
