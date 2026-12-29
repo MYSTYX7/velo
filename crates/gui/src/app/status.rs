@@ -913,8 +913,7 @@ mod answer_tests {
 
     const ANA: &str = "559900000002@s.whatsapp.net";
 
-    /// An answer that cannot leave
-    /// stays in its box, which is another one for another author.
+    /// An answer that cannot leave stays in its box. Our own updates have none.
     #[gpui::test]
     fn an_answer_that_could_not_be_sent_stays_in_its_box(cx: &mut gpui::TestAppContext) {
         let (mut cx, app) = crate::app::body::tests::connected_app_fixture(cx);
