@@ -122,8 +122,8 @@ translation! {
     RecentStickersHint => "आपकी चैट के स्टिकर हाल ही के सेक्शन में दिखते हैं।";
     GalleryFavourites => "पसंदीदा";
     GalleryRecent => "हाल की";
-    GalleryStar => "☆ पसंदीदा में जोड़ें";
-    GalleryUnstar => "★ पसंदीदा से हटाएँ";
+    GalleryStar => "�पसंदीदा में जोड़ें";
+    GalleryUnstar => "�पसंदीदा से हटाएँ";
     LabsGhost => "घोस्ट मोड";
     LabsRead => "पढ़ने की पुष्टि छिपाएँ";
     LabsReply => "जवाब देने पर नीले टिक दिखाएँ";

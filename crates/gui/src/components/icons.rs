@@ -95,11 +95,23 @@ pub enum ProductIcon {
     DeviceAndroid,
     DeviceApple,
     DeviceComputer,
+    Heart,
+    Keyboard,
+    Globe,
+    Sparkle,
+    Sliders,
+    Bug,
+    Bulb,
+    Code,
+    Refresh,
+    LinkOut,
+    Translate,
+    Question,
 }
 
 impl ProductIcon {
     /// Every icon, so a test can prove each one actually loads.
-    pub const ALL: [Self; 66] = [
+    pub const ALL: [Self; 78] = [
         Self::Phone,
         Self::PhoneOff,
         Self::Video,
@@ -166,6 +178,18 @@ impl ProductIcon {
         Self::DeviceAndroid,
         Self::DeviceApple,
         Self::DeviceComputer,
+        Self::Heart,
+        Self::Keyboard,
+        Self::Globe,
+        Self::Sparkle,
+        Self::Sliders,
+        Self::Bug,
+        Self::Bulb,
+        Self::Code,
+        Self::Refresh,
+        Self::LinkOut,
+        Self::Translate,
+        Self::Question,
     ];
 
     /// Path inside the embedded asset bundle.
@@ -237,6 +261,18 @@ impl ProductIcon {
             Self::DeviceAndroid => "icons/device-android.svg",
             Self::DeviceApple => "icons/device-apple.svg",
             Self::DeviceComputer => "icons/device-computer.svg",
+            Self::Heart => "icons/heart.svg",
+            Self::Keyboard => "icons/keyboard.svg",
+            Self::Globe => "icons/globe.svg",
+            Self::Sparkle => "icons/sparkle.svg",
+            Self::Sliders => "icons/sliders.svg",
+            Self::Bug => "icons/bug.svg",
+            Self::Bulb => "icons/bulb.svg",
+            Self::Code => "icons/code.svg",
+            Self::Refresh => "icons/refresh.svg",
+            Self::LinkOut => "icons/link-out.svg",
+            Self::Translate => "icons/translate.svg",
+            Self::Question => "icons/question.svg",
         }
     }
 }

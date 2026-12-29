@@ -225,11 +225,6 @@ impl WhatsAppApp {
         &self.scheduled
     }
 
-    /// How many messages are waiting, in every chat.
-    pub(crate) fn scheduled_count(&self) -> usize {
-        self.scheduled.len()
-    }
-
     pub(crate) fn scheduled_here(&self) -> Vec<velo_ipc::ScheduledMessage> {
         let Some(jid) = self.selected_chat.as_deref() else {
             return Vec::new();

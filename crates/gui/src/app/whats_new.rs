@@ -111,6 +111,17 @@ impl WhatsAppApp {
     }
 }
 
+/// What this release brought, each beside its picture.
+pub(crate) fn items() -> [(ProductIcon, &'static str); 5] {
+    [
+        (ProductIcon::Flask, crate::tr!(NewsDocument)),
+        (ProductIcon::Image, crate::tr!(NewsSave)),
+        (ProductIcon::Reply, crate::tr!(NewsGroup)),
+        (ProductIcon::CircleDashed, crate::tr!(NewsTheme)),
+        (ProductIcon::Smile, crate::tr!(NewsChat)),
+    ]
+}
+
 pub(super) fn render(
     state: State,
     app: Entity<WhatsAppApp>,
@@ -122,13 +133,7 @@ pub(super) fn render(
     let escape = app.clone();
     let close = app.clone();
     let advance = app.clone();
-    let rows = [
-        (ProductIcon::Flask, crate::tr!(NewsDocument)),
-        (ProductIcon::Image, crate::tr!(NewsSave)),
-        (ProductIcon::Reply, crate::tr!(NewsGroup)),
-        (ProductIcon::CircleDashed, crate::tr!(NewsTheme)),
-        (ProductIcon::Smile, crate::tr!(NewsChat)),
-    ];
+    let rows = items();
     let card = div()
         .id("release-highlights")
         .w_full()

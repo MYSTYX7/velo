@@ -331,6 +331,7 @@ impl WhatsAppApp {
         // The message menu is drawn over the conversation too, so it goes
         // the same way rather than floating over Settings.
         self.dismiss_message_menu(window, cx);
+        self.clear_settings_search(window, cx);
         let state = SettingsState::new(cx.product().settings());
         self.settings
             .update(cx, |settings, cx| settings.show(state, cx));
@@ -347,6 +348,7 @@ impl WhatsAppApp {
 
     /// Move to another pane, re-measuring what that pane is about.
     pub fn set_settings_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        crate::views::settings_find::forget(cx);
         let Some(section) = self
             .settings
             .update(cx, |settings, cx| settings.set_section(section, cx))
@@ -368,23 +370,66 @@ impl WhatsAppApp {
         if section == SettingsSection::Plugins {
             self.refresh_installed_plugins(cx);
         }
-        if section == SettingsSection::Labs {
+        if section == SettingsSection::Chats {
             self.refresh_scheduled(cx);
         }
         cx.notify();
     }
 
-    /// The Labs page's fields: built once, in a render pass, where the window
+    /// Open the page a search found, at the setting it found there.
+    pub(crate) fn open_found_setting(
+        &mut self,
+        found: crate::views::settings_find::Found,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_settings_section(found.section, cx);
+        self.clear_settings_search(window, cx);
+        if let Some(title) = found.title
+            && let Some(scroll) = self.settings(cx).map(|settings| settings.scroll.clone())
+        {
+            crate::views::settings_find::point_at(title, scroll, cx);
+        }
+        cx.notify();
+    }
+
+    /// Empty the search. True when there was something in it.
+    pub(super) fn clear_settings_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(search) = &self.settings_search else {
+            return false;
+        };
+        let filled = !search.read(cx).value().is_empty();
+        if filled {
+            search.update(cx, |search, cx| search.set_value("", window, cx));
+        }
+        filled
+    }
+
+    /// The fields of Settings: built once, in a render pass, where the window
     /// is at hand. Asking for the window from inside a click handler fails
     /// while that same window is being updated, and the fields never appeared.
-    pub(crate) fn ensure_labs_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.labs_search.is_none() {
+    pub(crate) fn ensure_settings_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_search.is_none() {
             let search = cx.new(|cx| {
                 gpui_component::input::InputState::new(window, cx)
-                    .placeholder(crate::tr!(LabsSearch))
+                    .placeholder(crate::tr!(SettingsSearch))
             });
             cx.observe(&search, |_, _, cx| cx.notify()).detach();
-            self.labs_search = Some(search);
+            cx.subscribe_in(&search, window, |app, search, event, window, cx| {
+                use gpui_component::input::InputEvent;
+                if matches!(event, InputEvent::PressEnter { .. })
+                    && let Some(&found) =
+                        crate::views::settings_find::search(&search.read(cx).value()).first()
+                {
+                    app.open_found_setting(found, window, cx);
+                }
+            })
+            .detach();
+            self.settings_search = Some(search);
             self.pin_input = Some(cx.new(|cx| {
                 gpui_component::input::InputState::new(window, cx)
                     .placeholder("PIN")
@@ -412,6 +457,7 @@ impl WhatsAppApp {
     pub fn close_settings(&mut self, cx: &mut Context<Self>) -> bool {
         self.cancel_camera_preview(cx);
         self.quick_reaction_editor = None;
+        crate::views::settings_find::forget(cx);
         let closed = self.settings.update(cx, |settings, cx| settings.close(cx));
         if closed {
             cx.notify();
@@ -464,7 +510,9 @@ impl WhatsAppApp {
             return;
         }
         if self.showing_settings(cx) {
-            self.close_settings(cx);
+            if !self.clear_settings_search(window, cx) {
+                self.close_settings(cx);
+            }
             return;
         }
         if self.contact_info_open
@@ -666,6 +714,10 @@ impl WhatsAppApp {
         self.settings.update(cx, |settings, cx| {
             settings.set_language(language, window, cx)
         });
+        // Their hints are in the language they were made in. The next draw
+        // makes them again.
+        self.settings_search = None;
+        self.quick_reply_form = None;
         cx.notify();
     }
 

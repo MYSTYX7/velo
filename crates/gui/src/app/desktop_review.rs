@@ -2246,6 +2246,7 @@ fn synthetic_desktop() {
                     || account == "rename"
                     || appearance
                     || std::env::var_os("VELO_REVIEW_LABS").is_some()
+                    || std::env::var_os("VELO_REVIEW_SETTINGS").is_some()
                 {
                     // Show the settings state directly without requesting storage or plugins.
                     let mut state = SettingsState::new(review_settings());
@@ -2253,7 +2254,15 @@ fn synthetic_desktop() {
                         let id = velo_core::AccountId::new(2).unwrap();
                         app.begin_account_rename(id, window, cx);
                     }
-                    state.section = if account == "settings" || account == "rename" {
+                    let page = std::env::var("VELO_REVIEW_SETTINGS").ok();
+                    let page = page.as_deref().and_then(|id| {
+                        SettingsSection::all()
+                            .chain([SettingsSection::Plugins, SettingsSection::Advanced])
+                            .find(|section| section.id() == id)
+                    });
+                    state.section = if let Some(page) = page {
+                        page
+                    } else if account == "settings" || account == "rename" {
                         SettingsSection::Account
                     } else if appearance {
                         SettingsSection::Appearance
@@ -2264,11 +2273,10 @@ fn synthetic_desktop() {
                         .update(cx, |settings, cx| settings.show(state, cx));
                     if devices.is_some() && !appearance {
                         // Only this experiment, or it is below the fold.
-                        app.ensure_labs_inputs(window, cx);
-                        if let Some(search) = &app.labs_search {
-                            search.update(cx, |search, cx| {
-                                search.set_value(crate::tr!(LabsDevice), window, cx)
-                            });
+                        if let Some(settings) = app.settings(cx) {
+                            let scroll = settings.scroll.clone();
+                            let title = crate::tr!(LabsDeviceMark);
+                            crate::views::settings_find::point_at(title, scroll, cx);
                         }
                     }
                     return;
@@ -2526,7 +2534,7 @@ fn synthetic_desktop() {
                         return;
                     }
                     let mut state = SettingsState::new(review_settings());
-                    state.section = SettingsSection::Appearance;
+                    state.section = SettingsSection::Chats;
                     app.settings
                         .update(cx, |settings, cx| settings.show(state, cx));
                     if mode == "choosing" {

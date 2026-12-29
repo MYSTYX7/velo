@@ -280,7 +280,7 @@ impl WhatsAppApp {
                 PaletteCommand::AddAccount,
             ));
         }
-        for section in SettingsSection::ALL {
+        for section in SettingsSection::all() {
             out.push((
                 format!("Settings: {}", section.label()),
                 "Settings",

@@ -92,4 +92,9 @@ formatted_catalog! {
     voice_typing_download(size) => ("It needs one download first, {size} MB.", "Antes, é preciso um download único de {size} MB.");
     voice_typing_progress(done, total) => ("Downloading the voice model: {done} of {total} MB", "Baixando o modelo de voz: {done} de {total} MB");
     voice_typing_installed(size) => ("The voice model is on this computer and takes {size} MB.", "O modelo de voz está neste computador e ocupa {size} MB.");
+    this_version(version) => ("Velo {version}", "Velo {version}");
+    latest_version(version) => ("Velo {version} is the latest version.", "O Velo {version} é a versão mais recente.");
+    version_available(version) => ("Velo {version} is available.", "O Velo {version} está disponível.");
+    update_check_failed(error) => ("Couldn’t check for updates: {error}", "Não foi possível buscar atualizações: {error}");
+    log_level_forced(source, level) => ("{source} asked for {level} when this started. The level above is the one in use now.", "{source} pediu {level} ao iniciar. O nível acima é o que está em uso agora.");
 }

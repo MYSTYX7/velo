@@ -7,7 +7,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _};
 
-use super::panes::{setting_card, setting_row};
+use super::panes::{on_card, setting_card, setting_row};
 use crate::app::WhatsAppApp;
 use crate::components::ProductIcon;
 use crate::labs::{Labs, Trial};
@@ -175,14 +175,6 @@ pub fn render(
     let labs = crate::labs::current();
     let on = labs.enabled;
     let muted = cx.theme().muted_foreground;
-    let query = app
-        .labs_search
-        .as_ref()
-        .map(|input| input.read(cx).value().to_lowercase())
-        .unwrap_or_default();
-    let shows =
-        |words: &str| query.trim().is_empty() || words.to_lowercase().contains(query.trim());
-
     let master = {
         let entity = entity.clone();
         div()
@@ -248,10 +240,6 @@ pub fn render(
         .into_iter()
         .filter(|trial| trial.offered())
         .collect();
-    if shows(
-        "new trial test early accounts polls votes sticker reactions block status notifications",
-    ) || shows(crate::tr!(LabsTrials))
-        || trials.iter().any(|trial| shows(trial_text(*trial).0))
     {
         let rows = trials
             .iter()
@@ -288,17 +276,6 @@ pub fn render(
         ));
     }
 
-    if shows("ghost mode read receipts blue ticks typing reply privacy")
-        || [
-            crate::tr!(LabsGhost),
-            crate::tr!(LabsRead),
-            crate::tr!(LabsReply),
-            crate::tr!(LabsOnline),
-            crate::tr!(LabsLast),
-            crate::tr!(LabsTyping),
-        ]
-        .into_iter()
-        .any(shows)
     {
         let body = setting_card(
             vec![
@@ -395,10 +372,6 @@ pub fn render(
         ));
     }
 
-    if shows("deleted messages statuses anti delete revoke view")
-        || [crate::tr!(LabsDeleted), crate::tr!(LabsView)]
-            .into_iter()
-            .any(shows)
     {
         let body = setting_card(
             vec![setting_row(
@@ -429,14 +402,6 @@ pub fn render(
         ));
     }
 
-    if shows("focus quiet hours notifications sounds exceptions do not disturb")
-        || [
-            crate::tr!(LabsFocus),
-            crate::tr!(LabsQuiet),
-            crate::tr!(LabsAllowed),
-        ]
-        .into_iter()
-        .any(shows)
     {
         let stepper = |id: &'static str,
                        text: &'static str,
@@ -576,19 +541,14 @@ pub fn render(
         ));
     }
 
-    if shows("organise pins pinned unlimited")
-        || [crate::tr!(LabsOrganise), crate::tr!(LabsPinned)]
-            .into_iter()
-            .any(shows)
     {
         let unpin = entity.clone();
         let body = setting_card(
             vec![setting_row(
                 crate::tr!(LabsPinned),
                 Some(crate::tr!(LabsPinsHint)),
-                Button::new("labs-unpin-all")
+                on_card(Button::new("labs-unpin-all"), cx)
                     .label(crate::tr!(labs_pins, labs.local_pins.len()))
-                    .outline()
                     .small()
                     .disabled(labs.local_pins.is_empty())
                     .on_click(move |_, _, cx| {
@@ -612,10 +572,6 @@ pub fn render(
         ));
     }
 
-    if shows("privacy hidden chats hide pin lock vault")
-        || [crate::tr!(LabsVault), crate::tr!(LabsHidden)]
-            .into_iter()
-            .any(shows)
     {
         modules.push(module(
             Icon::new(ProductIcon::Lock),
@@ -628,44 +584,6 @@ pub fn render(
         ));
     }
 
-    if shows("messaging quick replies shortcuts templates reminders remind me")
-        || [
-            crate::tr!(LabsMessaging),
-            crate::tr!(LabsQuick),
-            crate::tr!(LabsReminders),
-        ]
-        .into_iter()
-        .any(shows)
-    {
-        modules.push(module(
-            Icon::new(ProductIcon::MessageSquare),
-            crate::tr!(LabsMessaging),
-            crate::tr!(LabsRepliesHint),
-            labs.quick_replies.len().min(1) + labs.reminders.len().min(1),
-            messaging(app, &labs, entity.clone(), metrics, cx),
-            metrics,
-            cx,
-        ));
-    }
-
-    if shows("automation scheduled messages schedule recurring daily weekly monthly")
-        || [crate::tr!(LabsAuto)].into_iter().any(shows)
-    {
-        modules.push(module(
-            Icon::new(ProductIcon::CalendarClock),
-            crate::tr!(LabsAuto),
-            crate::tr!(LabsScheduleHint),
-            app.scheduled_count().min(1),
-            automation(app, entity.clone(), metrics, cx),
-            metrics,
-            cx,
-        ));
-    }
-
-    if shows("sender device sent from android iphone apple computer")
-        || [crate::tr!(LabsDevice), crate::tr!(LabsDeviceMark)]
-            .into_iter()
-            .any(shows)
     {
         let body = setting_card(
             vec![setting_row(
@@ -696,10 +614,6 @@ pub fn render(
         ));
     }
 
-    if shows("calls call buttons header phone video")
-        || [crate::tr!(LabsCalls), crate::tr!(LabsHideCalls)]
-            .into_iter()
-            .any(shows)
     {
         let body = setting_card(
             vec![setting_row(
@@ -730,10 +644,6 @@ pub fn render(
         ));
     }
 
-    if shows("plugins add-ons reset")
-        || [crate::tr!(LabsPlugins), crate::tr!(LabsReset)]
-            .into_iter()
-            .any(shows)
     {
         let plugins_entity = entity.clone();
         let reset = entity.clone();
@@ -742,9 +652,8 @@ pub fn render(
                 setting_row(
                     crate::tr!(LabsPlugins),
                     Some(crate::tr!(LabsPluginsHint)),
-                    Button::new("labs-plugins")
+                    on_card(Button::new("labs-plugins"), cx)
                         .label(crate::tr!(Open))
-                        .outline()
                         .small()
                         .cursor_pointer()
                         .on_click(move |_, _, cx| {
@@ -758,9 +667,8 @@ pub fn render(
                 setting_row(
                     crate::tr!(LabsReset),
                     Some(crate::tr!(LabsResetHint)),
-                    Button::new("labs-reset")
+                    on_card(Button::new("labs-reset"), cx)
                         .label(crate::tr!(LabsResetButton))
-                        .outline()
                         .small()
                         .cursor_pointer()
                         .on_click(move |_, _, cx| {
@@ -801,7 +709,6 @@ pub fn render(
         ));
     }
 
-    let empty = modules.is_empty();
     div()
         .flex()
         .flex_col()
@@ -812,14 +719,6 @@ pub fn render(
             metrics.space_md(),
         ))
         .child(experimental_notice(metrics, cx))
-        .children(
-            app.labs_search
-                .as_ref()
-                .map(gpui_component::input::Input::new),
-        )
-        .when(empty, |el| {
-            el.child(div().text_color(muted).child(crate::tr!(LabsEmpty)))
-        })
         .children(modules.into_iter().enumerate().map(|(index, module)| {
             crate::motion::stagger_in(
                 div().child(module),
@@ -832,7 +731,7 @@ pub fn render(
 }
 
 /// What a feature on trial is called, and what its switch changes.
-fn trial_text(trial: Trial) -> (&'static str, &'static str) {
+pub(super) fn trial_text(trial: Trial) -> (&'static str, &'static str) {
     match trial {
         Trial::Accounts => (crate::tr!(TrialAccounts), crate::tr!(TrialAccountsHint)),
         Trial::EarlierVotes => (crate::tr!(TrialVotes), crate::tr!(TrialVotesHint)),
@@ -1072,7 +971,7 @@ fn ghost_timer(labs: &Labs, entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &
 
 /// Messaging+: quick replies and reminders. Available whether or not Labs
 /// is on, because neither changes what anyone else sees.
-fn messaging(
+pub(super) fn messaging(
     app: &WhatsAppApp,
     labs: &Labs,
     entity: Entity<WhatsAppApp>,
@@ -1235,7 +1134,7 @@ fn messaging(
 }
 
 /// Automation: every scheduled message, in every chat.
-fn automation(
+pub(super) fn automation(
     app: &WhatsAppApp,
     entity: Entity<WhatsAppApp>,
     metrics: Metrics,

@@ -149,6 +149,7 @@ pub fn render_nav_rail(
     let calls_entity = entity.clone();
     let settings_entity = entity.clone();
     let labs_entity = entity.clone();
+    let support_entity = entity.clone();
     let profile_entity = entity.clone();
 
     let destinations = Destination::ALL
@@ -193,11 +194,11 @@ pub fn render_nav_rail(
                                 IconName::PanelLeftOpen
                             })
                             .tooltip(if expanded {
-                                "Collapse sidebar (Ctrl+B)"
+                                crate::tr!(CollapseSidebar)
                             } else {
-                                "Expand sidebar (Ctrl+B)"
+                                crate::tr!(ExpandSidebar)
                             })
-                            .accessibility_label("Toggle sidebar labels")
+                            .accessibility_label(crate::tr!(KeySidebar))
                             .size(metrics.icon_button())
                             .on_click(move |_, _, cx| {
                                 toggle_entity.update(cx, |app, cx| app.toggle_rail(cx));
@@ -213,7 +214,7 @@ pub fn render_nav_rail(
             Item {
                 id: "nav-calls".into(),
                 icon: crate::components::ProductIcon::Phone.into(),
-                label: "Calls",
+                label: crate::tr!(LabsCalls),
                 selected: screen == Some(RailScreen::Calls),
                 badge: 0,
             },
@@ -227,7 +228,7 @@ pub fn render_nav_rail(
             Item {
                 id: "nav-files".into(),
                 icon: crate::components::ProductIcon::FileText.into(),
-                label: "Files",
+                label: crate::tr!(NavFiles),
                 selected: screen == Some(RailScreen::Files),
                 badge: 0,
             },
@@ -276,7 +277,7 @@ pub fn render_nav_rail(
                     Item {
                         id: "nav-update".into(),
                         icon: IconName::ArrowDown.into(),
-                        label: "Update",
+                        label: crate::tr!(NavUpdate),
                         selected: true,
                         badge: 0,
                     },
@@ -292,9 +293,9 @@ pub fn render_nav_rail(
         .when_some(update.progress(), |rail, progress| {
             let label = progress.label();
             let action = if progress.verifying {
-                "Verifying"
+                crate::tr!(NavVerifying)
             } else {
-                "Downloading"
+                crate::tr!(NavDownloading)
             };
             let ring = match progress.percent() {
                 Some(percent) if !progress.verifying => {
@@ -324,16 +325,39 @@ pub fn render_nav_rail(
                     .on_click(move |_, window, cx| {
                         app.update(cx, |app, cx| {
                             app.open_settings(window, cx);
-                            app.set_settings_section(crate::app::SettingsSection::Advanced, cx);
+                            app.set_settings_section(crate::app::SettingsSection::Updates, cx);
                         });
                     }),
             )
+        })
+        // A quiet way to help, once, where it is out of the way. It never
+        // counts, moves or asks.
+        .when(!is_mobile, |el| {
+            el.child(render_item(
+                Item {
+                    id: "nav-support".into(),
+                    icon: crate::components::ProductIcon::Heart.into(),
+                    label: crate::tr!(SupportVelo),
+                    selected: false,
+                    badge: 0,
+                },
+                target,
+                expanded,
+                metrics,
+                cx,
+                move |window, cx| {
+                    support_entity.update(cx, |app, cx| {
+                        app.open_settings(window, cx);
+                        app.set_settings_section(crate::app::SettingsSection::About, cx);
+                    });
+                },
+            ))
         })
         .child(render_item(
             Item {
                 id: "nav-settings".into(),
                 icon: IconName::Settings.into(),
-                label: "Settings",
+                label: crate::tr!(Settings),
                 selected: false,
                 badge: 0,
             },
@@ -391,7 +415,7 @@ pub fn render_nav_rail(
                                     .text_size(metrics.text_micro())
                                     .text_color(cx.theme().muted_foreground)
                                     .truncate()
-                                    .child("Profile & account"),
+                                    .child(crate::tr!(ProfileAndAccount)),
                             ),
                     )
                 })

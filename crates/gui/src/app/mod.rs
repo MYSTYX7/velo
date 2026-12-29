@@ -76,6 +76,7 @@ mod timeline_ctl;
 mod viewer;
 mod viewer_video;
 mod whats_new;
+pub(crate) use whats_new::items as news_items;
 pub(crate) mod wrapped;
 
 pub use accounts::AccountRow;
@@ -1382,7 +1383,8 @@ pub struct WhatsAppApp {
     command_palette: Option<command_palette::CommandPalette>,
     /// The new-quick-reply form in Velo Labs: shortcut and text.
     /// The Labs search box and PIN field, built when Labs opens.
-    pub(crate) labs_search: Option<Entity<gpui_component::input::InputState>>,
+    /// The field that searches Settings.
+    pub(crate) settings_search: Option<Entity<gpui_component::input::InputState>>,
     pub(crate) pin_input: Option<Entity<gpui_component::input::InputState>>,
     /// Whether the hidden-chats list has been unlocked with its PIN.
     pub(crate) hidden_unlocked: bool,
@@ -2228,7 +2230,7 @@ impl WhatsAppApp {
             reminder_clock: false,
             command_palette: None,
             quick_reply_form: None,
-            labs_search: None,
+            settings_search: None,
             pin_input: None,
             hidden_unlocked: false,
             unfocused_at: None,
@@ -6374,7 +6376,7 @@ impl Render for WhatsAppApp {
         if self.showing_settings(cx) {
             self.presence.forget_availability();
         }
-        self.ensure_labs_inputs(window, cx);
+        self.ensure_settings_inputs(window, cx);
         let unread = self.unread_on_taskbar();
         let theme = gpui_component::ActiveTheme::theme(&**cx);
         let (fill, ink) = (theme.primary.to_rgb(), theme.primary_foreground.to_rgb());

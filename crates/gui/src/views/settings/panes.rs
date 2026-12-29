@@ -7,7 +7,7 @@
 
 use crate::theme::liquid_glass::LiquidSurface as _;
 use gpui::{
-    AnyElement, App, Entity, IntoElement, ParentElement, SharedString, Styled, div,
+    AnyElement, App, Div, Entity, IntoElement, ParentElement, SharedString, Styled, div,
     prelude::FluentBuilder as _,
 };
 use gpui_component::ActiveTheme as _;
@@ -17,7 +17,8 @@ use gpui_component::{Disableable as _, Icon, IconName, Sizable as _};
 
 use velo_core::LogLevel;
 
-use crate::app::{SettingsSection, WhatsAppApp};
+use super::{find, general};
+use crate::app::{SettingsSection, SettingsState, WhatsAppApp};
 use crate::components::ProductIcon;
 use crate::components::parts;
 use crate::theme::Metrics;
@@ -25,30 +26,41 @@ use crate::theme::Metrics;
 pub fn render(
     section: SettingsSection,
     app: &WhatsAppApp,
+    settings: &SettingsState,
     entity: Entity<WhatsAppApp>,
     metrics: Metrics,
     cx: &App,
 ) -> AnyElement {
-    let body = match section {
+    match section {
+        SettingsSection::General => general::general(app, entity, metrics, cx),
         SettingsSection::Account => account(app, entity, metrics, cx),
+        SettingsSection::Appearance => {
+            super::appearance::render(settings, entity, metrics, cx).into_any_element()
+        }
+        SettingsSection::Chats => general::chats(app, settings, entity, metrics, cx),
         SettingsSection::Notifications => notifications(entity, metrics, cx),
-        SettingsSection::AudioVideo => super::devices::render(app, entity.clone(), metrics, cx),
-        SettingsSection::Privacy => privacy(entity.clone(), metrics, cx),
+        SettingsSection::AudioVideo => super::devices::render(app, entity, metrics, cx),
+        SettingsSection::Language => general::language(settings, entity, metrics, cx),
         SettingsSection::Storage => storage(app, entity, metrics, cx),
-        SettingsSection::Advanced => advanced(app, entity, metrics, cx),
+        SettingsSection::Privacy => privacy(entity, metrics, cx),
+        SettingsSection::Shortcuts => general::shortcuts(metrics, cx),
         SettingsSection::Labs => super::labs::render(app, entity, metrics, cx),
+        SettingsSection::Updates => general::updates(app, entity, metrics, cx),
+        SettingsSection::News => super::about::news(metrics, cx),
+        SettingsSection::About => super::about::render(entity, metrics, cx),
         SettingsSection::Plugins => plugins(app, entity, metrics, cx),
-        // Rendered by its own module.
-        SettingsSection::Appearance => div().into_any_element(),
-    };
+        SettingsSection::Advanced => troubleshooting(settings, entity, metrics, cx),
+    }
+}
 
+/// The blocks of a page, one under another.
+pub fn stack(metrics: Metrics) -> Div {
     div()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap(metrics.space_xxl())
-        .max_w(metrics.reading_width())
-        .child(body)
-        .into_any_element()
 }
 
 /// A choice chip: filled in the accent when it is the one in effect, so the
@@ -62,6 +74,12 @@ pub fn chosen(button: Button, selected: bool) -> Button {
     } else {
         button.outline().toggled(false)
     }
+}
+
+/// A quiet button that sits on a card. An outline is drawn in the card's own
+/// colour, so there it needs a ground of its own to be seen as a button.
+pub fn on_card(button: Button, cx: &App) -> Button {
+    button.outline().bg(cx.theme().background)
 }
 
 /// A titled block: a label, then its content.
@@ -286,11 +304,12 @@ pub fn label(text: &'static str, metrics: Metrics, cx: &App) -> impl IntoElement
     // A section heading in the pane: sentence case, Inter SemiBold, one step
     // below body. Not the small-caps-in-a-code-font tag it used to be, which
     // read as a debugging overlay rather than a settings page.
-    div()
+    let heading = div()
         .text_size(metrics.text_secondary())
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(cx.theme().muted_foreground)
-        .child(text)
+        .child(text);
+    find::lit(heading, text, metrics, cx)
 }
 
 /// A block of label/value lines, on the same card the switches sit on.
@@ -440,18 +459,18 @@ fn chime_volume_row(
     metrics: Metrics,
 ) -> impl IntoElement + use<> {
     use crate::platform::notifications;
-    const STEPS: [(u32, &str); 5] = [
-        (20, "Quiet"),
-        (40, "Soft"),
-        (60, "Medium"),
-        (80, "Clear"),
-        (100, "Loud"),
+    let steps = [
+        (20, crate::tr!(VolumeQuiet)),
+        (40, crate::tr!(VolumeSoft)),
+        (60, crate::tr!(VolumeMedium)),
+        (80, crate::tr!(VolumeClear)),
+        (100, crate::tr!(VolumeLoud)),
     ];
     div()
         .flex()
         .items_center()
         .gap(metrics.space_sm())
-        .children(STEPS.into_iter().map(move |(volume, name)| {
+        .children(steps.into_iter().map(move |(volume, name)| {
             let entity = entity.clone();
             Button::new(SharedString::from(format!("chime-volume-{volume}")))
                 .small()
@@ -476,18 +495,16 @@ fn preview_chime_button(
     label: &'static str,
     group: bool,
     entity: Entity<WhatsAppApp>,
+    cx: &App,
 ) -> impl IntoElement + use<> {
     use crate::platform::notifications;
-    Button::new(id)
-        .ghost()
+    on_card(Button::new(id), cx)
+        .small()
         .label(label)
         .on_click(move |_, _, cx| {
             if !notifications::preview_chime(group) {
                 entity.update(cx, |app, cx| {
-                    app.report_desktop_setting_error(
-                        "Could not play the chime. Check your sound output.".into(),
-                        cx,
-                    )
+                    app.report_desktop_setting_error(crate::tr!(SoundFailed).into(), cx)
                 });
             }
         })
@@ -525,7 +542,7 @@ pub fn setting_row(
     metrics: Metrics,
     cx: &App,
 ) -> gpui::AnyElement {
-    div()
+    let row = div()
         .flex()
         .items_center()
         .gap(metrics.space_xl())
@@ -551,8 +568,8 @@ pub fn setting_row(
                         .child(text)
                 })),
         )
-        .child(div().flex_shrink_0().child(control))
-        .into_any_element()
+        .child(div().flex_shrink_0().child(control));
+    find::lit(row, title, metrics, cx).into_any_element()
 }
 
 fn notifications(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> AnyElement {
@@ -571,58 +588,14 @@ fn notifications(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> Any
         )
         .into_any_element();
     };
-    let startup = entity.clone();
     let sound = entity.clone();
     let test = entity.clone();
-
-    let general = options.startup.map(|startup_on| {
-        let window = startup.clone();
-        let mut rows = vec![setting_row(
-            crate::tr!(StartAtSignIn),
-            Some(crate::tr!(StartAtSignInDetail)),
-            Switch::new("start-at-sign-in")
-                .checked(startup_on)
-                .cursor_pointer()
-                .on_click(move |checked, _, cx| {
-                    let checked = *checked;
-                    startup.update(cx, |app, cx| {
-                        if let Err(error) = notifications::set_start_at_sign_in(checked) {
-                            app.report_desktop_setting_error(error, cx);
-                        }
-                        cx.notify();
-                    });
-                }),
-            metrics,
-            cx,
-        )];
-        rows.extend(options.startup_window.map(|window_on| {
-            setting_row(
-                crate::tr!(OpenWindowAtSignIn),
-                Some(crate::tr!(OpenWindowAtSignInDetail)),
-                Switch::new("open-window-at-sign-in")
-                    .checked(window_on)
-                    .cursor_pointer()
-                    .on_click(move |checked, _, cx| {
-                        let checked = *checked;
-                        window.update(cx, |app, cx| {
-                            if let Err(error) = notifications::set_window_at_sign_in(checked) {
-                                app.report_desktop_setting_error(error, cx);
-                            }
-                            cx.notify();
-                        });
-                    }),
-                metrics,
-                cx,
-            )
-        }));
-        setting_card(rows, metrics, cx)
-    });
 
     let sounds = setting_card(
         vec![
             setting_row(
-                "Message sounds",
-                Some("A soft chime for new messages; groups have their own, lower one."),
+                crate::tr!(MessageSounds),
+                Some(crate::tr!(MessageSoundsHint)),
                 Switch::new("message-chime")
                     .checked(options.sound)
                     .cursor_pointer()
@@ -639,29 +612,31 @@ fn notifications(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> Any
                 cx,
             ),
             setting_row(
-                "Volume",
+                crate::tr!(SoundVolume),
                 None,
                 chime_volume_row(entity.clone(), options.volume, metrics),
                 metrics,
                 cx,
             ),
             setting_row(
-                "Preview",
-                Some("Hear each chime at the volume above."),
+                crate::tr!(SoundPreview),
+                Some(crate::tr!(SoundPreviewHint)),
                 div()
                     .flex()
                     .gap(metrics.space_sm())
                     .child(preview_chime_button(
                         "preview-message-chime",
-                        "Message",
+                        crate::tr!(SoundOfMessage),
                         false,
                         entity.clone(),
+                        cx,
                     ))
                     .child(preview_chime_button(
                         "preview-group-chime",
-                        "Group",
+                        crate::tr!(SoundOfGroup),
                         true,
                         entity,
+                        cx,
                     )),
                 metrics,
                 cx,
@@ -674,12 +649,11 @@ fn notifications(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> Any
     let check = options.can_test.then(|| {
         setting_card(
             vec![setting_row(
-                "Test notification",
-                Some("Shows a sample alert, and says what to change if Windows is blocking it."),
-                Button::new("test-message-alert")
-                    .outline()
+                crate::tr!(TestNotification),
+                Some(crate::tr!(TestNotificationHint)),
+                on_card(Button::new("test-message-alert"), cx)
                     .small()
-                    .label("Send test")
+                    .label(crate::tr!(SendTest))
                     .accessibility_id("test-message-alert")
                     .on_click(move |_, _, cx| {
                         #[cfg(windows)]
@@ -702,9 +676,12 @@ fn notifications(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> Any
         .flex()
         .flex_col()
         .gap(metrics.space_xxl())
-        .children(general.map(|general| group(label("General", metrics, cx), general, metrics)))
-        .child(group(label("Sounds", metrics, cx), sounds, metrics))
-        .children(check.map(|check| group(label("Check", metrics, cx), check, metrics)))
+        .child(group(
+            label(crate::tr!(Sounds), metrics, cx),
+            sounds,
+            metrics,
+        ))
+        .children(check.map(|check| check))
         .into_any_element()
 }
 
@@ -973,8 +950,8 @@ fn files(count: u64) -> String {
 /// a person can only set by restarting the client from a terminal they may
 /// not have, and one a page has never had at all. What is drawn now takes
 /// effect in this window and in the daemon at once, and is remembered.
-fn advanced(
-    app: &WhatsAppApp,
+fn troubleshooting(
+    settings: &SettingsState,
     entity: Entity<WhatsAppApp>,
     metrics: Metrics,
     cx: &App,
@@ -1032,11 +1009,8 @@ fn advanced(
                     ),
                     (crate::tr!(Renderer).to_string(), "GPUI".to_string()),
                     (
-                        "Version".to_string(),
-                        match option_env!("VELO_REV").filter(|rev| !rev.is_empty()) {
-                            Some(rev) => format!("Velo {} ({rev})", env!("CARGO_PKG_VERSION")),
-                            None => format!("Velo {}", env!("CARGO_PKG_VERSION")),
-                        },
+                        crate::tr!(VersionLabel).to_string(),
+                        super::about::version(),
                     ),
                 ],
                 metrics,
@@ -1047,161 +1021,21 @@ fn advanced(
                     div()
                         .text_size(metrics.text_small())
                         .text_color(cx.theme().muted_foreground)
-                        .child(format!(
-                            "{} asked for {forced} when this started; the level above is \
-                             what is in force now.",
+                        .child(crate::tr!(
+                            log_level_forced,
                             velo_logging::forced_by(),
+                            forced
                         )),
                 )
             }),
         metrics,
     );
-    // From the app handed in: reading the entity here would borrow it while
-    // it is being drawn, which panics.
-    let state = app.update.clone();
-    let status = match &state {
-        crate::updates::UpdateState::Idle => format!("Velo {}", env!("CARGO_PKG_VERSION")),
-        crate::updates::UpdateState::Checking => "Checking for updates…".to_string(),
-        crate::updates::UpdateState::UpToDate => {
-            format!("Velo {} is the latest version.", env!("CARGO_PKG_VERSION"))
-        }
-        crate::updates::UpdateState::Available(release) => {
-            format!("Velo {} is available.", release.version)
-        }
-        crate::updates::UpdateState::Installing(progress) => progress.label(),
-        crate::updates::UpdateState::Failed(error) => format!("Couldn't check: {error}"),
-    };
-    let busy = matches!(
-        state,
-        crate::updates::UpdateState::Checking | crate::updates::UpdateState::Installing(_)
-    );
-    let check_entity = entity.clone();
-    let install_entity = entity.clone();
-    let cancel_entity = entity.clone();
-    let updates = crate::updates::SUPPORTED.then(|| {
-        group(
-            label("Updates", metrics, cx),
-            div()
-                .flex()
-                .flex_col()
-                .gap(metrics.space_lg())
-                .child(
-                    div()
-                        .text_size(metrics.text_small())
-                        .text_color(cx.theme().muted_foreground)
-                        .child(status),
-                )
-                .when_some(state.progress(), |column, progress| {
-                    if let Some(percent) = progress.percent()
-                        && !progress.verifying
-                    {
-                        column.child(
-                            gpui_component::progress::Progress::new("update-download")
-                                .value(percent as f32),
-                        )
-                    } else {
-                        column.child(crate::components::parts::transfer_ring(
-                            "settings-update-activity".into(),
-                            cx,
-                        ))
-                    }
-                })
-                .child(
-                    div()
-                        .flex()
-                        .gap(metrics.space_md())
-                        .child(
-                            Button::new("check-updates")
-                                .label("Check for updates")
-                                .outline()
-                                .disabled(busy)
-                                .on_click(move |_, _, cx| {
-                                    check_entity
-                                        .update(cx, |app, cx| app.check_for_updates(true, cx));
-                                }),
-                        )
-                        .when(state.progress().is_some_and(|p| !p.verifying), |row| {
-                            row.child(
-                                Button::new("cancel-update")
-                                    .label("Cancel download")
-                                    .outline()
-                                    .on_click(move |_, _, cx| {
-                                        cancel_entity.update(cx, |app, cx| app.cancel_update(cx));
-                                    }),
-                            )
-                        })
-                        .when(state.available().is_some(), |row| {
-                            row.child(
-                                Button::new("install-update")
-                                    .label("Update now")
-                                    .primary()
-                                    .on_click(move |_, _, cx| {
-                                        install_entity.update(cx, |app, cx| app.install_update(cx));
-                                    }),
-                            )
-                        }),
-                ),
-            metrics,
-        )
-    });
-    div()
-        .flex()
-        .flex_col()
-        .gap(metrics.space_xxl())
-        .when(!cfg!(target_family = "wasm"), |el| {
-            el.child(
-                div().flex().child(
-                    Button::new("review-whats-new")
-                        .outline()
-                        .label(crate::tr!(NewsTitle))
-                        .on_click(move |_, _, cx| entity.update(cx, |app, cx| app.open_news(cx))),
-                ),
-            )
-        })
-        .children(updates)
+    stack(metrics)
         .child(diagnostics)
-        .child(group(
-            label("Keyboard shortcuts", metrics, cx),
-            card(shortcuts(), metrics, cx),
-            metrics,
+        .child(super::appearance::render_theme_file(
+            settings, entity, metrics, cx,
         ))
         .into_any_element()
-}
-
-/// The window's shortcuts, as a table. Written here by hand rather than read
-/// from the keymap, because the keymap holds actions, not the sentence that
-/// says what each is for.
-fn shortcuts() -> Vec<(String, String)> {
-    let ctrl = if cfg!(target_os = "macos") {
-        "⌘"
-    } else {
-        "Ctrl"
-    };
-    let alt = if cfg!(target_os = "macos") {
-        "⌥"
-    } else {
-        "Alt"
-    };
-    [
-        ("Search chats and messages", format!("{ctrl} K")),
-        ("Search in this chat", format!("{ctrl} F")),
-        ("Next chat", format!("{alt} ↓")),
-        ("Previous chat", format!("{alt} ↑")),
-        ("Next unread chat", format!("{alt} Shift ↓")),
-        ("Contact info", format!("{ctrl} Shift I")),
-        ("Shared files", format!("{ctrl} Shift D")),
-        (crate::tr!(QuickDocument), format!("{ctrl} O")),
-        (crate::tr!(QuickPalette), format!("{ctrl} Shift P")),
-        (crate::tr!(SwitchAccount), format!("{ctrl} 1 – 9")),
-        ("Settings", format!("{ctrl} ,")),
-        ("Mute microphone in a call", format!("{ctrl} Shift M")),
-        ("Return to the call", format!("{ctrl} Shift C")),
-        ("Previous / next photo", "← →".to_string()),
-        ("Close the topmost panel", "Esc".to_string()),
-    ]
-    .into_iter()
-    .map(|(what, keys)| (what.to_string(), keys))
-    .collect()
 }
 
 #[cfg(test)]

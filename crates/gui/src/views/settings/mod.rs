@@ -4,9 +4,12 @@
 //! you have to dismiss to see what it did to the window is the wrong shape for
 //! it. Edits apply live and Escape closes it.
 
+mod about;
 mod accounts;
 mod appearance;
 mod devices;
+pub(crate) mod find;
+mod general;
 mod labs;
 mod panes;
 
@@ -15,11 +18,12 @@ pub(crate) use appearance::render_quick_reactions;
 
 use crate::theme::liquid_glass::LiquidSurface as _;
 use gpui::{
-    App, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Selectable as _, Sizable as _};
 
 use crate::app::{SettingsSection, WhatsAppApp};
@@ -53,6 +57,31 @@ pub fn render_settings_view(
     // column all the way down.
     let is_mobile = layout.is_mobile();
 
+    let search = app.settings_search.clone();
+    let query = search
+        .as_ref()
+        .map(|input| input.read(cx).value().to_string())
+        .unwrap_or_default();
+    let found = (!query.trim().is_empty()).then(|| find::search(&query));
+    let scroll = settings.scroll.clone();
+    let results = found.map(|found| render_results(&found, entity.clone(), metrics, cx));
+    let (nav_results, page_results) = if is_mobile {
+        (None, results)
+    } else {
+        (results, None)
+    };
+    let nav = (!is_mobile).then(|| {
+        render_nav(
+            section,
+            account,
+            search.as_ref(),
+            nav_results,
+            entity.clone(),
+            metrics,
+            cx,
+        )
+    });
+
     div()
         .size_full()
         .flex()
@@ -64,9 +93,7 @@ pub fn render_settings_view(
                 cx.theme().background,
             ))
         })
-        .when(!is_mobile, |el| {
-            el.child(render_nav(section, account, entity.clone(), metrics, cx))
-        })
+        .children(nav)
         .child(
             parts::detail_stack()
                 .glass_page(cx.theme().background, cx)
@@ -78,44 +105,191 @@ pub fn render_settings_view(
                     cx,
                 ))
                 .when(is_mobile, |el| {
-                    el.child(render_section_strip(section, entity.clone(), metrics, cx))
+                    el.children(search.as_ref().map(|input| {
+                        div()
+                            .flex_shrink_0()
+                            .px(metrics.space_lg())
+                            .pt(metrics.space_md())
+                            .child(search_field(input, metrics, cx))
+                    }))
+                    .child(render_section_strip(
+                        section,
+                        entity.clone(),
+                        metrics,
+                        cx,
+                    ))
                 })
-                .child(
-                    div()
+                .child(match page_results {
+                    Some(results) => results,
+                    None => div()
                         .id("settings-body")
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .track_scroll(&scroll)
                         .p(metrics.space_xxl())
                         // Keyed by section, so choosing another fades it in
                         // and a repaint of the same one does not.
                         .child(crate::motion::fade_in(
-                            div().w_full().child(match section {
-                                SettingsSection::Appearance => appearance::render(
-                                    settings,
-                                    app.quick_reaction_editor(),
-                                    entity,
-                                    metrics,
-                                    cx,
-                                )
-                                .into_any_element(),
-                                other => panes::render(other, app, entity, metrics, cx),
-                            }),
-                            gpui::SharedString::from(format!("settings-pane-{section:?}")),
-                        )),
-                ),
+                            div().w_full().flex().justify_center().child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .max_w(metrics.reading_width())
+                                    .child(panes::render(
+                                        section, app, settings, entity, metrics, cx,
+                                    )),
+                            ),
+                            SharedString::from(format!("settings-pane-{section:?}")),
+                        ))
+                        .into_any_element(),
+                }),
         )
+        .into_any_element()
+}
+
+/// A rounded tile holding a picture, in its own tint.
+fn tile(icon: Icon, tint: gpui::Hsla, metrics: Metrics) -> impl IntoElement + use<> {
+    div()
+        .size(metrics.scaled(36.))
+        .flex_shrink_0()
+        .rounded(metrics.radius_md())
+        .bg(tint.opacity(0.12))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon.size(metrics.icon()).text_color(tint))
+}
+
+fn search_field(
+    input: &Entity<InputState>,
+    metrics: Metrics,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    Input::new(input)
+        .prefix(
+            Icon::new(IconName::Search)
+                .size(metrics.icon_small())
+                .text_color(cx.theme().muted_foreground),
+        )
+        .cleanable(true)
+}
+
+/// What the search found, each one opening its page at that setting.
+fn render_results(
+    found: &[find::Found],
+    entity: Entity<WhatsAppApp>,
+    metrics: Metrics,
+    cx: &App,
+) -> AnyElement {
+    let rows = found.iter().enumerate().map(|(index, &found)| {
+        let entity = entity.clone();
+        let title = found.title.unwrap_or_else(|| found.section.label());
+        Button::new(("settings-found", index))
+            .ghost()
+            .accessibility_label(title)
+            // Enter opens the first, so it is shown as the one it opens.
+            .selected(index == 0)
+            .w_full()
+            .h_auto()
+            .px(metrics.space_lg())
+            .py(metrics.space_md())
+            .rounded(metrics.radius_md())
+            .cursor_pointer()
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(metrics.space_lg())
+                    .child(
+                        icon_for(found.section)
+                            .size(metrics.icon())
+                            .flex_shrink_0()
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .child(
+                        parts::detail_stack()
+                            .child(
+                                parts::one_line()
+                                    .text_size(metrics.text_body())
+                                    .text_color(cx.theme().foreground)
+                                    .child(title),
+                            )
+                            .when(found.title.is_some(), |el| {
+                                el.child(
+                                    parts::one_line()
+                                        .text_size(metrics.text_small())
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(found.section.label()),
+                                )
+                            }),
+                    ),
+            )
+            .on_click(move |_, window, cx| {
+                entity.update(cx, |app, cx| app.open_found_setting(found, window, cx));
+            })
+    });
+    div()
+        .id("settings-results")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(metrics.space_xxs())
+        .px(metrics.space_md())
+        .py(metrics.space_md())
+        .when(found.is_empty(), |el| {
+            el.child(
+                div()
+                    .p(metrics.space_lg())
+                    .text_size(metrics.text_small())
+                    .text_color(cx.theme().muted_foreground)
+                    .child(crate::tr!(SettingsNothingFound)),
+            )
+        })
+        .children(rows)
         .into_any_element()
 }
 
 fn render_nav(
     section: SettingsSection,
     account: Option<crate::components::AccountSummary>,
+    search: Option<&Entity<InputState>>,
+    // Drawn in place of the pages while something is being looked for.
+    results: Option<AnyElement>,
     entity: Entity<WhatsAppApp>,
     metrics: Metrics,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let close_entity = entity.clone();
+    // A page reached from another belongs to it.
+    let current = section.parent().unwrap_or(section);
+    let list = results.unwrap_or_else(|| {
+        div()
+            .id("settings-nav-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(metrics.space_xl())
+            .px(metrics.space_md())
+            .py(metrics.space_md())
+            .children(account.map(|account| render_profile(account, entity.clone(), metrics, cx)))
+            .children(SettingsSection::GROUPS.into_iter().map(|group| {
+                div().flex().flex_col().gap(metrics.space_xxs()).children(
+                    group
+                        .iter()
+                        .filter(|section| section.offered())
+                        .map(|&item| {
+                            render_nav_item(item, item == current, entity.clone(), metrics, cx)
+                        }),
+                )
+            }))
+            .into_any_element()
+    });
 
     div()
         .w(metrics.settings_nav_width())
@@ -126,6 +300,7 @@ fn render_nav(
         .child(
             div()
                 .h(metrics.sidebar_header_height())
+                .flex_shrink_0()
                 .flex()
                 .items_center()
                 .gap(metrics.space_lg())
@@ -151,28 +326,21 @@ fn render_nav(
                         .child(crate::tr!(Settings)),
                 ),
         )
-        .child(
+        .children(search.map(|input| {
             div()
-                .id("settings-nav-list")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap(metrics.space_xxs())
-                .px(metrics.space_md())
-                .pb(metrics.space_lg())
-                .children(account.map(|account| render_profile(account, metrics, cx)))
-                .children(SettingsSection::ALL.into_iter().map(|item| {
-                    render_nav_item(item, item == section, entity.clone(), metrics, cx)
-                })),
-        )
+                .flex_shrink_0()
+                .px(metrics.space_lg())
+                .pb(metrics.space_sm())
+                .child(search_field(input, metrics, cx))
+        }))
+        .child(list)
 }
 
 /// Who this device is linked to, at the top of Settings: the account's name
 /// large, and whether the link is healthy beneath it.
 fn render_profile(
     account: crate::components::AccountSummary,
+    entity: Entity<WhatsAppApp>,
     metrics: Metrics,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -181,16 +349,11 @@ fn render_profile(
     } else {
         cx.theme().warning
     };
-    div()
+    let row = div()
+        .w_full()
         .flex()
         .items_center()
         .gap(metrics.space_lg())
-        .mx(metrics.space_xs())
-        .mt(metrics.space_xs())
-        .mb(metrics.space_lg())
-        .p(metrics.space_lg())
-        .rounded(metrics.radius_lg())
-        .glass_card(cx.theme().secondary, cx)
         .child(
             crate::components::Avatar::new(
                 account.name.clone(),
@@ -198,7 +361,7 @@ fn render_profile(
                 metrics.avatar_row(),
             )
             .picture(account.avatar_key.clone(), None)
-            .on(cx.theme().secondary),
+            .on(cx.theme().sidebar),
         )
         .child(
             parts::detail_stack()
@@ -208,7 +371,7 @@ fn render_profile(
                         .text_size(metrics.text_strong())
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(cx.theme().foreground)
-                        .child(account.name),
+                        .child(account.name.clone()),
                 )
                 .child(
                     div()
@@ -220,7 +383,22 @@ fn render_profile(
                         .child(div().size(metrics.space_sm()).rounded_full().bg(dot))
                         .child(account.status),
                 ),
-        )
+        );
+    Button::new("settings-profile")
+        .ghost()
+        .accessibility_label(account.name)
+        .w_full()
+        .h_auto()
+        .px(metrics.space_md())
+        .py(metrics.space_md())
+        .rounded(metrics.radius_lg())
+        .cursor_pointer()
+        .child(row)
+        .on_click(move |_, _, cx| {
+            entity.update(cx, |app, cx| {
+                app.set_settings_section(SettingsSection::Account, cx);
+            });
+        })
 }
 
 /// One destination in the side nav.
@@ -273,7 +451,7 @@ fn render_nav_item(
                         .justify_start()
                         .gap(metrics.space_lg())
                         .child(
-                            Icon::new(icon_for(section))
+                            icon_for(section)
                                 .size(metrics.icon())
                                 .flex_shrink_0()
                                 .text_color(if is_selected {
@@ -283,21 +461,11 @@ fn render_nav_item(
                                 }),
                         )
                         .child(
-                            parts::detail_stack()
-                                .gap(metrics.space_xxs())
-                                .child(
-                                    parts::one_line()
-                                        .text_size(metrics.text_body())
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(cx.theme().foreground)
-                                        .child(section.label()),
-                                )
-                                .child(
-                                    parts::one_line()
-                                        .text_size(metrics.text_small())
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(summary_for(section)),
-                                ),
+                            parts::one_line()
+                                .text_size(metrics.text_body())
+                                .when(is_selected, |el| el.font_weight(gpui::FontWeight::SEMIBOLD))
+                                .text_color(cx.theme().foreground)
+                                .child(section.label()),
                         ),
                 )
                 .cursor_pointer()
@@ -337,13 +505,13 @@ fn render_section_strip(
         .overflow_x_scroll()
         .border_b_1()
         .border_color(cx.theme().border)
-        .children(SettingsSection::ALL.into_iter().map(|item| {
+        .children(SettingsSection::all().map(|item| {
             let entity = entity.clone();
             Button::new(SharedString::from(format!("settings-tab-{}", item.id())))
                 .label(item.label())
                 .ghost()
                 .small()
-                .selected(item == section)
+                .selected(item == section.parent().unwrap_or(section))
                 .cursor_pointer()
                 .on_click(move |_, _window, cx| {
                     entity.update(cx, |app, cx| app.set_settings_section(item, cx));
@@ -359,6 +527,7 @@ fn render_header(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let back_entity = entity.clone();
+    let parent_entity = entity.clone();
 
     div()
         .flex_shrink_0()
@@ -386,6 +555,18 @@ fn render_header(
                     }),
             )
         })
+        .children(section.parent().map(|parent| {
+            Button::new("settings-parent")
+                .icon(IconName::ChevronLeft)
+                .flex_shrink_0()
+                .ghost()
+                .small()
+                .tooltip(parent.label())
+                .cursor_pointer()
+                .on_click(move |_, _window, cx| {
+                    parent_entity.update(cx, |app, cx| app.set_settings_section(parent, cx));
+                })
+        }))
         .child(
             div()
                 .debug_selector(|| "settings-header-text".into())
@@ -431,13 +612,19 @@ fn render_header(
 }
 
 fn description_for(section: SettingsSection) -> Option<&'static str> {
-    match section {
-        SettingsSection::Appearance => {
-            Some(crate::tr!(PresetsWriteToTheSameThemeJsonYouCanEditByHand))
-        }
-        SettingsSection::Privacy => Some(crate::tr!(ThisDeviceSIdentityAndHowToStartOver)),
-        SettingsSection::Storage => Some(crate::tr!(WhatThisClientKeepsOnDisk)),
-        SettingsSection::Plugins => Some(match crate::platform::plugins::home() {
+    Some(match section {
+        SettingsSection::General => crate::tr!(AboutGeneral),
+        SettingsSection::Account => crate::tr!(AboutAccounts),
+        SettingsSection::Appearance => crate::tr!(AboutAppearance),
+        SettingsSection::Chats => crate::tr!(AboutChats),
+        SettingsSection::Notifications => crate::tr!(AboutNotifications),
+        SettingsSection::AudioVideo => crate::tr!(AboutVoiceVideo),
+        SettingsSection::Language => crate::tr!(AboutLanguage),
+        SettingsSection::Storage => crate::tr!(AboutStorage),
+        SettingsSection::Privacy => crate::tr!(AboutPrivacy),
+        SettingsSection::Updates => crate::tr!(AboutUpdates),
+        SettingsSection::Advanced => crate::tr!(AboutTroubleshooting),
+        SettingsSection::Plugins => match crate::platform::plugins::home() {
             crate::platform::PluginHome::Folder => {
                 crate::tr!(LoadedFromThePluginsFolderEachOneSaysWhatItMayDo)
             }
@@ -447,37 +634,31 @@ fn description_for(section: SettingsSection) -> Option<&'static str> {
             crate::platform::PluginHome::AnotherTab => {
                 crate::tr!(KeptInThisBrowserAndLoadedByTheTabHoldingThisAccount)
             }
-        }),
-        _ => None,
-    }
-}
-
-/// The line under each section's name in the side nav: what is inside it,
-/// so the right section is found by reading rather than by opening each.
-fn summary_for(section: SettingsSection) -> &'static str {
-    match section {
-        SettingsSection::Account => "Your accounts and chat history",
-        SettingsSection::Appearance => "Theme, wallpaper, text size, language",
-        SettingsSection::Notifications => "Alerts, sounds, start with Windows",
-        SettingsSection::AudioVideo => "Microphone, speakers, camera, ringtone",
-        SettingsSection::Privacy => "Encryption keys and this device",
-        SettingsSection::Storage => "Downloads, cache and disk use",
-        SettingsSection::Labs => "Ghost mode, focus, pins and experiments",
-        SettingsSection::Plugins => "Add-ons and what they may do",
-        SettingsSection::Advanced => "Diagnostics and keyboard shortcuts",
-    }
+        },
+        SettingsSection::Shortcuts
+        | SettingsSection::Labs
+        | SettingsSection::News
+        | SettingsSection::About => return None,
+    })
 }
 
 fn icon_for(section: SettingsSection) -> Icon {
     match section {
+        SettingsSection::General => Icon::new(ProductIcon::Sliders),
         SettingsSection::Account => Icon::new(IconName::CircleUser),
         SettingsSection::Appearance => Icon::new(IconName::Palette),
+        SettingsSection::Chats => Icon::new(ProductIcon::MessageSquare),
         SettingsSection::Notifications => Icon::new(IconName::Bell),
         SettingsSection::AudioVideo => Icon::new(ProductIcon::Volume),
-        SettingsSection::Privacy => Icon::new(ProductIcon::Shield),
+        SettingsSection::Language => Icon::new(ProductIcon::Globe),
         SettingsSection::Storage => Icon::new(IconName::HardDrive),
+        SettingsSection::Privacy => Icon::new(ProductIcon::Shield),
+        SettingsSection::Shortcuts => Icon::new(ProductIcon::Keyboard),
         SettingsSection::Labs => Icon::new(ProductIcon::Flask),
+        SettingsSection::Updates => Icon::new(ProductIcon::Refresh),
+        SettingsSection::News => Icon::new(ProductIcon::Sparkle),
+        SettingsSection::About => Icon::new(ProductIcon::Heart),
         SettingsSection::Plugins => Icon::new(IconName::LayoutDashboard),
-        SettingsSection::Advanced => Icon::new(IconName::Settings2),
+        SettingsSection::Advanced => Icon::new(ProductIcon::Bug),
     }
 }

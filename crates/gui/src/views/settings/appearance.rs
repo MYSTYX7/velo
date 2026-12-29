@@ -18,7 +18,7 @@ use crate::theme::metrics::Density;
 use crate::theme::quick_reactions;
 use crate::theme::{ActiveProductTheme as _, Metrics, Preset};
 
-use super::panes::{group, label};
+use super::panes::{group, label, stack};
 
 /// Which choice a preset card makes when clicked.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -34,21 +34,13 @@ static THEME_FILTER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::
 
 pub fn render(
     settings: &SettingsState,
-    reactions: Option<&QuickReactionEditor>,
     entity: Entity<WhatsAppApp>,
     metrics: Metrics,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let drawn =
         crate::app::settings::drawn_preset(&settings.draft, crate::theme::system_is_dark(cx));
-    div()
-        .w_full()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(metrics.space_xxl())
-        .max_w(metrics.reading_width())
-        .child(render_language(settings, entity.clone(), metrics, cx))
+    stack(metrics)
         .child(render_presets(settings, entity.clone(), metrics, cx))
         .when(
             crate::app::settings::shows_accents(&settings.draft, drawn),
@@ -69,21 +61,7 @@ pub fn render(
             metrics,
             cx,
         ))
-        .child(render_wallpapers(settings, entity.clone(), metrics, cx))
-        // Each control group gets the reading column. Translated descriptions
-        // must wrap within it instead of sizing a neighbouring flex column.
-        .child(render_density(settings, entity.clone(), metrics, cx))
-        .child(render_motion(settings, entity.clone(), metrics, cx))
-        .child(render_font_size(settings, entity.clone(), metrics, cx))
-        .child(render_message_scale(settings, entity.clone(), metrics, cx))
-        .child(render_quick_reactions(
-            &settings.draft.quick_reactions,
-            reactions,
-            entity.clone(),
-            metrics,
-            cx,
-        ))
-        .child(render_theme_file(settings, entity, metrics, cx))
+        .child(render_wallpapers(settings, entity, metrics, cx))
 }
 
 /// The presets, each showing what it actually looks like.
@@ -233,10 +211,14 @@ fn render_presets(
                 .map(|preset| {
                     let favourite = settings.draft.favourites.contains(&preset);
                     let app = entity.clone();
+                    // In the preview's own ink, over the preview.
+                    let star = hsla_of(preset.palette().foreground).opacity(if favourite {
+                        1.
+                    } else {
+                        0.45
+                    });
                     div()
-                        .flex()
-                        .flex_col()
-                        .gap(metrics.space_xxs())
+                        .relative()
                         .child(render_preset_card(
                             preset,
                             preset == active && !is_custom,
@@ -247,9 +229,21 @@ fn render_presets(
                         ))
                         .child(
                             Button::new(SharedString::from(format!("favourite-{}", preset.id())))
+                                .absolute()
+                                .top(metrics.space_lg())
+                                .right(metrics.space_lg())
                                 .small()
                                 .ghost()
-                                .label(if favourite {
+                                .cursor_pointer()
+                                .icon(
+                                    Icon::new(if favourite {
+                                        IconName::StarFill
+                                    } else {
+                                        IconName::Star
+                                    })
+                                    .text_color(star),
+                                )
+                                .tooltip(if favourite {
                                     crate::tr!(GalleryUnstar)
                                 } else {
                                     crate::tr!(GalleryStar)
@@ -361,7 +355,7 @@ fn render_accents(
     let system = drawn.system_accent.map(Accent::System);
     let ground = drawn.palette.background;
     group(
-        label("Accent colour", metrics, cx),
+        label(crate::tr!(AccentColour), metrics, cx),
         div().flex().flex_wrap().gap(metrics.space_lg()).children(
             system.into_iter().chain(Accent::ALL).map(|accent| {
                 let selected = Some(accent) == active;
@@ -460,7 +454,7 @@ fn render_wallpapers(
             .items_center()
             .justify_between()
             .gap(metrics.space_md())
-            .child(label("Chat wallpaper", metrics, cx))
+            .child(label(crate::tr!(ChatWallpaper), metrics, cx))
             .children(sizes),
         div()
             .flex()
@@ -702,7 +696,7 @@ fn render_custom_card(metrics: Metrics, cx: &App) -> impl IntoElement + use<> {
         )
 }
 
-fn render_message_scale(
+pub(super) fn render_message_scale(
     settings: &SettingsState,
     entity: Entity<WhatsAppApp>,
     metrics: Metrics,
@@ -986,7 +980,7 @@ fn render_window_material(
     ))
 }
 
-fn render_density(
+pub(super) fn render_density(
     settings: &SettingsState,
     entity: Entity<WhatsAppApp>,
     metrics: Metrics,
@@ -1027,7 +1021,7 @@ fn render_density(
 ///
 /// Windows' own "Animation effects" switch still wins: with it off, every
 /// animation ends the moment it starts whatever is chosen here.
-fn render_motion(
+pub(super) fn render_motion(
     settings: &SettingsState,
     entity: Entity<WhatsAppApp>,
     metrics: Metrics,
@@ -1079,7 +1073,7 @@ fn render_motion(
 ///
 /// Stepped rather than a free slider: the interesting range is small, and
 /// discrete steps are reachable from the keyboard where a drag is not.
-fn render_font_size(
+pub(super) fn render_font_size(
     settings: &SettingsState,
     entity: Entity<WhatsAppApp>,
     metrics: Metrics,
@@ -1172,7 +1166,7 @@ fn render_scale(size: f32, metrics: Metrics, cx: &App) -> impl IntoElement + use
 }
 
 /// Where the theme lives, and what it could not honour.
-fn render_theme_file(
+pub(super) fn render_theme_file(
     settings: &SettingsState,
     entity: Entity<WhatsAppApp>,
     metrics: Metrics,
@@ -1320,7 +1314,7 @@ fn render_theme_file(
     )
 }
 
-fn render_language(
+pub(super) fn render_language(
     settings: &SettingsState,
     entity: Entity<WhatsAppApp>,
     metrics: Metrics,
@@ -1347,9 +1341,7 @@ fn render_language(
                 div()
                     .text_size(metrics.text_small())
                     .text_color(cx.theme().muted_foreground)
-                    .child(crate::tr!(
-                        LanguageChangesApplyImmediatelySaveToKeepThisChoice
-                    )),
+                    .child(crate::tr!(LanguageHint)),
             ),
         metrics,
     )
