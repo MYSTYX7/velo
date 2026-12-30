@@ -37,6 +37,7 @@ Faster underneath. More refined everywhere. Velo goes straight from 1.8.1 to 2.0
 
 - One item that could not be saved no longer stops everything after it. It could leave Velo unable to save new messages, and then unable to send any, with "writer queue full". Velo now gives up that one item, keeps the rest and carries on. (#143, and perhaps #38)
 - While a large sync is running, your own messages have room of their own and still go out. (#143)
+- The connecting screen drew the whole window again on every refresh of the screen. It no longer does, and uses much less of the processor.
 - A tall photo stays inside the window when you open it.
 - Two lines of the log could hold a full chat address. They no longer do.
 - Velo Wrapped writes Hindi names properly. Letters lay on top of each other or came in the wrong order. Thanks again to @yugdabgar21, who made Wrapped.

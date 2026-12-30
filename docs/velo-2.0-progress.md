@@ -56,7 +56,7 @@ Velo and whatsapp-rust keep their tables in one file, and diesel keeps one ledge
 
 ## Performance
 
-See [benchmarks](benchmarks.md#velo-20-and-181-on-linux).
+Linux with software graphics only, 1.8.1 against 2.0: the same time to start, 71% less processor time on the connecting screen, 64% less with a chat open and nothing happening, and 22 to 24 MiB more memory in the window. Numbers and reasons are in [benchmarks](benchmarks.md#velo-20-and-181-on-linux). Windows needs a run on a real computer before anything is claimed for it.
 
 ## Platforms
 
@@ -76,6 +76,10 @@ See [benchmarks](benchmarks.md#velo-20-and-181-on-linux).
 - No picture is offered in "HD" for calls, because it has not been measured.
 - Going back from 2.0 to 1.8.1 has not been tested.
 - The Mac app has only an ad hoc signature, and Windows Setup has no certificate.
+
+## Builds
+
+Packages of bf51d38 on GitHub: [Windows](https://github.com/Ruchin-Audichya/velo/actions/runs/52687497243), [macOS](https://github.com/Ruchin-Audichya/velo/actions/runs/52687518210), [Linux](https://github.com/Ruchin-Audichya/velo/actions/runs/52687520812). They are for testing. A release is built again from its own commit.
 
 ## Before a release
 
