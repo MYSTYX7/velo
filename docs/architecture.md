@@ -191,12 +191,13 @@ a copy is what lets the version literal in the snippet drift past
 
 ## Theme
 
-Colours come from `cx.theme()`. The palette is registered once in `theme.rs`
-into gpui-component's `Theme` global, so our surfaces and the library's own
-controls resolve the same tokens. A literal colour in a component is invisible
-to theme switching and drifts the moment either side changes. The two
-exceptions are message bubbles (`theme::brand`, which encode authorship and
-have no semantic token) and text drawn on the QR code's white raster. The
+Colours come from `cx.theme()`. The palette is registered once in
+`crates/gui/src/theme/mod.rs` into gpui-component's `Theme` global, so our
+surfaces and the library's own controls resolve the same tokens. A literal
+colour in a component is invisible to theme switching and drifts the moment
+either side changes. The two exceptions are message bubbles (`theme::brand`,
+which encode authorship and have no semantic token) and text drawn on
+the QR code's white raster. The
 fullscreen viewer's ground *was* a third, and is not: `scrim`/`on_scrim` are
 its own pair of tokens, because the theme's inks are the wrong answer there —
 `background` is the deepest surface in a dark preset, which is near-black

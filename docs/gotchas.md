@@ -201,9 +201,10 @@ Non-obvious behaviour, and the reasoning behind it. Read the entry before changi
   fallback, by design — a second session on the same store is the thing the
   split exists to prevent. The reach goes both ways: closing the window ends
   the front end and leaves the daemon holding the account, so the tray's Open
-  has nobody to relay `ShowWindow` to and starts one instead (`daemon/window.rs`,
-  the mirror of `session::connect_or_start`, down to looking beside its own
-  binary first). Asking first and launching only what nobody answered is what
+  has nobody to relay `ShowWindow` to and starts one instead
+  (`crates/daemon/src/window/native.rs`, the mirror of
+  `session::connect_or_start`, down to looking beside its own binary first).
+  Asking first and launching only what nobody answered is what
   keeps it from opening a second window over a live one — and who *has* one
   is said in the hello (`has_window`), not counted off the signal channel:
   every client reads that channel, so a TUI or a notifier would otherwise
@@ -1761,11 +1762,12 @@ Non-obvious behaviour, and the reasoning behind it. Read the entry before changi
   Two rules keep it honest. A cursor is **opaque** — what a page is ordered by
   is the store's business, and a front end that parsed one would be a second
   implementation of that order — so `PageCursor` is a token the daemon writes
-  and reads, and `session/whatsapp.rs` is where it is spelled. And the daemon
-  **learns from what it serves**: a page of messages is folded into
-  `ReadTracker` and a page of chats into the hub *and* the tracker on the way
-  out, because a read is bounded by what this side has observed and a chat
-  past the attach window is otherwise in no snapshot — a window naming either
+  and reads, and the cursor handling in `crates/session/src/whatsapp/paging.rs`
+  is where it is spelled. And the daemon **learns from what it serves**: a page
+  of messages is folded into `ReadTracker` and a page of chats into the hub
+  *and* the tracker on the way out, because a read is bounded by what
+  this side has observed and a chat past the attach window is otherwise in no
+  snapshot — a window naming either
   would be refused for naming something the daemon has never heard of. A page
   is a frame like any other, so its media is externalized like any other
   (`externalize_messages`) and read back on the client's own IPC thread; the
