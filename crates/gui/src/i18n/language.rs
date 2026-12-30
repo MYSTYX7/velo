@@ -115,6 +115,7 @@ macro_rules! sentences {
 // To add a language, add its line here, by its English name, and its file.
 languages! {
     Hindi(hindi, "languages/hindi.rs"), "hi", "हिन्दी";
+    Bengali(bengali, "languages/bengali.rs"), "bn", "বাংলা";
 }
 
 impl Language {
