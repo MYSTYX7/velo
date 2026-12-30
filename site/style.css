@@ -150,8 +150,15 @@ details p { margin-bottom: 1.25rem; }
 .upi-id { user-select: all; overflow-wrap: anywhere; }
 .thanks { margin-top: 1.7rem; }
 .support .thanks p { margin-top: .7rem; font-size: 1rem; }
-.support > div:first-child .thanks-open { display: inline-flex; align-items: center; justify-content: center; gap: .7rem; min-height: 3.5rem; padding: .85rem 1.6rem; border-radius: 2rem; background: var(--brand); color: #062719; font-weight: 650; text-decoration: none; }
+.support > div:first-child :is(.thanks-open, .coffee-open) { display: inline-flex; align-items: center; justify-content: center; gap: .7rem; min-height: 3.5rem; padding: .85rem 1.6rem; border-radius: 2rem; background: var(--brand); color: #062719; font-weight: 650; text-decoration: none; }
 .support > div:first-child .thanks-open:hover { background: #47e28f; }
+.support > div:first-child .coffee-open { margin: 0 .5rem .7rem 0; background: #ffdd00; color: #0d0c22; }
+.support > div:first-child .coffee-open:hover { background: #ffe84d; }
+.coffee-open svg { width: 1.7rem; height: 1.7rem; }
+.support-contact { align-self: stretch; }
+.support-contact p { margin-inline: auto; }
+/* A phone can't scan its own screen, and has the button. */
+@media (max-width: 1000px) { .coffee-card { display: none; } }
 .support > div:first-child a { color: var(--link); text-decoration: underline; }
 footer { border-top: 1px solid var(--line); flex-wrap: wrap; justify-content: space-between; gap: 1.3rem; padding: 2rem 0 3rem; }
 footer div { flex-wrap: wrap; row-gap: .15rem; }
