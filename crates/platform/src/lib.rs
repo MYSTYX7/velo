@@ -29,6 +29,8 @@ use std::time::Duration;
 #[cfg_attr(not(target_family = "wasm"), path = "native.rs")]
 mod platform;
 
+#[cfg(not(target_family = "wasm"))]
+pub mod chimes;
 #[cfg(windows)]
 pub mod windows_desktop;
 

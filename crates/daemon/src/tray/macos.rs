@@ -1,7 +1,7 @@
 //! The tray icon on macOS, via `tray-icon` (NSStatusItem).
 //!
 //! The shape mirrors [`super::windows`]: the same Open/Hide/Quit menu, the
-//! same dot from [`super::dot`], the same words from [`TrayState`]. What
+//! picture from [`super::menu_bar`], the same words from [`TrayState`]. What
 //! differs is *where* it runs. AppKit pins a status item to the main thread
 //! — `tray-icon` refuses to build anywhere else — and its clicks and menus
 //! only dispatch while the main thread spins its runloop. So there is no
@@ -123,7 +123,7 @@ fn build(initial: &TrayState) -> Result<TrayIcon, String> {
         .with_menu_on_left_click(false)
         .with_tooltip(initial.single_line())
         .with_menu(Box::new(menu))
-        .with_icon(icon_for(initial))
+        .with_icon_templated(icon_for(initial))
         .build()
         .map_err(|e| format!("adding the tray icon: {e}"))
 }
@@ -131,7 +131,7 @@ fn build(initial: &TrayState) -> Result<TrayIcon, String> {
 /// Redraw for a new state. Failures are lines in the log, not errors: the
 /// next pump retries, and losing one repaint is not worth losing the icon.
 fn apply(tray: &TrayIcon, state: &TrayState) {
-    if let Err(e) = tray.set_icon(Some(icon_for(state))) {
+    if let Err(e) = tray.set_icon_templated(Some(icon_for(state))) {
         log::warn!("the tray icon could not be redrawn: {e}");
     }
     if let Err(e) = tray.set_tooltip(Some(state.single_line())) {
@@ -139,10 +139,10 @@ fn apply(tray: &TrayIcon, state: &TrayState) {
     }
 }
 
-/// The shared dot, in this platform's icon type.
+/// The menu bar picture, in this platform's icon type.
 fn icon_for(state: &TrayState) -> tray_icon::Icon {
-    use super::dot::{SIDE, colour_for, dot};
+    use super::menu_bar::{SIDE, picture};
 
-    tray_icon::Icon::from_rgba(dot(colour_for(state)), SIDE, SIDE)
+    tray_icon::Icon::from_rgba(picture(state), SIDE, SIDE)
         .expect("the tray icon's bytes match its dimensions")
 }

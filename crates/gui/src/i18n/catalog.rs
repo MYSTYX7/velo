@@ -876,15 +876,20 @@ catalog! {
     TranslationDraft => ("This translation is a draft and still needs a native speaker. If a sentence sounds wrong, you can correct it.", "Esta tradução é um rascunho e ainda precisa de um falante nativo. Se uma frase soar errada, você pode corrigi-la.");
     ImproveTranslation => ("Improve this translation", "Melhorar esta tradução");
     MessageSounds => ("Message sounds", "Sons de mensagem");
-    MessageSoundsHint => ("A soft chime for new messages. Groups have their own, lower one.", "Um toque suave para novas mensagens. Grupos têm um próprio, mais grave.");
+    MessageSoundsHint => ("A short chime for new messages.", "Um toque curto para novas mensagens.");
     SoundVolume => ("Volume", "Volume");
     VolumeQuiet => ("Quiet", "Baixo");
     VolumeSoft => ("Soft", "Suave");
     VolumeMedium => ("Medium", "Médio");
     VolumeClear => ("Clear", "Nítido");
     VolumeLoud => ("Loud", "Alto");
+    SoundVoice => ("Chime", "Toque");
+    VoiceSoft => ("Soft", "Suave");
+    VoiceGlass => ("Glass", "Vidro");
+    VoicePluck => ("Pluck", "Corda");
+    VoiceDrop => ("Drop", "Gota");
     SoundPreview => ("Preview", "Ouvir");
-    SoundPreviewHint => ("Hear each sound at the volume above.", "Ouça cada som no volume escolhido.");
+    SoundPreviewHint => ("Groups have their own, lower sound.", "Os grupos têm um som próprio, mais grave.");
     SoundOfMessage => ("Message", "Mensagem");
     SoundOfGroup => ("Group", "Grupo");
     SoundFailed => ("The sound could not be played. Check your sound output.", "Não foi possível tocar o som. Verifique a saída de áudio.");
@@ -1003,4 +1008,9 @@ catalog! {
     KeyMenuNextMessage => ("In that menu: the message above or below", "Nesse menu: a mensagem acima ou abaixo");
     SearchStickers => ("Search stickers", "Buscar figurinhas");
     SearchGifs => ("Search GIFs", "Buscar GIFs");
+    HelpImprove => ("Help improve Velo", "Ajudar a melhorar o Velo");
+    HelpImproveSwitch => ("Keep a problem report", "Manter um relatório de problemas");
+    HelpImproveHint => ("Counts problems like lost connections and messages that did not send. It never holds messages, names, numbers, files or recordings, and it stays on this computer.", "Conta problemas como conexões perdidas e mensagens não enviadas. Nunca contém mensagens, nomes, números, arquivos ou gravações, e fica neste computador.");
+    HelpImproveReport => ("This is the whole report. Velo never sends it; share it yourself if you want to.", "Este é o relatório completo. O Velo nunca o envia; compartilhe você mesmo, se quiser.");
+    HelpImproveBug => ("Report a bug", "Relatar um problema");
 }

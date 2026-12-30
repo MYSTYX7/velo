@@ -20,7 +20,7 @@ pub const SUPPORT: &str = "https://justathanks.com/roozinoddy";
 pub const REPOSITORY: &str = "https://github.com/Ruchin-Audichya/velo";
 const MAKER: &str = "https://github.com/Ruchin-Audichya";
 const DISCORD: &str = "https://discord.gg/BaYD2g4WCP";
-const BUG: &str = "https://github.com/Ruchin-Audichya/velo/issues/new?template=bug_report.yml";
+pub const BUG: &str = "https://github.com/Ruchin-Audichya/velo/issues/new?template=bug_report.yml";
 const FEATURE: &str =
     "https://github.com/Ruchin-Audichya/velo/issues/new?template=feature_request.yml";
 pub const TRANSLATE: &str =

@@ -25,14 +25,11 @@ const DESTINATIONS: [(&str, velo_ipc::TrayDestination); 3] = [
 ];
 pub use accounts::TrayHub;
 
-/// The dot the icon-less platforms paint. Shared rather than once per tray,
-/// so no two platforms can disagree about which state gets which colour.
-/// Present on Linux for its tests alone: nothing here draws it, and the
-/// module would otherwise be dead code outside Windows and macOS.
-#[cfg(any(test, target_os = "macos"))]
-mod dot;
 #[cfg(target_os = "linux")]
 mod linux;
+/// Present on Linux for its tests alone: nothing there draws it.
+#[cfg(any(test, target_os = "macos"))]
+mod menu_bar;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::deliver;
 #[cfg(windows)]

@@ -2466,6 +2466,13 @@ fn synthetic_desktop() {
                 let bytes = std::fs::read(path).expect("a picture to make a sticker of");
                 app.update(cx, |app, cx| app.open_sticker_maker(Arc::new(bytes), cx));
             }
+            if std::env::var_os("VELO_REVIEW_IMPROVE").is_some() {
+                use crate::improve::{Trouble, note, switch};
+                switch(true).unwrap();
+                note(Trouble::ConnectionLost);
+                note(Trouble::ConnectionLost);
+                note(Trouble::MessageNotSent);
+            }
             if let Ok(which) = std::env::var("VELO_REVIEW_TRANSCRIPT") {
                 app.update(cx, |app, cx| {
                     if let Some(chat) = app.find_chat_mut("fixture0@example.invalid") {

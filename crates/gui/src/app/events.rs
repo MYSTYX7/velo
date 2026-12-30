@@ -5,6 +5,7 @@
 //! user action.
 
 use super::*;
+use crate::improve::{self, Trouble};
 
 impl WhatsAppApp {
     /// Handle a single UI event
@@ -298,6 +299,7 @@ impl WhatsAppApp {
                 // WhatsApp disconnected, but the daemon connection carrying
                 // this event is still alive. Its supervisor owns recovery.
                 warn!("WhatsApp disconnected: {reason}");
+                improve::note(Trouble::ConnectionLost);
                 self.leave_connected_view(None, cx);
                 self.recovery.update(cx, |recovering, _| recovering.stop());
                 self.app_state = AppState::Offline;
@@ -307,6 +309,7 @@ impl WhatsAppApp {
                 cx.notify();
             }
             UiEvent::Error(msg) | UiEvent::SessionResyncRequired(msg) => {
+                improve::note(Trouble::ServiceLost);
                 self.connection_ended(velo_core::Fault::unreachable(msg), cx);
             }
             UiEvent::MessageReceived {
@@ -379,6 +382,7 @@ impl WhatsAppApp {
                 message_id,
                 reason,
             } => {
+                improve::note(Trouble::MessageNotSent);
                 self.upload_failed(&chat_jid, &message_id, cx);
                 warn!(
                     "Send failed for {} in {}: {}",
@@ -517,6 +521,7 @@ impl WhatsAppApp {
             // on, and a call that silently disappears is not.
             UiEvent::CallMediaFailed { call_id, reason } => {
                 warn!("Call {call_id} could not bring up media: {reason}");
+                improve::note(Trouble::CallFailed);
                 self.notify_user(
                     crate::tr!(call_failed, reason),
                     crate::app::notices::Tone::Problem,
@@ -530,6 +535,7 @@ impl WhatsAppApp {
             // failure above, nothing ends behind this.
             UiEvent::CallVideoUnavailable { call_id, reason } => {
                 warn!("Call {call_id} is continuing without video: {reason}");
+                improve::note(Trouble::CallLostVideo);
                 self.notify_user(
                     crate::tr!(camera_failed, reason),
                     crate::app::notices::Tone::Problem,
@@ -635,6 +641,7 @@ impl WhatsAppApp {
                     observe_str(&recipient_jid),
                     error
                 );
+                improve::note(Trouble::CallFailed);
             }
         }
     }

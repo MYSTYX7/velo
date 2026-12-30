@@ -1,5 +1,6 @@
 //! Windows startup and native notifications shared by the window and daemon.
 
+use crate::chimes::{self, Voice};
 use std::path::Path;
 use std::ptr::null_mut;
 use windows::Data::Xml::Dom::XmlDocument;
@@ -18,6 +19,7 @@ const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const STARTUP_NAME: &str = "Velo";
 const SOUND_NAME: &str = "MessageSound";
 const VOLUME_NAME: &str = "ChimeVolume";
+const VOICE_NAME: &str = "ChimeVoice";
 const DEFAULT_VOLUME: u32 = 80;
 /// Messages closer together than this share one chime.
 const BURST_WINDOW: std::time::Duration = std::time::Duration::from_millis(1500);
@@ -194,20 +196,26 @@ pub fn set_sound_enabled(enabled: bool) -> Result<(), String> {
 }
 
 /// Which sound to play. A group message is lower and falls, so the two can
-/// be told apart without looking. See `packaging/windows/make-chimes.py`.
+/// be told apart without looking. See [`crate::chimes`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Chime {
     Message,
     Group,
 }
 
-impl Chime {
-    fn wav(self) -> &'static [u8] {
-        match self {
-            Chime::Message => include_bytes!("../../../packaging/windows/soft-chime.wav"),
-            Chime::Group => include_bytes!("../../../packaging/windows/group-chime.wav"),
-        }
-    }
+/// Which voice the message sounds speak in.
+pub fn chime_voice() -> Voice {
+    CURRENT_USER
+        .open(PREFS)
+        .and_then(|key| key.get_string(VOICE_NAME))
+        .map_or_else(|_| Voice::default(), |id| Voice::from_id(&id))
+}
+
+pub fn set_chime_voice(voice: Voice) -> Result<(), String> {
+    CURRENT_USER
+        .create(PREFS)
+        .and_then(|key| key.set_string(VOICE_NAME, voice.id()))
+        .map_err(|error| error.to_string())
 }
 
 /// Chime volume, 0–100. 80 by default: the chime is mastered quiet already.
@@ -234,14 +242,14 @@ pub fn play_chime() -> bool {
 
 /// Play `chime` at `volume`, on a short-lived thread.
 ///
-/// PlaySound has no volume of its own, so the samples are scaled into an
-/// owned copy, and played synchronously on that thread so the copy outlives
+/// PlaySound has no volume of its own, so the sound is made at that volume,
+/// and played synchronously on that thread so the copy outlives
 /// the playback — an asynchronous play would read a buffer already freed.
 pub fn play(chime: Chime, volume: u32) -> bool {
     if volume == 0 {
         return true;
     }
-    let wav = scaled(chime.wav(), volume);
+    let wav = chimes::wav(chime_voice(), chime == Chime::Group, volume);
     std::thread::Builder::new()
         .name("chime".into())
         .spawn(move || {
@@ -255,35 +263,6 @@ pub fn play(chime: Chime, volume: u32) -> bool {
             };
         })
         .is_ok()
-}
-
-/// A copy of a 16-bit PCM WAV with its samples scaled to `volume` percent.
-///
-/// Walks the RIFF chunks for `data` rather than assuming the canonical
-/// 44-byte header, so a re-rendered file with extra chunks still plays.
-fn scaled(wav: &[u8], volume: u32) -> Vec<u8> {
-    let mut out = wav.to_vec();
-    if volume >= 100 {
-        return out;
-    }
-    let gain = volume as f32 / 100.0;
-    let mut at = 12;
-    while at + 8 <= out.len() {
-        let id = &out[at..at + 4];
-        let len = u32::from_le_bytes([out[at + 4], out[at + 5], out[at + 6], out[at + 7]]) as usize;
-        let body = at + 8;
-        if id == b"data" {
-            let end = (body + len).min(out.len());
-            let (samples, _) = out[body..end].as_chunks_mut::<2>();
-            for sample in samples {
-                let value = i16::from_le_bytes(*sample) as f32 * gain;
-                *sample = (value as i16).to_le_bytes();
-            }
-            break;
-        }
-        at = body + len + (len & 1);
-    }
-    out
 }
 
 /// Whether a chime may sound now, and if so, claim the slot.
@@ -631,36 +610,6 @@ mod tests {
             test.list.forget(&dir).unwrap();
             assert_eq!(test.list.command(), None);
             assert!(!test.is_listed_by_task_manager());
-        }
-    }
-
-    fn data_samples(wav: &[u8]) -> Vec<i16> {
-        let at = wav
-            .windows(4)
-            .position(|w| w == b"data")
-            .expect("data chunk")
-            + 8;
-        wav[at..]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|s| i16::from_le_bytes(*s))
-            .collect()
-    }
-
-    #[test]
-    fn volume_scales_samples_and_leaves_the_header_alone() {
-        for chime in [Chime::Message, Chime::Group] {
-            let full = chime.wav();
-            let half = scaled(full, 50);
-            assert_eq!(half.len(), full.len());
-            let header = full.windows(4).position(|w| w == b"data").unwrap() + 8;
-            assert_eq!(&half[..header], &full[..header], "header untouched");
-            let peak = |s: &[i16]| s.iter().map(|v| v.unsigned_abs()).max().unwrap();
-            let (full_peak, half_peak) = (peak(&data_samples(full)), peak(&data_samples(&half)));
-            assert!(full_peak > 1000, "the chime is not silent");
-            assert!(half_peak.abs_diff(full_peak / 2) <= 1);
-            assert_eq!(scaled(full, 100), full);
         }
     }
 

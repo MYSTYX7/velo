@@ -51,6 +51,7 @@ impl WhatsAppApp {
                                 cx,
                             );
                         }
+                        crate::improve::note(crate::improve::Trouble::UpdateFailed);
                         UpdateState::Failed(error)
                     }
                 };

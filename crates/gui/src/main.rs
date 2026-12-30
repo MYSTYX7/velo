@@ -21,6 +21,7 @@ mod assets;
 mod components;
 mod glide;
 mod i18n;
+mod improve;
 mod labs;
 mod motion;
 #[cfg(windows)]
@@ -59,6 +60,7 @@ fn main() {
     for line in renamed {
         log::info!("{line}");
     }
+    crate::improve::start();
     // Before anything reads it: the first read is what settles the default.
     crate::platform::clocks();
     // Before the session exists, so the ask cannot be missed: `shutdown` keeps

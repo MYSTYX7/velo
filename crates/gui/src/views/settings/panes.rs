@@ -7,8 +7,8 @@
 
 use crate::theme::liquid_glass::LiquidSurface as _;
 use gpui::{
-    AnyElement, App, Div, Entity, IntoElement, ParentElement, SharedString, Styled, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, Div, Entity, InteractiveElement as _, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -490,6 +490,45 @@ fn chime_volume_row(
         }))
 }
 
+/// The chimes to choose from. Choosing one plays it.
+fn chime_voice_row(
+    entity: Entity<WhatsAppApp>,
+    current: &'static str,
+    metrics: Metrics,
+) -> impl IntoElement + use<> {
+    use crate::platform::notifications;
+    div()
+        .flex()
+        .items_center()
+        .gap(metrics.space_sm())
+        .children(
+            [
+                ("soft", crate::tr!(VoiceSoft)),
+                ("glass", crate::tr!(VoiceGlass)),
+                ("pluck", crate::tr!(VoicePluck)),
+                ("drop", crate::tr!(VoiceDrop)),
+            ]
+            .map(|(id, name)| {
+                let entity = entity.clone();
+                Button::new(SharedString::from(format!("chime-voice-{id}")))
+                    .small()
+                    .map(|b| chosen(b, current == id))
+                    .label(name)
+                    .on_click(move |_, _, cx| {
+                        entity.update(cx, |app, cx| {
+                            match notifications::set_chime_voice(id) {
+                                Ok(()) => {
+                                    notifications::preview_chime(false);
+                                }
+                                Err(error) => app.report_desktop_setting_error(error, cx),
+                            }
+                            cx.notify();
+                        });
+                    })
+            }),
+        )
+}
+
 fn preview_chime_button(
     id: &'static str,
     label: &'static str,
@@ -612,6 +651,13 @@ fn notifications(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> Any
                 cx,
             ),
             setting_row(
+                crate::tr!(SoundVoice),
+                None,
+                chime_voice_row(entity.clone(), options.voice, metrics),
+                metrics,
+                cx,
+            ),
+            setting_row(
                 crate::tr!(SoundVolume),
                 None,
                 chime_volume_row(entity.clone(), options.volume, metrics),
@@ -685,6 +731,99 @@ fn notifications(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> Any
         .into_any_element()
 }
 
+/// The switch for the problem report and, while it is on, all there is in it.
+fn help_improve(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> AnyElement {
+    let switch = entity.clone();
+    let mut rows = vec![setting_row(
+        crate::tr!(HelpImproveSwitch),
+        Some(crate::tr!(HelpImproveHint)),
+        Switch::new("help-improve")
+            .checked(crate::improve::on())
+            .cursor_pointer()
+            .on_click(move |checked, _, cx| {
+                let result = crate::improve::switch(*checked);
+                switch.update(cx, |app, cx| {
+                    if let Err(error) = result {
+                        app.report_desktop_setting_error(error, cx);
+                    }
+                    cx.notify();
+                });
+            }),
+        metrics,
+        cx,
+    )];
+    if crate::improve::on() {
+        let report = crate::improve::report();
+        let copied = report.clone();
+        let saved = report.clone();
+        rows.push(
+            div()
+                .flex()
+                .flex_col()
+                .gap(metrics.space_lg())
+                .px(metrics.space_xl())
+                .py(metrics.space_lg())
+                .child(
+                    div()
+                        .text_size(metrics.text_small())
+                        .text_color(cx.theme().muted_foreground)
+                        .child(crate::tr!(HelpImproveReport)),
+                )
+                .child(
+                    div()
+                        .id("improve-report")
+                        .debug_selector(|| "improve-report".into())
+                        .max_h(metrics.scaled(220.))
+                        .overflow_y_scroll()
+                        .p(metrics.space_lg())
+                        .rounded(metrics.radius_md())
+                        .bg(cx.theme().background)
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_size(metrics.text_small())
+                        .child(SharedString::from(report)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(metrics.space_sm())
+                        .child(
+                            on_card(Button::new("improve-copy"), cx)
+                                .small()
+                                .label(crate::tr!(Copy))
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                        copied.clone(),
+                                    ));
+                                }),
+                        )
+                        .child(
+                            on_card(Button::new("improve-save"), cx)
+                                .small()
+                                .label(crate::tr!(SaveAs))
+                                .on_click(move |_, _, cx| {
+                                    let report = saved.clone();
+                                    entity.update(cx, |app, cx| app.save_report_as(report, cx));
+                                }),
+                        )
+                        .child(
+                            on_card(Button::new("improve-bug"), cx)
+                                .small()
+                                .label(crate::tr!(HelpImproveBug))
+                                .on_click(|_, _, cx| cx.open_url(super::about::BUG)),
+                        ),
+                )
+                .into_any_element(),
+        );
+    }
+    group(
+        label(crate::tr!(HelpImprove), metrics, cx),
+        setting_card(rows, metrics, cx),
+        metrics,
+    )
+    .into_any_element()
+}
+
 fn privacy(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> AnyElement {
     let previews = entity.clone();
     div()
@@ -724,6 +863,9 @@ fn privacy(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> AnyElemen
             ),
             metrics,
         ))
+        .children(
+            (!cfg!(target_family = "wasm")).then(|| help_improve(entity.clone(), metrics, cx)),
+        )
         .child(group(
             label(crate::tr!(StartOver), metrics, cx),
             div()

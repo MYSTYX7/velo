@@ -1152,17 +1152,16 @@ mod cancellation_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 mod clip_tests {
     use super::{resample_scaled, wav_mono_i16};
-
-    const MESSAGE: &[u8] = include_bytes!("../../../packaging/windows/soft-chime.wav");
-    const GROUP: &[u8] = include_bytes!("../../../packaging/windows/group-chime.wav");
+    use velo_platform::chimes::{Voice, wav};
 
     #[test]
     fn both_chimes_read_as_audible_48k_mono() {
-        for wav in [MESSAGE, GROUP] {
-            let (samples, rate) = wav_mono_i16(wav).expect("a 16-bit PCM chime");
+        for group in [false, true] {
+            let (samples, rate) =
+                wav_mono_i16(&wav(Voice::Soft, group, 100)).expect("a 16-bit PCM chime");
             assert_eq!(rate, 48_000);
             // Under a second, and not silence.
             assert!(samples.len() > 10_000 && samples.len() < 48_000);
@@ -1173,7 +1172,7 @@ mod clip_tests {
     #[test]
     fn anything_but_16_bit_pcm_is_refused() {
         assert!(wav_mono_i16(b"not a wav at all").is_none());
-        let mut eight_bit = MESSAGE.to_vec();
+        let mut eight_bit = wav(Voice::Soft, false, 100);
         // fmt chunk body starts at 20; bits-per-sample sits 14 bytes in.
         eight_bit[34] = 8;
         assert!(wav_mono_i16(&eight_bit).is_none());

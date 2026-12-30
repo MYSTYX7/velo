@@ -101,7 +101,17 @@ fn entries() -> Vec<(S, &'static str, &'static str)> {
             tr!(MessageSounds),
             "chime tone alert mute ringtone",
         ),
+        (
+            S::Privacy,
+            tr!(HelpImproveSwitch),
+            "diagnostics report problem crash telemetry",
+        ),
         (S::Notifications, tr!(SoundVolume), "loud quiet chime"),
+        (
+            S::Notifications,
+            tr!(SoundVoice),
+            "sound tone soft glass pluck drop",
+        ),
         (
             S::Notifications,
             tr!(TestNotification),

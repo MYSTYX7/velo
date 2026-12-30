@@ -5,7 +5,7 @@
 //! the wrong shape for it. It opens over the conversation view and Escape
 //! closes it.
 
-use gpui::{App, Context, WeakEntity, Window};
+use gpui::{App, AppContext as _, Context, WeakEntity, Window};
 
 use velo_core::LogLevel;
 
@@ -794,6 +794,28 @@ impl Settings {
 }
 
 impl WhatsAppApp {
+    /// Ask where to put the problem report and write it there.
+    pub(crate) fn save_report_as(&mut self, report: String, cx: &mut Context<Self>) {
+        let Some(folder) = crate::platform::download::save_as_directory() else {
+            return;
+        };
+        let chosen = cx.prompt_for_new_path(&folder, Some("velo-report.txt"));
+        cx.spawn(async move |entity, cx| {
+            let Ok(Ok(Some(target))) = chosen.await else {
+                return;
+            };
+            let written = cx
+                .background_spawn(async move { std::fs::write(target, report) })
+                .await;
+            if let Err(error) = written {
+                let _ = entity.update(cx, |app, cx| {
+                    app.report_desktop_setting_error(error.to_string(), cx);
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn report_desktop_setting_error(&mut self, error: String, cx: &mut Context<Self>) {
         self.notify_user(error, super::notices::Tone::Problem, cx);
     }
