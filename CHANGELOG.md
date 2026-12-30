@@ -9,6 +9,7 @@ Faster underneath. More refined everywhere. Velo goes straight from 1.8.1 to 2.0
 
 ### New
 
+- Snow, from 5 December to 5 January. It falls behind your messages for twenty seconds when you open Velo, settles on the message box, and on Windows it falls on the taskbar too. Click the snowflake at the top for more, or switch it off in Settings → Appearance. It stays away during calls, in full screen apps, in battery saver and with reduced motion.
 - Settings are a place of their own, with pages, a search that finds every switch, and a list of the keyboard shortcuts. (#157)
 - Velo speaks ten languages: English, Portuguese, Hindi, and now Arabic, French, Italian, Spanish, German, Japanese and Chinese. It follows your computer's language, or you choose one. In Arabic the whole window reads from the right. The new languages are drafts: the main screens are translated, rarer texts are still in English, and each one needs a native speaker. (#152, #126)
 - Read a voice message as text. It is written out on your computer with the voice typing model, and nothing is sent away. You ask for it, message by message.

@@ -2,6 +2,13 @@
 //! What is not here yet is shown in English.
 
 translation! {
+    Winter => "冬";
+    WinterSnow => "雪を降らせる";
+    WinterSnowHint => "12月5日から1月5日まで。Veloを開いたときと上の雪の結晶をクリックしたときに、メッセージの後ろで少しの間雪が降ります。";
+    WinterTaskbar => "タスクバーにも雪を降らせる";
+    WinterTaskbarHint => "雪の上からそのままクリックできます。全画面のアプリ、通話中、バッテリー節約機能の使用中は降りません。";
+    LetItSnow => "雪を降らせる";
+    HappyNewYear => "あけましておめでとうございます";
     Accounts => "アカウント";
     AllAccounts => "すべてのアカウント";
     AddAccount => "アカウントを追加";

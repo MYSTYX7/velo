@@ -189,6 +189,13 @@ fn entries() -> Vec<(S, &'static str, &'static str)> {
             (S::Updates, tr!(UpdateDownloads), "automatic automatically"),
         ]);
     }
+    if crate::winter::season() {
+        entries.push((
+            S::Appearance,
+            tr!(WinterSnow),
+            "snow holiday christmas new year taskbar festive flakes",
+        ));
+    }
     entries
 }
 

@@ -4,7 +4,7 @@ Everything below the 2.0 part: Windows 11 Home build 26300, Core i5-11300H (8 lo
 
 ## Velo 2.0 and 1.8.1 on Linux
 
-30 December 2026. A cloud machine with 4 processors and 16 GB, Linux x86_64, no graphics card: the picture is drawn by the processor (Mesa lavapipe) at 2280 × 1408. Release builds, 1.8.1 against commit bf51d38 of 2.0. Four pairs, each with a new empty profile, the order turned around every time. Medians, with the lowest and highest in brackets. **These numbers compare the two versions with each other. They are not what a computer with a graphics card uses, and nothing here was measured on Windows or macOS.**
+30 December 2026. A cloud machine with 4 processors and 16 GB, Linux x86_64, no graphics card: the picture is drawn by the processor (Mesa lavapipe) at 2280 × 1408. Release builds, 1.8.1 against commit bf51d38 of 2.0. Four pairs, each with a new empty profile, the order turned around every time. Medians, with the lowest and highest in brackets. **These numbers compare the two versions with each other. They are not what a computer with a graphics card uses. The Windows ones are further down.**
 
 | | 1.8.1 | 2.0 |
 | --- | ---: | ---: |
@@ -46,6 +46,25 @@ Single operations, three runs of `cargo test --release -p velo-gui --all-feature
 | Hindi, Latin and emoji × 40 | 10.3 KB | 1.9 ms (3.2) | 14.3 ms |
 
 A screen at 60 Hz leaves 16.7 ms for everything. Resizing is far below that. Typing in one paragraph of 10 KB is close to it. [@agustux measured](https://github.com/Ruchin-Audichya/velo/issues/118) that typing Hindi without a Hindi font costs several times as much.
+
+## Velo 2.0 and 1.8.1 on Windows
+
+30 December 2026. The computer named at the top, 1920 × 1080 at 125%. The window alone, with made-up chats and hidden, built by `.github/workflows/review-build.yml` before the winter snow was added. 1.8.1 and 2.0 took turns. Medians, with the lowest and highest in brackets.
+
+| | 1.8.1 | 2.0 |
+|---|---|---|
+| **A group chat, 5 runs each** | | |
+| Reserved memory (private), MB | 93.4 (93.2–96.8) | 78.9 (78.9–79.0) |
+| In RAM (working set), MB | 95.4 (95.1–109.0) | 104.1 (103.8–104.2) |
+| Processor time over 30 s, ms | 250 (203–1484) | 172 (172–234) |
+| Until the window exists, ms | 193 (186–603) | 130 (121–149) |
+| **Photos, 3 runs each** | | |
+| Reserved memory (private), MB | 95.4 (95.3–95.4) | 79.4 (79.4–79.5) |
+| In RAM (working set), MB | 93.3 (93.1–93.6) | 100.8 (100.7–100.8) |
+| Processor time over 30 s, ms | 250 (219–250) | 172 (156–188) |
+| Until the window exists, ms | 185 (176–206) | 120 (119–122) |
+
+The highest 1.8.1 group figures come from its first start ever on that computer. The background service, scrolling, animation and a real account are not in these numbers, and a window that exists has not drawn its first picture yet.
 
 ## Velo 1.8 and WhatsApp Desktop
 

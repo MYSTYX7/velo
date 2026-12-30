@@ -2,6 +2,13 @@
 //! What is not here yet is shown in English.
 
 translation! {
+    Winter => "Winter";
+    WinterSnow => "Schneien lassen";
+    WinterSnowHint => "Vom 5. Dezember bis 5. Januar. Beim Öffnen von Velo und nach einem Klick auf die Schneeflocke oben schneit es kurz hinter deinen Nachrichten.";
+    WinterTaskbar => "Auch Schnee auf der Taskleiste";
+    WinterTaskbarHint => "Klicks gehen einfach hindurch. Bei Vollbild-Apps, Anrufen und im Energiesparmodus schneit es nicht.";
+    LetItSnow => "Schneien lassen";
+    HappyNewYear => "Frohes neues Jahr";
     Accounts => "Konten";
     AllAccounts => "Alle Konten";
     AddAccount => "Konto hinzufügen";

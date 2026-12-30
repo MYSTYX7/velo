@@ -81,6 +81,7 @@ The background service must be running and connected at the chosen time.
 - English, हिन्दी and Português. `1.5.0` `1.5.2` Drafts of العربية, Français, Italiano, Español, Deutsch, 日本語 and 简体中文. `2.0`
 - The window reads from the right in Arabic. `2.0`
 - Settings with pages and a search that finds every switch. `2.0`
+- Snow in the window and on the Windows taskbar from 5 December to 5 January, with a switch for each. `2.0`
 - Four message chimes, with a volume. `2.0`
 
 ## Velo Labs

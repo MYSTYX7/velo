@@ -1,7 +1,8 @@
 # The window with made-up chats, as a release build for Windows: the test
 # program that docs/measure-window.ps1 runs. It has no account, starts no
 # background service and connects to nothing, so it can be looked at and
-# measured beside an installed Velo.
+# measured beside an installed Velo. With VELO_REVIEW_SNOW set it also snows,
+# on the taskbar too.
 #
 # Runs when asked, and when this file changes. The programs are the run's
 # artifacts, for testing only.

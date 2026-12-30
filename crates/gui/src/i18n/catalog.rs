@@ -207,6 +207,13 @@ catalog! {
     Draft => ("Draft:", "Rascunho:");
     Previous => ("Previous", "Anterior");
     Next => ("Next", "Próximo");
+    Winter => ("Winter", "Inverno");
+    WinterSnow => ("Let it snow", "Deixar nevar");
+    WinterSnowHint => ("From 5 December to 5 January. Snow falls behind your messages for a moment when you open Velo, and when you click the snowflake at the top.", "De 5 de dezembro a 5 de janeiro. A neve cai atrás das mensagens por um momento quando você abre o Velo e quando clica no floco de neve no topo.");
+    WinterTaskbar => ("Snow on the taskbar too", "Neve também na barra de tarefas");
+    WinterTaskbarHint => ("You can click right through it. It stays away from full screen apps, calls and battery saver.", "Os cliques passam por ela. Não aparece em apps em tela cheia, chamadas ou economia de bateria.");
+    LetItSnow => ("Let it snow", "Deixar nevar");
+    HappyNewYear => ("Happy New Year", "Feliz Ano Novo");
     GraphicsMotion => ("Graphics & Motion", "Gráficos e movimento");
     ReduceTransparency => ("Reduce transparency", "Reduzir transparência");
     WindowMaterialTitle => ("Window transparency", "Transparência da janela");

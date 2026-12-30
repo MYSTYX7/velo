@@ -2,6 +2,13 @@
 //! What is not here yet is shown in English.
 
 translation! {
+    Winter => "الشتاء";
+    WinterSnow => "دع الثلج يتساقط";
+    WinterSnowHint => "من 5 ديسمبر إلى 5 يناير. يتساقط الثلج لحظات خلف رسائلك عند فتح Velo وعند النقر على ندفة الثلج في الأعلى.";
+    WinterTaskbar => "ثلج على شريط المهام أيضًا";
+    WinterTaskbarHint => "تمر نقراتك من خلاله. ولا يظهر مع تطبيقات ملء الشاشة والمكالمات وتوفير البطارية.";
+    LetItSnow => "دع الثلج يتساقط";
+    HappyNewYear => "سنة جديدة سعيدة";
     Accounts => "الحسابات";
     AllAccounts => "كل الحسابات";
     AddAccount => "إضافة حساب";

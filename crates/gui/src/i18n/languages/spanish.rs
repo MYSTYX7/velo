@@ -2,6 +2,13 @@
 //! What is not here yet is shown in English.
 
 translation! {
+    Winter => "Invierno";
+    WinterSnow => "Que nieve";
+    WinterSnowHint => "Del 5 de diciembre al 5 de enero. La nieve cae un momento detrás de tus mensajes al abrir Velo y al hacer clic en el copo de arriba.";
+    WinterTaskbar => "Nieve también en la barra de tareas";
+    WinterTaskbarHint => "Los clics la atraviesan. No aparece con aplicaciones a pantalla completa, llamadas ni ahorro de batería.";
+    LetItSnow => "Que nieve";
+    HappyNewYear => "Feliz Año Nuevo";
     Accounts => "Cuentas";
     AllAccounts => "Todas las cuentas";
     AddAccount => "Añadir cuenta";

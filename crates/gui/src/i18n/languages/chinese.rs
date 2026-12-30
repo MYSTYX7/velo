@@ -2,6 +2,13 @@
 //! What is not here yet is shown in English.
 
 translation! {
+    Winter => "冬天";
+    WinterSnow => "下雪";
+    WinterSnowHint => "12月5日至1月5日。打开 Velo 或点击顶部的雪花时，消息后面会下一会儿雪。";
+    WinterTaskbar => "任务栏上也下雪";
+    WinterTaskbarHint => "点击会直接穿过雪花。全屏应用、通话和节电模式时不会下雪。";
+    LetItSnow => "下雪";
+    HappyNewYear => "新年快乐";
     Accounts => "账号";
     AllAccounts => "所有账号";
     AddAccount => "添加账号";
