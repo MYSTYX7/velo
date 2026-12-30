@@ -338,7 +338,7 @@ impl WhatsAppApp {
                 "released {} bytes of media across {} rows of {}",
                 released.bytes,
                 released.rows.len(),
-                chat.jid
+                wacore_binary::jid::observe_str(&chat.jid)
             );
             // A successful payload evicted when leaving a conversation may
             // be restored through the daemon's cache-first download path on
