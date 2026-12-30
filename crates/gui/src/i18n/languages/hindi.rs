@@ -978,6 +978,7 @@ translation! {
     AnsweredElsewhere => "दूसरे डिवाइस पर उठाया गया";
     EarlierWord => "पहले के";
     FetchCallHistory => "फ़ोन से कॉल का इतिहास लाएँ";
+    SavingIsBehind => "Velo अभी दूसरे संदेश सेव कर रहा है, इसलिए यह नहीं भेजा गया। थोड़ी देर में फिर कोशिश करें।";
     MissedVoiceCall => "छूटा हुआ वॉइस कॉल";
     MissedVideoCall => "छूटा हुआ वीडियो कॉल";
     MissedCalls => "छूटे हुए";

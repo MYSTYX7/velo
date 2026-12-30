@@ -1620,6 +1620,8 @@ mod tests {
 
     pub(super) struct ComposerHarness {
         input: Entity<InputAreaView>,
+        /// The width of the box in place of the window's.
+        width: Option<gpui::Pixels>,
     }
 
     pub(super) struct ComposerFixture {
@@ -1633,7 +1635,7 @@ mod tests {
     impl ComposerHarness {
         fn new(window: &mut Window, cx: &mut gpui::Context<Self>) -> Self {
             let input = cx.new(|cx| InputAreaView::new(window, cx));
-            Self { input }
+            Self { input, width: None }
         }
     }
 
@@ -1643,7 +1645,11 @@ mod tests {
             _window: &mut Window,
             _cx: &mut gpui::Context<Self>,
         ) -> impl IntoElement {
-            div().size_full().child(self.input.clone())
+            let frame = div().h_full().child(self.input.clone());
+            match self.width {
+                Some(width) => frame.w(width),
+                None => frame.w_full(),
+            }
         }
     }
 
@@ -1710,6 +1716,76 @@ mod tests {
         }
     }
 
+    /// #118: what a long draft costs while the window is made narrower and
+    /// wider, and right after a letter is typed into it. Run it in release:
+    /// `cargo test --release -p velo-gui -- --ignored --nocapture draft_resize_cost`
+    #[test]
+    #[ignore = "a measurement, not an assertion"]
+    fn draft_resize_cost() {
+        const HINDI: &str = "आज की बैठक शाम पाँच बजे है। कृपया फ़ाइल पढ़ें और अपने सुझाव लिखें। कल फिर मिलेंगे!";
+        const MIXED: &str = "आज की बैठक शाम पाँच बजे है। 👩🏽‍💻 कृपया Project Velo की फ़ाइल पढ़ें और अपने सुझाव लिखें। कल फिर मिलेंगे! 🇮🇳";
+        const LATIN: &str = "The meeting is at five this evening. Please read the Project Velo file and write down your suggestions. See you!";
+        const LATIN_EMOJI: &str = "The meeting is at five this evening. 👩🏽‍💻 Please read the Project Velo file and write your suggestions. See you! 🇮🇳";
+        for (name, sample) in [
+            ("latin", LATIN),
+            ("latin and emoji", LATIN_EMOJI),
+            ("hindi", HINDI),
+            ("hindi, latin, emoji", MIXED),
+        ] {
+            for copies in [1usize, 40] {
+                let ComposerFixture {
+                    mut cx,
+                    window,
+                    input,
+                    ..
+                } = setup();
+                let draft = vec![sample; copies].join(" ");
+                cx.update_window(*window, |_, window, cx| {
+                    input.update(cx, |view, cx| view.swap_text(&draft, window, cx));
+                })
+                .unwrap();
+                let mut draw = |width: f32| {
+                    window
+                        .update(&mut cx, |harness, _, cx| {
+                            harness.width = Some(px(width));
+                            cx.notify();
+                        })
+                        .unwrap();
+                    let started = std::time::Instant::now();
+                    cx.update_window(*window, |_, window, cx| window.draw(cx).clear(cx))
+                        .unwrap();
+                    started.elapsed().as_secs_f64() * 1000.
+                };
+                // Warmed up, then ten times narrower and wider, 8 px a step.
+                draw(640.);
+                let steps = (0..10)
+                    .flat_map(|_| (0..20).chain((0..20).rev()))
+                    .map(|step| 640. - step as f32 * 8.);
+                let mut times: Vec<f64> = steps.map(&mut draw).collect();
+                times.sort_by(f64::total_cmp);
+                let mut typed: Vec<f64> = (0..20)
+                    .map(|_| {
+                        let started = std::time::Instant::now();
+                        cx.update_window(*window, |_, window, cx| {
+                            window.dispatch_keystroke(Keystroke::parse("a").unwrap(), cx);
+                            window.draw(cx).clear(cx);
+                        })
+                        .unwrap();
+                        started.elapsed().as_secs_f64() * 1000.
+                    })
+                    .collect();
+                typed.sort_by(f64::total_cmp);
+                println!(
+                    "{name}, {copies} copies, {} bytes: a resize step {:.2} ms median, {:.2} ms p95; a letter {:.2} ms median",
+                    draft.len(),
+                    times[times.len() / 2],
+                    times[times.len() * 95 / 100],
+                    typed[typed.len() / 2],
+                );
+            }
+        }
+    }
+
     fn paste_shortcut() -> Keystroke {
         Keystroke::parse(if cfg!(target_os = "macos") {
             "cmd-v"
@@ -1743,7 +1819,7 @@ mod tests {
         let window = cx.open_window(size(px(640.), px(120.)), |window, cx| {
             let input = cx.new(|cx| InputAreaView::new(window, cx));
             input_entity = Some(input.clone());
-            ComposerHarness { input }
+            ComposerHarness { input, width: None }
         });
         let input = input_entity.expect("composer input should be created");
         let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);

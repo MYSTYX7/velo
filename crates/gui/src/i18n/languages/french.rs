@@ -794,6 +794,7 @@ translation! {
     AnsweredElsewhere => "répondu sur un autre appareil";
     EarlierWord => "Plus anciens";
     FetchCallHistory => "Récupérer l’historique des appels depuis votre téléphone";
+    SavingIsBehind => "Velo enregistre encore d’autres messages, celui-ci n’a donc pas été envoyé. Réessayez dans un instant.";
     MissedVoiceCall => "Appel vocal manqué";
     MissedVideoCall => "Appel vidéo manqué";
     MissedCalls => "Manqués";

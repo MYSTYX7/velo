@@ -1160,6 +1160,7 @@ catalog! {
     AnsweredElsewhere => ("answered on another device", "atendida em outro aparelho");
     EarlierWord => ("Earlier", "Anteriores");
     FetchCallHistory => ("Fetch call history from your phone", "Buscar o histórico de chamadas no celular");
+    SavingIsBehind => ("Velo is still saving other messages, so this one was not sent. Try again in a moment.", "O Velo ainda está salvando outras mensagens, então esta não foi enviada. Tente de novo em instantes.");
     MissedVoiceCall => ("Missed voice call", "Chamada de voz perdida");
     MissedVideoCall => ("Missed video call", "Chamada de vídeo perdida");
     MissedCalls => ("Missed", "Perdidas");

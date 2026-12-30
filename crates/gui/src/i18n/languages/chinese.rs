@@ -794,6 +794,7 @@ translation! {
     AnsweredElsewhere => "已在其他设备接听";
     EarlierWord => "更早";
     FetchCallHistory => "从手机获取通话记录";
+    SavingIsBehind => "Velo 仍在保存其他消息，因此这条未发送。请稍后重试。";
     MissedVoiceCall => "未接语音通话";
     MissedVideoCall => "未接视频通话";
     MissedCalls => "未接";

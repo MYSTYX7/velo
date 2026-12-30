@@ -794,6 +794,7 @@ translation! {
     AnsweredElsewhere => "別のデバイスで応答";
     EarlierWord => "以前";
     FetchCallHistory => "電話から通話履歴を取得";
+    SavingIsBehind => "ほかのメッセージを保存中のため、このメッセージは送信されませんでした。少し待ってからもう一度お試しください。";
     MissedVoiceCall => "音声通話の不在着信";
     MissedVideoCall => "ビデオ通話の不在着信";
     MissedCalls => "不在着信";

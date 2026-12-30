@@ -397,6 +397,12 @@ impl WhatsAppApp {
                     self.invalidate_chat_cache();
                     cx.notify();
                 }
+                // The store's own words say nothing to the person who typed.
+                let reason = if reason.contains("writer queue full") {
+                    crate::tr!(SavingIsBehind).to_owned()
+                } else {
+                    reason
+                };
                 self.notify_user(reason, notices::Tone::Problem, cx);
             }
             UiEvent::ChatPresence {
@@ -642,6 +648,9 @@ impl WhatsAppApp {
                     error
                 );
                 improve::note(Trouble::CallFailed);
+                // The call screen closes by itself. Without a word it looks
+                // as if the button had done nothing.
+                self.notify_user(crate::tr!(call_failed, error), notices::Tone::Problem, cx);
             }
         }
     }

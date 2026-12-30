@@ -794,6 +794,7 @@ translation! {
     AnsweredElsewhere => "أُجيب عليها من جهاز آخر";
     EarlierWord => "الأقدم";
     FetchCallHistory => "جلب سجل المكالمات من هاتفك";
+    SavingIsBehind => "لا يزال Velo يحفظ رسائل أخرى، لذلك لم تُرسل هذه الرسالة. حاول مجددًا بعد لحظات.";
     MissedVoiceCall => "مكالمة صوتية فائتة";
     MissedVideoCall => "مكالمة فيديو فائتة";
     MissedCalls => "الفائتة";
