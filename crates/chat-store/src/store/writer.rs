@@ -9,10 +9,12 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use diesel::prelude::*;
 use log::warn;
 use tokio::sync::{broadcast, mpsc};
+use wacore::time::Instant;
 use wacore_binary::{Jid, JidExt as _};
 use waproto::whatsapp as wa;
 use whatsapp_rust_sqlite_storage::{CommitBarrierError, SharedSqlite};
@@ -81,15 +83,29 @@ pub(super) async fn writer_loop(
             // lock or transient storage error that has cleared would
             // otherwise leave incoming messages uncommitted until something
             // happened to flush, so the writer retries on its own, backing
-            // off, a bounded number of times.
-            None if paused && !pending.is_empty() && recovery.attempts < Recovery::MAX => {
-                match velo_platform::with_timeout(rx.recv(), recovery.delay()).await {
+            // off. The time to try is fixed when the wait begins: counting
+            // it again after every arrival would let a busy account keep the
+            // writer paused for good.
+            None if paused && !pending.is_empty() => {
+                match velo_platform::with_timeout(rx.recv(), recovery.left(pending.len())).await {
                     Some(Some(queued)) => queued,
                     Some(None) => break,
                     None => {
-                        recovery.attempts += 1;
-                        match drain_pending(&db, device_id, &mut pending, &changes, &deferred).await
-                        {
+                        recovery.tried();
+                        let result = if recovery.salvages(pending.len()) {
+                            salvage(
+                                &db,
+                                device_id,
+                                &mut pending,
+                                &changes,
+                                &deferred,
+                                &mut pending_error,
+                            )
+                            .await
+                        } else {
+                            drain_pending(&db, device_id, &mut pending, &changes, &deferred).await
+                        };
+                        match result {
                             Ok(()) => {
                                 log::info!(
                                     "chat-store: writer recovered after {} retries",
@@ -98,7 +114,7 @@ pub(super) async fn writer_loop(
                                 paused = false;
                                 recovery = Recovery::default();
                             }
-                            Err(error) if recovery.attempts >= Recovery::MAX => log::error!(
+                            Err(error) if recovery.attempts == Recovery::REPORT => log::error!(
                                 "chat-store: writes still failing after {} automatic retries; \
                                  the store needs attention: {error}",
                                 recovery.attempts
@@ -241,17 +257,136 @@ pub(super) async fn writer_loop(
 #[derive(Default)]
 struct Recovery {
     attempts: u32,
+    due: Option<Instant>,
 }
 
 impl Recovery {
-    /// About eight minutes of retries in all before the writer stops trying
-    /// on its own and waits for an explicit flush.
-    const MAX: u32 = 12;
+    /// About eight minutes in, the log says that the store needs attention.
+    const REPORT: u32 = 12;
+
+    /// Whole retries before the held writes are taken one by one.
+    const WHOLE: u32 = 3;
+
+    /// Held writes that no longer wait their turn. Past this many, the queue
+    /// is on its way to refusing what the person writes.
+    const CROWDED: usize = super::WRITE_QUEUE_CAPACITY / 4;
 
     /// 1 s, doubling, capped at a minute.
-    fn delay(&self) -> std::time::Duration {
-        std::time::Duration::from_secs((1u64 << self.attempts.min(6)).min(60))
+    fn delay(&self) -> Duration {
+        Duration::from_secs((1u64 << self.attempts.min(6)).min(60))
     }
+
+    /// What is left of the wait before the next retry.
+    fn left(&mut self, held: usize) -> Duration {
+        let now = Instant::now();
+        let due = *self.due.get_or_insert(now + self.delay());
+        if held >= Self::CROWDED && self.attempts < Self::WHOLE {
+            return Duration::ZERO;
+        }
+        due.saturating_duration_since(now)
+    }
+
+    fn tried(&mut self) {
+        self.attempts += 1;
+        self.due = None;
+    }
+
+    /// Whether to stop waiting for all of it to work at once.
+    fn salvages(&self, held: usize) -> bool {
+        self.attempts > Self::WHOLE || held >= Self::CROWDED
+    }
+}
+
+/// Whether the error is about the write itself and not about the file it goes
+/// to. A lock, a full disk or a damaged file fails every write, and none of
+/// them may be given up for it.
+fn is_about_the_write(error: &str) -> bool {
+    const ABOUT_THE_FILE: &[&str] = &[
+        "locked",
+        "busy",
+        "disk i/o",
+        "disk is full",
+        "readonly",
+        "malformed",
+        "not a database",
+        "unable to open",
+        "out of memory",
+        "interrupted",
+        "no such",
+        "transaction or database task",
+    ];
+    let error = error.to_ascii_lowercase();
+    !ABOUT_THE_FILE.iter().any(|words| error.contains(words))
+}
+
+/// Save every held write that can be saved, and give up those that cannot.
+///
+/// One write the database refuses used to hold back everything behind it: new
+/// messages stopped being saved, the queue filled, and from then on nothing
+/// could be sent either (#143, and probably #38). Losing that one write is
+/// the smaller harm. It is still reported by the next barrier and in the log.
+async fn salvage(
+    db: &SharedSqlite,
+    device_id: i32,
+    pending: &mut VecDeque<QueuedWrite>,
+    changes: &broadcast::Sender<StoreChange>,
+    deferred: &Arc<std::sync::Mutex<DeferredAcks>>,
+    pending_error: &mut Option<String>,
+) -> std::result::Result<(), String> {
+    /// Refusals in a row, with nothing saved, that mean the trouble is wider.
+    const NOTHING_WORKS: usize = 4;
+    let mut saved = false;
+    let mut refused: Vec<(QueuedWrite, String)> = Vec::new();
+    // Halves of a failing batch, first half on top, so order is kept.
+    let mut parts: Vec<Vec<QueuedWrite>> = Vec::new();
+    let outcome = loop {
+        let part = match parts.pop() {
+            Some(part) => part,
+            None if pending.is_empty() => break Ok(()),
+            None => pending.drain(..pending.len().min(BATCH_MAX)).collect(),
+        };
+        let batch = Arc::new(part);
+        let Err((error, committed)) = attempt_batch(db, device_id, &batch, changes, deferred).await
+        else {
+            saved = true;
+            continue;
+        };
+        if committed {
+            break Err(error);
+        }
+        let mut part =
+            Arc::try_unwrap(batch).unwrap_or_else(|_| unreachable!("completed writer batch"));
+        if !is_about_the_write(&error) {
+            parts.push(part);
+            break Err(error);
+        }
+        if part.len() > 1 {
+            let second = part.split_off(part.len() / 2);
+            parts.push(second);
+            parts.push(part);
+            continue;
+        }
+        refused.extend(part.pop().map(|write| (write, error.clone())));
+        if !saved && refused.len() >= NOTHING_WORKS {
+            break Err(error);
+        }
+    };
+    for part in parts {
+        for queued in part.into_iter().rev() {
+            pending.push_front(queued);
+        }
+    }
+    if outcome.is_err() && !saved {
+        for (queued, _) in refused.into_iter().rev() {
+            pending.push_front(queued);
+        }
+        return outcome;
+    }
+    for (_, error) in refused {
+        log::error!("chat-store: gave up one write so the rest could be saved: {error}");
+        pending_error.get_or_insert(error);
+    }
+    outcome
 }
 
 async fn drain_pending(
@@ -402,26 +537,21 @@ async fn attempt_batch(
                     warn!("chat-store: {error}");
                     return Err((error, false));
                 }
-                velo_platform::sleep(std::time::Duration::from_millis(25 << attempt)).await;
+                velo_platform::sleep(Duration::from_millis(25 << attempt)).await;
             }
         }
     }
     unreachable!("bounded attempts return an outcome")
 }
 
+/// For the log and for errors: never whose chat it was.
 fn write_description(message: &WriterMsg) -> String {
     match message {
-        WriterMsg::Outgoing { chat, msg_id, .. } => format!("outgoing {msg_id:?} in {chat}"),
-        WriterMsg::Edit {
-            chat, target_id, ..
-        } => format!("edit {target_id:?} in {chat}"),
-        WriterMsg::Revoke {
-            chat, target_id, ..
-        } => format!("revoke {target_id:?} in {chat}"),
-        WriterMsg::Reaction {
-            chat, target_id, ..
-        } => format!("reaction {target_id:?} in {chat}"),
-        WriterMsg::SendFailed { chat, msg_id } => format!("send failure {msg_id:?} in {chat}"),
+        WriterMsg::Outgoing { msg_id, .. } => format!("outgoing {msg_id:?}"),
+        WriterMsg::Edit { target_id, .. } => format!("edit {target_id:?}"),
+        WriterMsg::Revoke { target_id, .. } => format!("revoke {target_id:?}"),
+        WriterMsg::Reaction { target_id, .. } => format!("reaction {target_id:?}"),
+        WriterMsg::SendFailed { msg_id, .. } => format!("send failure {msg_id:?}"),
         WriterMsg::Event(event) | WriterMsg::InboundDurability { event, .. } => {
             if let Some(batch) = event.as_messages() {
                 format!(

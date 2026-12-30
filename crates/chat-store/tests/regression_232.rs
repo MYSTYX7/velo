@@ -890,3 +890,55 @@ async fn unpublished_writer_failure_survives_suspended_inbound_and_repair() {
     }
     store.close().await.unwrap();
 }
+
+/// #143: one write the database refuses held back everything after it, until
+/// the queue was full and nothing could be sent.
+#[tokio::test]
+async fn one_refused_write_does_not_stop_the_ones_after_it() {
+    let (db, store) = test_store().await;
+    poison(&db).await;
+    let send = |id: String| {
+        store.record_outgoing(
+            &jid(PEER),
+            id,
+            &wa::Message::text("synthetic"),
+            ts(1_700_000_000),
+        )
+    };
+    send("POISON".into()).unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    // Traffic that never pauses for as long as the writer waits. It used to
+    // start the wait again each time.
+    let mut sent = 0;
+    let mut landed = false;
+    for _ in 0..600 {
+        send(format!("AFTER-{sent}")).expect("the queue has room");
+        sent += 1;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        if store
+            .message(&jid(PEER), "AFTER-0")
+            .await
+            .unwrap()
+            .is_some()
+        {
+            landed = true;
+            break;
+        }
+    }
+    assert!(landed, "one refused write kept {sent} others waiting");
+    let error = store.flush().await.expect_err("the loss is reported once");
+    assert!(error.to_string().contains("POISON"), "{error}");
+    store.flush().await.unwrap();
+    for index in 0..sent {
+        let id = format!("AFTER-{index}");
+        assert!(
+            store
+                .message(&jid(PEER), id.as_str())
+                .await
+                .unwrap()
+                .is_some(),
+            "{id}"
+        );
+    }
+    store.close().await.unwrap();
+}
