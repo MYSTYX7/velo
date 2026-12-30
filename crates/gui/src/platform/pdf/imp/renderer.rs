@@ -126,13 +126,13 @@ pub(super) async fn load(
         use smol::io::AsyncWriteExt as _;
         let file = smol::fs::File::open(path)
             .await
-            .map_err(|_| "File unavailable. Save the document again.")?;
+            .map_err(|_| crate::tr!(PdfFileGone))?;
         let meta = file.metadata().await.map_err(|_| ERROR)?;
         if !meta.is_file() || meta.len() > MAX_BYTES {
-            return Err("Preview supports local PDFs up to 128 MB.");
+            return Err(crate::tr!(PdfTooLarge));
         }
         if query.len() > 512 {
-            return Err("Use a shorter search term.");
+            return Err(crate::tr!(PdfSearchTooLong));
         }
         #[cfg(windows)]
         let mut cmd = std::process::Command::new(std::env::current_exe().map_err(|_| ERROR)?);
@@ -178,7 +178,7 @@ pub(super) async fn load(
     };
     smol::future::or(work, async {
         smol::Timer::after(Duration::from_secs(15)).await;
-        Err("Preview timed out. Try a lower zoom or open externally.")
+        Err(crate::tr!(PdfTimedOut))
     })
     .await
 }

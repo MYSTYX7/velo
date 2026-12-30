@@ -32,17 +32,23 @@ macro_rules! languages {
             pub const ALL: &'static [Self] = &[Self::English, $(Self::$language,)* Self::Portuguese];
 
             pub fn parse(code: &str) -> Self {
-                match code
+                Self::known(code).unwrap_or_default()
+            }
+
+            /// The language of a tag such as `pt-BR`, when Velo has it.
+            pub fn known(code: &str) -> Option<Self> {
+                Some(match code
                     .split(['-', '_'])
                     .next()
                     .unwrap_or("")
                     .to_ascii_lowercase()
                     .as_str()
                 {
+                    "en" => Self::English,
                     "pt" => Self::Portuguese,
                     $($code => Self::$language,)*
-                    _ => Self::English,
-                }
+                    _ => return None,
+                })
             }
 
             pub const fn code(self) -> &'static str {
@@ -115,9 +121,33 @@ macro_rules! sentences {
 // To add a language, add its line here, by its English name, and its file.
 languages! {
     Hindi(hindi, "languages/hindi.rs"), "hi", "हिन्दी";
+    Arabic(arabic, "languages/arabic.rs"), "ar", "العربية";
+    French(french, "languages/french.rs"), "fr", "Français";
+    Italian(italian, "languages/italian.rs"), "it", "Italiano";
+    Spanish(spanish, "languages/spanish.rs"), "es", "Español";
+    German(german, "languages/german.rs"), "de", "Deutsch";
+    Japanese(japanese, "languages/japanese.rs"), "ja", "日本語";
+    Chinese(chinese, "languages/chinese.rs"), "zh", "简体中文";
 }
 
 impl Language {
+    /// The first of the computer's languages that Velo has, else English.
+    pub fn of_system() -> Self {
+        #[cfg(test)]
+        {
+            Self::English
+        }
+        #[cfg(not(test))]
+        sys_locale::get_locales()
+            .find_map(|tag| Self::known(&tag))
+            .unwrap_or_default()
+    }
+
+    /// Whether the window is laid out from right to left in this language.
+    pub fn right_to_left(self) -> bool {
+        matches!(self.code(), "ar" | "fa" | "he" | "ur")
+    }
+
     pub fn current() -> Self {
         #[cfg(test)]
         {
@@ -259,7 +289,7 @@ mod tests {
     #[test]
     fn language_tags_have_a_deterministic_english_fallback() {
         assert_eq!(Language::default(), Language::English);
-        for tag in ["", "en", "EN-us", "fr", "unsupported"] {
+        for tag in ["", "en", "EN-us", "nl", "unsupported"] {
             assert_eq!(Language::parse(tag), Language::English, "{tag}");
         }
         for tag in ["pt", "pt-BR", "pt-PT", "PT_br"] {
@@ -305,6 +335,6 @@ mod tests {
         assert_eq!(Language::Portuguese.files(0), "0 arquivos");
         assert_eq!(Language::Hindi.to_chat(name), format!("{name} को"));
         // Not translated yet, so in English.
-        assert_eq!(Language::Hindi.on_call_with("Ana"), "On call with Ana");
+        assert_eq!(Language::Hindi.wants_to("Ana"), "Wants to: Ana");
     }
 }

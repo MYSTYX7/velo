@@ -143,7 +143,7 @@ pub fn album_part(message: &wa::Message) -> Option<AlbumPart> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use buffa::MessageField;
+    use waproto::protobuf::MessageField;
 
     fn place() -> wa::Message {
         let mut place = wa::message::LocationMessage::default();

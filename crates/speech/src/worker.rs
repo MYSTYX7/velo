@@ -32,6 +32,10 @@ pub(crate) const ANY_LANGUAGE: &str = "auto";
 /// whole recording at once.
 const LOOKAHEAD: i32 = 13;
 
+/// How much is worked on before the words so far are said, five seconds. A
+/// microphone never has that much waiting; a recorded note arrives whole.
+const AT_ONCE: usize = 16_000 * 5;
+
 /// A block larger than this is not a block. Half a minute of sound.
 const MAX_BLOCK: u32 = 16_000 * 30;
 
@@ -97,12 +101,16 @@ fn listen(voice: &Path, language: Option<&str>) -> Result<Option<String>, transc
         };
         let mut samples = Vec::new();
         let mut finished = false;
-        for block in std::iter::once(first).chain(blocks.try_iter()) {
+        let mut next = Some(first);
+        while let Some(block) = next {
             match block {
                 Block::Samples(more) => samples.extend(more),
                 Block::End => finished = true,
                 Block::Gone => return Ok(None),
             }
+            next = (samples.len() < AT_ONCE)
+                .then(|| blocks.try_recv().ok())
+                .flatten();
         }
         if !samples.is_empty() && stream.feed(&samples)?.result_changed {
             let text = stream.text().display();

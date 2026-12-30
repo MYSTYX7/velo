@@ -200,6 +200,12 @@ pub fn dialog_title(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
+/// A quiet button on a dialog's card. An outline alone is drawn in the card's
+/// own colour there and cannot be seen.
+pub fn quiet_choice(button: Button, cx: &App) -> Button {
+    button.outline().bg(cx.theme().background)
+}
+
 /// The row of buttons that ends a dialog.
 pub fn dialog_actions(cx: &App) -> Div {
     let metrics = cx.product().metrics;
@@ -237,6 +243,29 @@ pub fn icon_button(
         .w(frame)
         .h(frame)
         .rounded_full()
+}
+
+/// A turning mark for work with no end in sight.
+///
+/// The library's own asks for a new frame on every refresh of the screen, and
+/// each one draws the whole window again. The mark has eight spokes, so eight
+/// steps a turn show all there is to see.
+pub fn spinner(id: impl Into<gpui::ElementId>, colour: Hsla, cx: &App) -> gpui::AnyElement {
+    use gpui::{Animation, AnimationExt as _, IntoElement as _, Transformation, percentage};
+    let icon = Icon::new(gpui_component::IconName::Loader)
+        .size(cx.product().metrics.icon_small())
+        .text_color(colour);
+    if cx.reduce_motion() || !crate::motion::continuous(crate::motion::level()) {
+        return icon.into_any_element();
+    }
+    icon.with_animation(
+        id,
+        Animation::new(std::time::Duration::from_millis(800))
+            .repeat_synced()
+            .with_steps(8),
+        |icon, t| icon.transform(Transformation::rotate(percentage(t))),
+    )
+    .into_any_element()
 }
 
 /// No byte counter for this phase yet. The fixed arc signifies activity,

@@ -111,9 +111,15 @@ pub use waveform::{WAVEFORM_SAMPLES, generate_waveform};
 #[cfg(not(target_family = "wasm"))]
 pub use call_device::open_call_audio;
 #[cfg(not(target_family = "wasm"))]
-pub use player::{AudioPlayer, PreparedAudio, PreparedTrack};
+pub use player::{AudioPlayer, PreparedAudio, PreparedTrack, speech_samples};
 #[cfg(not(target_family = "wasm"))]
 pub use recorder::{AudioRecorder, Tap};
 
 #[cfg(target_family = "wasm")]
 pub use web::{AudioPlayer, AudioRecorder, PreparedAudio, PreparedTrack, open_call_audio};
+
+/// The speech engine does not run in a page, so there is nobody to hear it.
+#[cfg(target_family = "wasm")]
+pub fn speech_samples(_: Vec<u8>) -> Result<Vec<i16>, PlayerError> {
+    Err(PlayerError::DecodeError(String::new()))
+}

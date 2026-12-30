@@ -11,7 +11,7 @@ use gpui_component::ActiveTheme as _;
 use gpui_component::Disableable as _;
 use gpui_component::FocusTrapElement as _;
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::InputState;
 use gpui_component::switch::Switch;
 
 /// WhatsApp allows twelve options.
@@ -51,7 +51,8 @@ impl WhatsAppApp {
         if !self.can_send() {
             return;
         }
-        let question = cx.new(|cx| InputState::new(window, cx).placeholder("Ask a question"));
+        let question =
+            cx.new(|cx| InputState::new(window, cx).placeholder(crate::tr!(AskQuestion)));
         let options = (0..2)
             .map(|index| self.poll_option_input(index, window, cx))
             .collect();
@@ -71,8 +72,8 @@ impl WhatsAppApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(format!("Option {}", index + 1)));
+        let input = cx
+            .new(|cx| InputState::new(window, cx).placeholder(crate::tr!(poll_option, index + 1)));
         // A new empty row appears as soon as the last one is written in, the
         // way the phone app grows the list.
         cx.subscribe_in(
@@ -138,7 +139,7 @@ impl WhatsAppApp {
         };
         client.send_poll(&jid, question, options, multiple);
         self.poll_composer = None;
-        self.notify_user("Poll sent.", notices::Tone::Info, cx);
+        self.notify_user(crate::tr!(PollSent), notices::Tone::Info, cx);
         cx.notify();
     }
 }
@@ -173,26 +174,26 @@ pub(super) fn render_poll_composer(
                                 .size(metrics.scaled(22.))
                                 .text_color(cx.theme().yellow),
                         )
-                        .child(parts::dialog_title("Create poll", cx)),
+                        .child(parts::dialog_title(crate::tr!(CreatePoll), cx)),
                 )
                 .child(
                     div()
                         .text_size(metrics.text_small())
                         .text_color(muted)
-                        .child("Question"),
+                        .child(crate::tr!(QuestionWord)),
                 )
-                .child(Input::new(&composer.question).w_full())
+                .child(crate::components::text_field(&composer.question).w_full())
                 .child(
                     div()
                         .text_size(metrics.text_small())
                         .text_color(muted)
-                        .child("Options"),
+                        .child(crate::tr!(OptionsWord)),
                 )
                 .children(
                     composer
                         .options
                         .iter()
-                        .map(|option| Input::new(option).w_full()),
+                        .map(|option| crate::components::text_field(option).w_full()),
                 )
                 .child(
                     div()
@@ -203,7 +204,7 @@ pub(super) fn render_poll_composer(
                         .child(
                             div()
                                 .text_size(metrics.text_body())
-                                .child("Allow multiple answers"),
+                                .child(crate::tr!(AllowMultipleAnswers)),
                         )
                         .child(
                             Switch::new("poll-multiple")

@@ -477,8 +477,8 @@ pub fn is_control_only(msg: &wa::Message) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use buffa::MessageField;
     use wacore::proto_helpers::MessageBuilderExt;
+    use waproto::protobuf::MessageField;
 
     fn key_for(id: &str) -> MessageField<wa::MessageKey> {
         MessageField::some({

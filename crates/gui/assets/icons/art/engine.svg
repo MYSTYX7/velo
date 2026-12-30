@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 150" fill="none" stroke="black" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M76.8 59.3A46 46 0 0 1 163.2 59.3" stroke-width="2" stroke-opacity="0.55"/>
+  <path d="M163.2 90.7A46 46 0 0 1 76.8 90.7" stroke-width="2" stroke-opacity="0.55"/>
+  <path d="M68.0 105.0A60 60 0 0 1 109.6 15.9" stroke-width="2" stroke-opacity="0.28"/>
+  <path d="M172.0 45.0A60 60 0 0 1 130.4 134.1" stroke-width="2" stroke-opacity="0.28"/>
+  <circle cx="163.2" cy="59.3" r="3.4" fill="black" fill-opacity="1" stroke="none"/>
+  <circle cx="76.8" cy="90.7" r="3.4" fill="black" fill-opacity="1" stroke="none"/>
+  <circle cx="109.6" cy="15.9" r="2.6" fill="black" fill-opacity="0.6" stroke="none"/>
+  <circle cx="130.4" cy="134.1" r="2.6" fill="black" fill-opacity="0.6" stroke="none"/>
+  <path d="M14 52H44" stroke-width="2.4" stroke-opacity="0.2"/>
+  <path d="M4 75H38" stroke-width="2.4" stroke-opacity="0.42"/>
+  <path d="M18 98H46" stroke-width="2.4" stroke-opacity="0.2"/>
+  <path d="M196 52H226" stroke-width="2.4" stroke-opacity="0.2"/>
+  <path d="M202 75H236" stroke-width="2.4" stroke-opacity="0.42"/>
+  <path d="M194 98H222" stroke-width="2.4" stroke-opacity="0.2"/>
+  <mask id="v"><rect width="240" height="150" fill="white" stroke="none"/><path d="M107 62.5L120 86L133.5 61" stroke="black" stroke-width="8.4"/></mask>
+  <path mask="url(#v)" fill="black" stroke="none" d="M120 43.4C137.4 43.4 151.6 57.6 151.6 75C151.6 92.4 137.4 106.6 120 106.6C114.6 106.6 109.4 105.2 104.9 102.8L91 106.4L94.6 93.6C90.7 88.4 88.4 82 88.4 75C88.4 57.6 102.6 43.4 120 43.4Z"/>
+</svg>

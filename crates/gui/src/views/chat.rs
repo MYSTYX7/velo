@@ -78,7 +78,7 @@ pub fn render_connected_view(
             Button::new("shared-files-toggle")
                 .ghost()
                 .icon(ProductIcon::FileText)
-                .tooltip("Shared files")
+                .tooltip(crate::tr!(KeySharedFiles))
                 .on_click(move |_, _, cx| {
                     entity.update(cx, |app, cx| {
                         app.shared_files_open = !app.shared_files_open;
@@ -489,8 +489,13 @@ pub fn render_connected_view(
                                     drag_entity.update(cx, |app, cx| {
                                         let layout = app.responsive_layout(window, cx);
                                         if !layout.is_mobile() {
-                                            let width =
-                                                event.event.position.x - layout.rail_width();
+                                            let from_edge = if gpui::right_to_left() {
+                                                window.viewport_size().width
+                                                    - event.event.position.x
+                                            } else {
+                                                event.event.position.x
+                                            };
+                                            let width = from_edge - layout.rail_width();
                                             let wanted = Some(layout.dragged_sidebar_rem(width));
                                             if app.sidebar_preference_rem != wanted {
                                                 app.sidebar_preference_rem = wanted;
@@ -901,7 +906,7 @@ fn render_chat_area(
             // is also the one that does not clip what it centres: an empty
             // state is short, but not shorter than a pane on a handheld.
             None => el.child(crate::motion::fade_in(
-                div().size_full().child(
+                div().relative().size_full().child(
                     super::centered_view("empty-conversation", metrics.space_xxxl())
                         .surface(if liquid_glass::active(cx) {
                             cx.theme().background.opacity(0.85)
@@ -910,8 +915,7 @@ fn render_chat_area(
                         })
                         .child(
                             EmptyState::new(crate::tr!(PickAConversation))
-                                .icon(ProductIcon::VeloMark)
-                                .brand()
+                                .artwork(crate::components::Artwork::Engine)
                                 .description(crate::tr!(
                                     ChooseAChatOnTheLeftOrSearchForOneByNameOrMessage
                                 ))
@@ -926,7 +930,9 @@ fn render_chat_area(
                                 .shortcut("↑ ↓", crate::tr!(MoveBetweenChats)),
                         )
                         .child(render_start_actions(metrics)),
-                ),
+                )
+                .child(crate::winter::layer("snow-start", cx))
+                .child(crate::winter::drift("snow-drift", cx)),
                 "empty-conversation-in",
             )),
             Some(chat) => {
@@ -1004,7 +1010,7 @@ fn render_chat_area(
                                                 .ghost()
                                                 .w_full()
                                                 .icon(Icon::new(ProductIcon::Pin))
-                                                .label(format!("Pinned · {preview}"))
+                                                .label(crate::tr!(pinned_line, preview))
                                                 .on_click(move |_, _, cx| {
                                                     entity.update(cx, |app, cx| {
                                                         app.reveal_pinned_message(&jid, &id, cx)
@@ -1030,6 +1036,7 @@ fn render_chat_area(
                         .flex_col()
                         .when_some(message_cache.as_ref(), |el, cache| {
                             el.child(render_chat_backdrop(cache.items.is_empty() && !awaiting, cx))
+                                .child(crate::winter::layer("snow-chat", cx))
                         })
                         .children(message_cache.map(|cache| {
                             // Keep row state scoped to this chat, but paint the cached
@@ -1177,7 +1184,13 @@ fn render_chat_area(
                                                     .mx(metrics.space_md())
                                                     .mb(metrics.space_sm())
                                                     .mt(-box_overlap)
+                                                    .relative()
                                                     .child(input)
+                                                    .child(crate::winter::cap(
+                                                        "snow-box",
+                                                        metrics.composer_radius(),
+                                                        cx,
+                                                    ))
                                                     .into_any_element()
                                             } else {
                                                 input.into_any_element()

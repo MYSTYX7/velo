@@ -3,7 +3,7 @@
 use crate::theme::liquid_glass::LiquidSurface as _;
 use gpui::{prelude::*, *};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
 
 use crate::app::WhatsAppApp;
@@ -52,9 +52,8 @@ impl FilesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search by chat, caption or file name")
-        });
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(crate::tr!(SearchMediaHub)));
         cx.subscribe(&search, |view, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 view.visible = 100;
@@ -149,7 +148,7 @@ impl FilesView {
                                 .chat_named(&found.chat_jid)
                                 .map(|chat| chat.name.clone())
                                 .filter(|name| !name.trim().is_empty())
-                                .unwrap_or_else(|| "A chat".into()),
+                                .unwrap_or_else(|| crate::tr!(AChat).into()),
                             found,
                         })
                         .collect()
@@ -275,7 +274,7 @@ impl Render for FilesView {
                     .child(
                         div()
                             .text_size(metrics.text_secondary())
-                            .child(format!("{count} downloaded files")),
+                            .child(crate::tr!(downloaded_files, count)),
                     ),
             )
             .when(size > 0, |card| {
@@ -372,7 +371,7 @@ impl Render for FilesView {
                     .child(
                         Button::new(SharedString::from(format!("open-{key}")))
                             .icon(IconName::ExternalLink)
-                            .tooltip("Open")
+                            .tooltip(crate::tr!(Open))
                             .ghost()
                             .small()
                             .on_click(move |_, _, cx| {
@@ -382,7 +381,7 @@ impl Render for FilesView {
                     .child(
                         Button::new(SharedString::from(format!("reveal-{key}")))
                             .icon(IconName::FolderOpen)
-                            .tooltip("Show in folder")
+                            .tooltip(crate::tr!(RevealInFolder))
                             .ghost()
                             .small()
                             .on_click(move |_, _, cx| {
@@ -411,7 +410,7 @@ impl Render for FilesView {
                     let when = chrono::Local
                         .timestamp_millis_opt(found.timestamp_ms)
                         .single()
-                        .map(|time| time.format("%-d %b %Y").to_string())
+                        .map(|time| crate::utils::day_month_year(time.date_naive()))
                         .unwrap_or_default();
                     let mut detail = format!("{} · {when}", item.chat_name);
                     if let Some(size) = found.size {
@@ -468,9 +467,9 @@ impl Render for FilesView {
         };
         let searching = !self.search.read(cx).value().trim().is_empty();
         let shared_heading = if searching {
-            "In your chats"
+            crate::tr!(InYourChats)
         } else {
-            "Recently shared in your chats"
+            crate::tr!(RecentlyShared)
         };
         let section = |label: String| {
             div()
@@ -485,7 +484,7 @@ impl Render for FilesView {
         };
         let mut list: Vec<AnyElement> = Vec::new();
         if !rows.is_empty() {
-            list.push(section("Saved files".into()));
+            list.push(section(crate::tr!(SavedFiles).into()));
             list.extend(rows.into_iter().map(IntoElement::into_any_element));
         }
         if !shared_rows.is_empty() {
@@ -493,43 +492,140 @@ impl Render for FilesView {
             list.extend(shared_rows);
         }
         if !transfers.is_empty() {
-            transfers.insert(0, section(format!("Transfers · {}", transfers.len())));
+            transfers.insert(0, section(crate::tr!(transfers_count, transfers.len())));
             transfers.append(&mut list);
             list = transfers;
         }
         let nothing = list.is_empty();
 
-        div().size_full().flex().flex_col().gap(metrics.space_md()).px(metrics.space_xl()).pb(metrics.space_lg())
-            .glass_page(cx.theme().background,cx).text_color(cx.theme().foreground)
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(metrics.space_md())
+            .px(metrics.space_xl())
+            .pb(metrics.space_lg())
+            .glass_page(cx.theme().background, cx)
+            .text_color(cx.theme().foreground)
             // The rail is the way back, as on every other screen.
-            .child(div().h(metrics.sidebar_header_height()).flex_shrink_0().flex().items_center().justify_between()
-                .child(self.mode_tabs(cx))
-                .child(div().flex().gap(metrics.space_xs())
-                    .child(Button::new("files-folder").icon(IconName::FolderOpen).tooltip("Open the downloads folder").ghost().small()
-                        .on_click(|_, _, cx| { if let Ok(path) = files::downloads() { cx.open_with_system(&path); } }))
-                    .child(Button::new("files-refresh").icon(IconName::Redo).tooltip("Refresh").ghost().small().disabled(self.loading)
-                        .on_click(cx.listener(|view, _, _, cx| view.refresh(cx))))))
-            .child(Input::new(&self.search))
-            .child(div().flex().flex_wrap().gap(metrics.space_sm())
-                .children(Category::ALL.into_iter().map(|category| {
+            .child(
+                div()
+                    .h(metrics.sidebar_header_height())
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(self.mode_tabs(cx))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(metrics.space_xs())
+                            .child(
+                                Button::new("files-folder")
+                                    .icon(IconName::FolderOpen)
+                                    .tooltip(crate::tr!(OpenDownloadsFolder))
+                                    .ghost()
+                                    .small()
+                                    .on_click(|_, _, cx| {
+                                        if let Ok(path) = files::downloads() {
+                                            cx.open_with_system(&path);
+                                        }
+                                    }),
+                            )
+                            .child(
+                                Button::new("files-refresh")
+                                    .icon(IconName::Redo)
+                                    .tooltip(crate::tr!(GroupRefresh))
+                                    .ghost()
+                                    .small()
+                                    .disabled(self.loading)
+                                    .on_click(cx.listener(|view, _, _, cx| view.refresh(cx))),
+                            ),
+                    ),
+            )
+            .child(crate::components::text_field(&self.search))
+            .child(div().flex().flex_wrap().gap(metrics.space_sm()).children(
+                Category::ALL.into_iter().map(|category| {
                     let selected = self.category == category;
-                    Button::new(category.label()).label(category.label()).small().rounded(metrics.radius_xl())
-                        .when(selected, |b| b.primary()).when(!selected, |b| b.ghost())
-                        .on_click(cx.listener(move |view, _, _, cx| { view.category = category; view.visible = 100; view.page=0; cx.notify(); }))
-                })))
-            .child(div().flex().items_center().justify_between()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("Activity"))
-                .child(Button::new("files-sort").label(["Newest first", "Name A–Z", "Largest first"][self.sort]).ghost()
-                    .on_click(cx.listener(|view, _, _, cx| { view.sort = (view.sort + 1) % 3; cx.notify(); }))))
-            .children(self.error.clone().map(|error| div().text_color(cx.theme().danger).child(error)))
-            .when(self.loading, |view| view.child("Loading downloads…"))
-            .when(nothing && !self.loading && self.error.is_none(), |view| view.child(
-                div().px(metrics.space_lg()).text_color(cx.theme().muted_foreground).child(
-                    "No files match. Every document shared in your chats can be found here by any part of its name.")))
-            .child(div().id("files-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(metrics.space_xs()).child(summary)
-                .children(list)
-                .when(count > self.visible, |list| list.child(Button::new("files-more").label("Show more").outline()
-                    .on_click(cx.listener(|view, _, _, cx| { view.visible += 100; cx.notify(); })))))
+                    Button::new(category.label())
+                        .label(category.label())
+                        .small()
+                        .rounded(metrics.radius_xl())
+                        .when(selected, |b| b.primary())
+                        .when(!selected, |b| b.ghost())
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.category = category;
+                            view.visible = 100;
+                            view.page = 0;
+                            cx.notify();
+                        }))
+                }),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(crate::tr!(SortActivity)),
+                    )
+                    .child(
+                        Button::new("files-sort")
+                            .label(
+                                [
+                                    crate::tr!(NewestFirst),
+                                    crate::tr!(NameAToZ),
+                                    crate::tr!(LargestFirst),
+                                ][self.sort],
+                            )
+                            .ghost()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.sort = (view.sort + 1) % 3;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .children(
+                self.error
+                    .clone()
+                    .map(|error| div().text_color(cx.theme().danger).child(error)),
+            )
+            .when(self.loading, |view| {
+                view.child(crate::tr!(LoadingDownloads))
+            })
+            .when(nothing && !self.loading && self.error.is_none(), |view| {
+                view.child(
+                    div()
+                        .px(metrics.space_lg())
+                        .text_color(cx.theme().muted_foreground)
+                        .child(crate::tr!(NoFilesMatchHub)),
+                )
+            })
+            .child(
+                div()
+                    .id("files-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(metrics.space_xs())
+                    .child(summary)
+                    .children(list)
+                    .when(count > self.visible, |list| {
+                        list.child(
+                            Button::new("files-more")
+                                .label(crate::tr!(ShowMore))
+                                .outline()
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.visible += 100;
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
             .into_any_element()
     }
 }
@@ -544,22 +640,24 @@ impl FilesView {
             .p(metrics.space_xxs())
             .rounded_full()
             .bg(cx.theme().secondary)
-            .children([(true, "Gallery"), (false, "Downloads")].into_iter().map(
-                |(media, label)| {
-                    Button::new(label)
-                        .label(label)
-                        .rounded(metrics.radius_xl())
-                        .tab_stop(true)
-                        .when(self.media == media, |b| b.primary())
-                        .when(self.media != media, |b| b.ghost())
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.media = media;
-                            view.visible = 100;
-                            view.page = 0;
-                            cx.notify();
-                        }))
-                },
-            ))
+            .children(
+                [(true, crate::tr!(Gallery)), (false, crate::tr!(Downloads))]
+                    .into_iter()
+                    .map(|(media, label)| {
+                        Button::new(label)
+                            .label(label)
+                            .rounded(metrics.radius_xl())
+                            .tab_stop(true)
+                            .when(self.media == media, |b| b.primary())
+                            .when(self.media != media, |b| b.ghost())
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.media = media;
+                                view.visible = 100;
+                                view.page = 0;
+                                cx.notify();
+                            }))
+                    }),
+            )
     }
 
     /// Photos, videos and stickers from every chat, newest first, as a grid.
@@ -597,7 +695,7 @@ impl FilesView {
                         .ghost()
                         .small()
                         .icon(IconName::ChevronLeft)
-                        .tooltip("Newer media")
+                        .tooltip(crate::tr!(NewerMedia))
                         .on_click(cx.listener(|v, _, _, cx| {
                             v.page = v.page.saturating_sub(1);
                             cx.notify();
@@ -605,11 +703,11 @@ impl FilesView {
                 )
             })
             .child(if self.page == 0 && !more {
-                format!("{total} items")
+                crate::tr!(items_count, total)
             } else if tiles.is_empty() {
-                "End of gallery".into()
+                crate::tr!(EndOfGallery).into()
             } else {
-                format!("{first}–{last} of {total}")
+                crate::tr!(range_of, first, last, total)
             })
             .when(more, |e| {
                 e.child(
@@ -617,7 +715,7 @@ impl FilesView {
                         .ghost()
                         .small()
                         .icon(IconName::ChevronRight)
-                        .tooltip("Older media")
+                        .tooltip(crate::tr!(OlderMedia))
                         .on_click(cx.listener(|v, _, _, cx| {
                             v.page += 1;
                             cx.notify();
@@ -641,7 +739,7 @@ impl FilesView {
                     .items_center()
                     .justify_between().child(self.mode_tabs(cx)).child(paging),
             )
-            .child(Input::new(&self.search))
+            .child(crate::components::text_field(&self.search))
             .child({
                 let current = self.media_kind.clone();
                 let size = self.tile_size;
@@ -657,10 +755,10 @@ impl FilesView {
                     .gap(metrics.space_md())
                     .child(div().flex().gap(metrics.space_sm()).children(
                         [
-                            (None, "All media"),
-                            (Some(velo_core::MediaType::Image), "Photos"),
-                            (Some(velo_core::MediaType::Video), "Videos"),
-                            (Some(velo_core::MediaType::Sticker), "Stickers"),
+                            (None, crate::tr!(AllMedia)),
+                            (Some(velo_core::MediaType::Image), crate::tr!(Photos)),
+                            (Some(velo_core::MediaType::Video), crate::tr!(AutoDownloadVideos)),
+                            (Some(velo_core::MediaType::Sticker), crate::tr!(PickerStickers)),
                         ]
                         .into_iter()
                         .map(|(kind, label)| {
@@ -689,7 +787,7 @@ impl FilesView {
                     div()
                         .px(metrics.space_lg())
                         .text_color(cx.theme().muted_foreground)
-                        .child("No media in the chats loaded so far."),
+                        .child(crate::tr!(NoMediaLoaded)),
                 )
             })
             .child(
@@ -790,7 +888,7 @@ impl FilesView {
                                         let id=id.clone();
                                         div().absolute().top(metrics.space_sm()).left(metrics.space_sm()).rounded_full().bg(scrim.opacity(0.76))
                                             .child(Button::new("save-photo").icon(crate::components::ProductIcon::Download).ghost().small()
-                                                .text_color(on_scrim).rounded(metrics.radius_xl()).tooltip("Save to Downloads").accessibility_label("Save to Downloads")
+                                                .text_color(on_scrim).rounded(metrics.radius_xl()).tooltip(crate::tr!(DownloadToFolder)).accessibility_label(crate::tr!(DownloadToFolder))
                                                 .on_click(move|_,_,cx|{
                                                     cx.stop_propagation();
                                                     if let Some(app)=owner.upgrade(){app.update(cx,|app,cx|app.save_tile(&jid,&id,cx));}

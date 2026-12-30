@@ -26,6 +26,7 @@ mod events;
 mod file_tile_tests;
 pub(crate) mod file_tiles;
 pub(crate) mod forward;
+pub(crate) mod transcripts;
 mod transfer_meter;
 mod uploads;
 mod waiting_files;
@@ -66,16 +67,20 @@ mod recovery;
 pub(crate) mod reminders;
 #[cfg(test)]
 mod run_picture_tests;
+mod saved_drafts;
 pub(crate) mod scheduling;
 mod search;
 pub(crate) mod settings;
 mod status;
 pub(crate) mod sticker_hub;
+pub(crate) mod sticker_maker;
 pub(crate) mod thread_replies;
 mod timeline_ctl;
+mod updating;
 mod viewer;
 mod viewer_video;
 mod whats_new;
+pub(crate) use whats_new::items as news_items;
 pub(crate) mod wrapped;
 
 pub use accounts::AccountRow;
@@ -370,6 +375,12 @@ actions!(
         ToggleContactInfo,
         /// Show or hide the open chat's shared files.
         ToggleSharedFiles,
+        /// Open the menu of the newest message in view.
+        OpenMessageMenu,
+        /// From a message's menu, go to the message above it.
+        MenuOfMessageAbove,
+        /// From a message's menu, go to the message below it.
+        MenuOfMessageBelow,
         /// Open the document chooser for the visible conversation.
         AttachDocument,
         /// Open or close the search for messages in the open conversation.
@@ -794,6 +805,11 @@ pub fn init_app_bindings(cx: &mut gpui::App) {
         window_binding("secondary-shift-i", ToggleContactInfo, cx),
         window_binding("secondary-shift-d", ToggleSharedFiles, cx),
         window_binding("secondary-o", AttachDocument, cx),
+        // The two keys every desktop opens a context menu with.
+        KeyBinding::new("shift-f10", OpenMessageMenu, None),
+        KeyBinding::new("menu", OpenMessageMenu, None),
+        KeyBinding::new("pageup", MenuOfMessageAbove, Some("MessageMenu")),
+        KeyBinding::new("pagedown", MenuOfMessageBelow, Some("MessageMenu")),
         // Scoped to the call so Enter and Escape keep their composer meaning
         // while nothing is ringing.
         KeyBinding::new("enter", AcceptCall, Some(CALL_CONTEXT)),
@@ -810,6 +826,9 @@ pub fn init_app_bindings(cx: &mut gpui::App) {
         KeyBinding::new("left", ViewerPrev, Some(VIEWER_CONTEXT)),
         KeyBinding::new("f", ViewerFullscreen, Some(VIEWER_CONTEXT)),
         KeyBinding::new("right", ViewerNext, Some(VIEWER_CONTEXT)),
+        // Closes a picture, as it does in a Mac's Quick Look. A video's own
+        // binding below is the later one, and wins.
+        KeyBinding::new("space", CloseOverlay, Some(VIEWER_CONTEXT)),
         // These walk the album whatever it shows, the arrows alone being a
         // video's to seek with.
         KeyBinding::new("pageup", ViewerPrev, Some(VIEWER_CONTEXT)),
@@ -1173,6 +1192,7 @@ pub struct WhatsAppApp {
     /// Unsent input text stashed per chat on switch; the shared input view
     /// would otherwise carry chat A's draft into chat B and send it there
     drafts: HashMap<String, gpui_component::input::InputContent>,
+    saved_drafts: saved_drafts::SavedDrafts,
     /// Recent sends that named somebody: message id, wire text, who. Only a
     /// retry reads it.
     sent_mentions: std::collections::VecDeque<(String, String, velo_core::OutgoingMentions)>,
@@ -1370,6 +1390,8 @@ pub struct WhatsAppApp {
     camera_capture: Option<camera_capture::CameraCapture>,
     /// The Sticker Hub, while it is open.
     sticker_hub: Option<sticker_hub::StickerHub>,
+    sticker_maker: Option<sticker_maker::StickerMaker>,
+    transcripts: transcripts::Transcripts,
     /// Choosing when to send a message.
     schedule_picker: Option<scheduling::SchedulePicker>,
     /// The scheduled messages of one chat, while their list is open.
@@ -1382,7 +1404,8 @@ pub struct WhatsAppApp {
     command_palette: Option<command_palette::CommandPalette>,
     /// The new-quick-reply form in Velo Labs: shortcut and text.
     /// The Labs search box and PIN field, built when Labs opens.
-    pub(crate) labs_search: Option<Entity<gpui_component::input::InputState>>,
+    /// The field that searches Settings.
+    pub(crate) settings_search: Option<Entity<gpui_component::input::InputState>>,
     pub(crate) pin_input: Option<Entity<gpui_component::input::InputState>>,
     /// Whether the hidden-chats list has been unlocked with its PIN.
     pub(crate) hidden_unlocked: bool,
@@ -2004,7 +2027,9 @@ impl WhatsAppApp {
                 loop {
                     if entity
                         .update(cx, |app, cx| {
-                            if app.update.available().is_none() {
+                            if app.update.offered().is_none()
+                                && !crate::labs::current().no_update_checks
+                            {
                                 app.check_for_updates(false, cx);
                             }
                         })
@@ -2027,7 +2052,7 @@ impl WhatsAppApp {
         // Whatever closes it or moves it on, its video follows.
         cx.observe(&viewer, |app, _, cx| app.sync_viewer_video(cx))
             .detach();
-        Self {
+        let mut app = Self {
             calls_open: false,
             wrapped: wrapped::State::default(),
             call_history_view: None,
@@ -2131,6 +2156,7 @@ impl WhatsAppApp {
             file_drop_listener: None,
             composing_chat: None,
             drafts: HashMap::new(),
+            saved_drafts: Default::default(),
             sent_mentions: Default::default(),
             event_task: None,
             reconnect_task: None,
@@ -2222,13 +2248,15 @@ impl WhatsAppApp {
             photo_quality: Default::default(),
             camera_capture: None,
             sticker_hub: None,
+            sticker_maker: None,
+            transcripts: Default::default(),
             schedule_picker: None,
             scheduled_list: None,
             scheduled: Vec::new(),
             reminder_clock: false,
             command_palette: None,
             quick_reply_form: None,
-            labs_search: None,
+            settings_search: None,
             pin_input: None,
             hidden_unlocked: false,
             unfocused_at: None,
@@ -2255,7 +2283,9 @@ impl WhatsAppApp {
             last_avatar_window_fingerprint: None,
             people_pictures: Default::default(),
             run_pictures: Default::default(),
-        }
+        };
+        app.restore_drafts();
+        app
     }
 
     /// Reach the daemon, from a window that already exists.
@@ -2718,139 +2748,6 @@ impl WhatsAppApp {
         if let Some(session) = &self.client {
             self.avatar_manager.flush_demands(session);
         }
-    }
-
-    /// Look for a newer Velo. `asked` is a person pressing the button, who
-    /// hears the answer either way; the startup check speaks only when there
-    /// is something to install.
-    pub fn check_for_updates(&mut self, asked: bool, cx: &mut Context<Self>) {
-        if matches!(
-            self.update,
-            crate::updates::UpdateState::Checking | crate::updates::UpdateState::Installing(_)
-        ) {
-            return;
-        }
-        self.update = crate::updates::UpdateState::Checking;
-        cx.notify();
-        cx.spawn(async move |entity: WeakEntity<Self>, cx| {
-            let answer = cx.background_spawn(async { crate::updates::check() }).await;
-            let _ = entity.update(cx, |app, cx| {
-                app.update = match answer {
-                    Ok(Some(release)) => {
-                        app.notify_user(
-                            format!(
-                                "Velo {} is available. Click Update in the sidebar to install it.",
-                                release.version
-                            ),
-                            notices::Tone::Info,
-                            cx,
-                        );
-                        crate::updates::UpdateState::Available(release)
-                    }
-                    Ok(None) => {
-                        if asked {
-                            app.notify_user("You're on the latest Velo.", notices::Tone::Info, cx);
-                        }
-                        crate::updates::UpdateState::UpToDate
-                    }
-                    Err(error) => {
-                        if asked {
-                            app.notify_user(
-                                format!("Couldn't check for updates: {error}"),
-                                notices::Tone::Problem,
-                                cx,
-                            );
-                        }
-                        crate::updates::UpdateState::Failed(error)
-                    }
-                };
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn cancel_update(&mut self, cx: &mut Context<Self>) {
-        if let Some((release, gate)) = &self.update_download
-            && gate.claim()
-        {
-            self.update = crate::updates::UpdateState::Available(release.clone());
-            self.update_download = None;
-            crate::platform::taskbar::progress(None);
-            self.notify_user("Download cancelled.", notices::Tone::Info, cx);
-            cx.notify();
-        }
-    }
-
-    /// Download the newer Velo, check it, and open its installer, which
-    /// updates in place and keeps the sign-in.
-    pub fn install_update(&mut self, cx: &mut Context<Self>) {
-        let Some(release) = self.update.available().cloned() else {
-            return;
-        };
-        let progress = crate::updates::Progress {
-            version: release.version.clone(),
-            ..Default::default()
-        };
-        let gate = crate::updates::DownloadGate::default();
-        self.update_download = Some((release.clone(), gate.clone()));
-        let (sender, mut receiver) = tokio::sync::watch::channel(progress.clone());
-        crate::platform::taskbar::progress(Some(&progress));
-        self.update = crate::updates::UpdateState::Installing(progress);
-        self.notify_user(
-            format!("Downloading Velo {}…", release.version),
-            notices::Tone::Info,
-            cx,
-        );
-        cx.notify();
-        cx.spawn(async move |entity: WeakEntity<Self>, cx| {
-            let installing = release.clone();
-            let worker = gate.clone();
-            let task = cx.background_spawn(async move {
-                let release = &installing;
-                crate::updates::install(release, worker, sender)
-            });
-            // A cancelled request may finish a blocking read after a retry starts.
-            let current = |app: &Self| {
-                app.update_download
-                    .as_ref()
-                    .is_some_and(|(_, active)| active.same_download(&gate))
-            };
-            while receiver.changed().await.is_ok() {
-                let progress = receiver.borrow_and_update().clone();
-                let _ = entity.update(cx, |app, cx| {
-                    if current(app) {
-                        crate::platform::taskbar::progress(Some(&progress));
-                        app.update = crate::updates::UpdateState::Installing(progress);
-                        cx.notify();
-                    }
-                });
-            }
-            let result = task.await;
-            let _ = entity.update(cx, |app, cx| {
-                if !current(app) {
-                    return;
-                }
-                app.update_download = None;
-                crate::platform::taskbar::progress(None);
-                match result {
-                    Ok(done) => {
-                        app.notify_user(done, notices::Tone::Info, cx);
-                        app.update = crate::updates::UpdateState::Available(release);
-                    }
-                    Err(error) => {
-                        app.notify_user(
-                            format!("The update didn't install: {error}"),
-                            notices::Tone::Problem,
-                            cx,
-                        );
-                        app.update = crate::updates::UpdateState::Available(release);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// Ask for the pictures of these chats, wherever they are drawn.
@@ -3431,6 +3328,11 @@ impl WhatsAppApp {
             }
             if focused {
                 app.resume_visible_read(cx);
+                if let Some(at) = app.unfocused_at
+                    && !app.call_state(cx).stage().is_some()
+                {
+                    crate::winter::welcome_back(at.elapsed(), cx);
+                }
                 app.refresh_after_away();
             } else {
                 app.presence.forget_availability();
@@ -3659,6 +3561,7 @@ impl WhatsAppApp {
         self.edit_draft = None;
         self.pending_edits.clear();
         self.drafts.clear();
+        self.drafts_changed(cx);
         self.sent_mentions.clear();
         self.reply_to = None;
         if let Some(input) = self.input_area.clone() {
@@ -3959,7 +3862,7 @@ impl WhatsAppApp {
             if let Ok(Err(failure)) = answer.await {
                 let _ = entity.update(cx, |app, cx| {
                     app.notify_user(
-                        format!("Couldn't send that. {failure}"),
+                        crate::tr!(could_not_send, failure),
                         notices::Tone::Problem,
                         cx,
                     );
@@ -4961,7 +4864,9 @@ impl WhatsAppApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.drafts_changed(cx);
         match event {
+            InputAreaEvent::Edited => {}
             InputAreaEvent::SendMessage(text, mentions, display, preview) => {
                 if self.edit_draft.is_some() {
                     self.save_message_edit(text, window, cx);
@@ -4971,6 +4876,9 @@ impl WhatsAppApp {
                     // message that followed.
                     let quoted = self.reply_to.take().map(QuotedMessage::from);
                     let preview = preview.as_deref().cloned();
+                    if crate::winter::asked_for(text) && !self.call_state(cx).stage().is_some() {
+                        crate::winter::snow(cx);
+                    }
                     self.send_quoted(text, quoted, mentions.clone(), display, preview, cx);
                 }
             }
@@ -4989,6 +4897,9 @@ impl WhatsAppApp {
             InputAreaEvent::CreatePoll => self.open_poll_composer(window, cx),
             InputAreaEvent::ShareContact => self.open_contact_share(window, cx),
             InputAreaEvent::TakePhoto => self.open_camera_capture(cx),
+            InputAreaEvent::CreateSticker => self.choose_sticker_picture(cx),
+            InputAreaEvent::FavouriteSticker(which) => self.favourite_sticker(which, cx),
+            InputAreaEvent::RemoveSticker(name) => self.remove_sticker(name, cx),
             InputAreaEvent::ImportStickers => self.open_sticker_hub(window, cx),
             InputAreaEvent::ScheduleText(text) => {
                 self.open_schedule_picker(text.clone(), window, cx)
@@ -5544,7 +5455,7 @@ impl WhatsAppApp {
                     "Unnamed group" | "Group name unavailable"
                 )
             {
-                "Group message".to_string()
+                crate::tr!(GroupMessage).to_string()
             } else {
                 chat.name.clone()
             }
@@ -6374,7 +6285,7 @@ impl Render for WhatsAppApp {
         if self.showing_settings(cx) {
             self.presence.forget_availability();
         }
-        self.ensure_labs_inputs(window, cx);
+        self.ensure_settings_inputs(window, cx);
         let unread = self.unread_on_taskbar();
         let theme = gpui_component::ActiveTheme::theme(&**cx);
         let (fill, ink) = (theme.primary.to_rgb(), theme.primary_foreground.to_rgb());
@@ -6567,6 +6478,29 @@ impl Render for WhatsAppApp {
                     app.toggle_starred(&star.jid, &star.id, cx);
                 }),
             )
+            .on_action(
+                cx.listener(|app, note: &transcripts::Transcribe, _window, cx| {
+                    if note.hide {
+                        app.hide_transcript(&note.jid, &note.id, cx);
+                    } else {
+                        app.transcribe(&note.jid, &note.id, cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|app, make: &sticker_maker::MakeSticker, window, cx| {
+                    app.make_sticker_of(&make.jid, &make.id, window, cx);
+                }),
+            )
+            .on_action(cx.listener(|app, _: &OpenMessageMenu, window, cx| {
+                app.open_message_menu_by_key(0, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &MenuOfMessageAbove, window, cx| {
+                app.open_message_menu_by_key(-1, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &MenuOfMessageBelow, window, cx| {
+                app.open_message_menu_by_key(1, window, cx);
+            }))
             .on_action(cx.listener(|app, download: &DownloadMessage, _window, cx| {
                 app.download_media(&download.id, cx);
             }))
@@ -6596,6 +6530,11 @@ impl Render for WhatsAppApp {
             self.app_state,
             AppState::Connected | AppState::Offline | AppState::OfflineLoggedOut { .. }
         );
+        if self.call_state(cx).stage().is_some() {
+            crate::winter::hush();
+        } else if connected {
+            crate::winter::greet(cx);
+        }
         if connected && self.pending_invite_link.is_some() && self.client.is_some() {
             self.open_queued_invite_link(window, cx);
         }
@@ -6717,6 +6656,18 @@ impl Render for WhatsAppApp {
                     scheduling::render_scheduled_list(
                         list,
                         &self.scheduled,
+                        cx.entity().clone(),
+                        &self.message_delete_focus,
+                        cx,
+                    )
+                    .into_any_element()
+                })
+            })
+            .or_else(|| {
+                self.sticker_maker.as_ref().map(|maker| {
+                    sticker_maker::render_sticker_maker(
+                        maker,
+                        self.selected_chat.is_some() && self.can_send(),
                         cx.entity().clone(),
                         &self.message_delete_focus,
                         cx,
@@ -6849,7 +6800,11 @@ impl Render for WhatsAppApp {
                     )
                 });
         #[cfg(not(target_family = "wasm"))]
-        let window_bar = Some(crate::components::render_window_bar(cx));
+        let window_bar = Some(crate::components::render_window_bar(
+            connected,
+            cx.entity(),
+            cx,
+        ));
         #[cfg(target_family = "wasm")]
         let window_bar: Option<gpui::Empty> = None;
         // Keep a single cover crop in window coordinates. The cached body,

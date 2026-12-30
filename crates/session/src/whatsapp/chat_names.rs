@@ -948,10 +948,7 @@ pub(super) async fn run_pass<S: MetadataSource + ?Sized>(
                 Ok(None) => (false, None, None),
                 Err(e) => {
                     retry_after_store_failure(resolver, signal, &request, stop).await;
-                    warn!(
-                        "chat-name resolver could not read {}: {e}",
-                        jid.to_non_ad_string()
-                    );
+                    warn!("chat-name resolver could not read {}: {e}", jid.observe());
                     return;
                 }
             };

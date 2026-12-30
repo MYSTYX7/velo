@@ -25,11 +25,7 @@ impl WhatsAppApp {
             return;
         };
         if self.call_state(cx).is_busy() {
-            self.notify_user(
-                "End the call first: the camera is in use.",
-                notices::Tone::Problem,
-                cx,
-            );
+            self.notify_user(crate::tr!(CameraInUseByCall), notices::Tone::Problem, cx);
             return;
         }
         let frames = cx.observe(&self.settings, |app, _, cx| {
@@ -90,7 +86,7 @@ impl WhatsAppApp {
                 );
             }
             Err(error) => self.notify_user(
-                format!("The photo couldn't be taken: {error}"),
+                crate::tr!(photo_not_taken, error),
                 notices::Tone::Problem,
                 cx,
             ),
@@ -142,7 +138,7 @@ pub(super) fn render_camera_capture(
             .justify_center()
             .text_color(crate::components::parts::on_scrim(cx).opacity(0.8))
             .child(if status.is_empty() {
-                "Opening the camera…".to_string()
+                crate::tr!(OpeningCamera).to_string()
             } else {
                 status
             })
@@ -166,7 +162,7 @@ pub(super) fn render_camera_capture(
             div()
                 .text_size(metrics.text_title())
                 .text_color(crate::components::parts::on_scrim(cx))
-                .child("Take a photo"),
+                .child(crate::tr!(TakePhoto)),
         )
         .child(
             div()

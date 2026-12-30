@@ -233,11 +233,7 @@ impl WhatsAppApp {
         let answer = match (self.elsewhere(chat), self.session_elsewhere(chat)) {
             (Some((_, jid)), Some(session)) => session.chat_action(jid.to_owned(), action),
             _ => {
-                self.notify_user(
-                    "Velo is not connected yet. Try again in a moment.",
-                    notices::Tone::Problem,
-                    cx,
-                );
+                self.notify_user(crate::tr!(NotConnectedYet), notices::Tone::Problem, cx);
                 return;
             }
         };
@@ -245,7 +241,7 @@ impl WhatsAppApp {
             let failure = match answer.await {
                 Ok(Ok(())) => return,
                 Ok(Err(failure)) => failure,
-                Err(_) => "Velo lost its connection before WhatsApp answered.".to_owned(),
+                Err(_) => crate::tr!(LostBeforeAnswer).to_owned(),
             };
             let _ = app.update(cx, |app, cx| {
                 app.notify_user(failure, notices::Tone::Problem, cx);

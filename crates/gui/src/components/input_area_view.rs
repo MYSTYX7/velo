@@ -8,6 +8,7 @@ mod emoji_names;
 mod giphy;
 mod link_preview;
 mod mentions;
+mod picker;
 mod typed_at;
 
 pub(crate) use dictation::{language_choices, megabytes, save_language, voice};
@@ -24,7 +25,7 @@ use gpui::{
 use gpui_component::{
     ActiveTheme, Disableable as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants},
-    input::{Enter, Input, InputEvent, InputState, Textarea, TextareaState},
+    input::{Enter, InputEvent, InputState, Textarea, TextareaState},
 };
 
 use crate::components::{
@@ -32,11 +33,12 @@ use crate::components::{
 };
 use crate::platform::picker::AttachmentCategory;
 use crate::theme::{ActiveProductTheme as _, Metrics};
-use gpui::AnimationExt as _;
 
 /// Events emitted by the input area to communicate with the parent app.
 #[derive(Clone, Debug)]
 pub enum InputAreaEvent {
+    /// What is written changed.
+    Edited,
     /// User wants to send the current message
     SendMessage(
         String,
@@ -60,6 +62,12 @@ pub enum InputAreaEvent {
     TakePhoto,
     /// Add sticker packs from a file or a link.
     ImportStickers,
+    /// Choose a picture and make a sticker of it.
+    CreateSticker,
+    /// Put a sticker among the favourites, or take it out.
+    FavouriteSticker(PickerSticker),
+    /// Take a sticker out of one of the person's own packs.
+    RemoveSticker(String),
     /// Choose a time to send this text instead of sending it now.
     ScheduleText(String),
     /// Send the files waiting here, with the text as their caption. The text
@@ -110,6 +118,18 @@ pub struct PickerMedia {
     pub image: std::sync::Arc<gpui::Image>,
     /// Set for one of Velo's own stickers: its name in the built-in packs.
     pub builtin: Option<String>,
+}
+
+/// Which sticker of the panel is meant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PickerSticker {
+    /// Built in, or from an own pack, by name.
+    Pack(String),
+    /// One in a chat.
+    Message {
+        chat_jid: String,
+        message_id: String,
+    },
 }
 
 /// What a row of the attachment card does when pressed.
@@ -333,7 +353,7 @@ impl InputAreaView {
             picker_tab: PickerTab::default(),
             online: Default::default(),
             recent_media: Vec::new(),
-            sticker_pack: Some(crate::components::sticker_packs::PACKS[0].0.into()),
+            sticker_pack: None,
             input,
             language: crate::i18n::Language::current(),
             is_recording: false,
@@ -385,6 +405,7 @@ impl InputAreaView {
             InputEvent::Change => {
                 // Handle typing indicator - minimal work, no notify
                 self.on_keystroke(cx);
+                cx.emit(InputAreaEvent::Edited);
                 self.follow_quick_replies(window, cx);
                 self.refresh_mentions(cx);
                 self.refresh_emoji_names(cx);
@@ -546,6 +567,11 @@ impl InputAreaView {
         self.swap_content(new_text.into(), window, cx)
             .text()
             .to_string()
+    }
+
+    /// What is written now, mentions included.
+    pub fn content(&self, cx: &App) -> gpui_component::input::InputContent {
+        self.input.read(cx).content()
     }
 
     pub fn swap_content(
@@ -848,7 +874,8 @@ impl Render for InputAreaView {
                     .flatten(),
             )
             .children(
-                (self.emoji_open && !is_recording).then(|| self.render_emoji_picker(metrics, cx)),
+                (self.emoji_open && !is_recording)
+                    .then(|| self.render_picker(height, metrics, window, cx)),
             )
             .when(self.mentions.visible() && !self.editing, |el| {
                 self.with_mention_picker(el, metrics, cx)
@@ -927,355 +954,21 @@ impl InputAreaView {
         cx.notify();
     }
 
+    /// The Escape path: true when the panel was open. Its favourites are read
+    /// again the next time.
+    pub fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.emoji_open {
+            return false;
+        }
+        self.emoji_open = false;
+        window.focus(&self.focus_handle(cx), cx);
+        cx.notify();
+        true
+    }
+
     pub fn set_recent_media(&mut self, media: Vec<PickerMedia>, cx: &mut Context<Self>) {
         self.recent_media = media;
         cx.notify();
-    }
-
-    /// The panel: a tab row over whichever page is showing. A page swaps in
-    /// when the tab changes, and its tiles pop and jiggle in whenever the
-    /// tab or the search changes, so a new result set is seen to arrive.
-    fn render_emoji_picker(
-        &self,
-        metrics: Metrics,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let tab = self.picker_tab;
-        let query = self.emoji_search.read(cx).value().to_lowercase();
-        let tab_button = |which: PickerTab, label: &'static str, cx: &mut Context<Self>| {
-            let selected = tab == which;
-            let primary = cx.theme().primary;
-            div()
-                .id(("picker-tab", which as usize))
-                .px(metrics.space_lg())
-                .py(metrics.space_xs())
-                .rounded_full()
-                .cursor_pointer()
-                .text_size(metrics.text_small())
-                .when(selected, |el| {
-                    el.bg(primary.opacity(0.18))
-                        .text_color(primary)
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                })
-                .when(!selected, |el| {
-                    el.text_color(cx.theme().muted_foreground)
-                        .hover(|style| style.bg(cx.theme().secondary))
-                })
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    if view.picker_tab != which {
-                        view.online = Default::default();
-                        view.emoji_search
-                            .update(cx, |state, cx| state.set_value("", window, cx));
-                        window.focus(&view.emoji_search.read(cx).focus_handle(cx), cx);
-                    }
-                    view.picker_tab = which;
-                    cx.notify();
-                }))
-                .child(label)
-        };
-        let tabs = div()
-            .flex()
-            .flex_wrap()
-            .gap(metrics.space_sm())
-            .child(tab_button(PickerTab::Emoji, crate::tr!(PickerEmoji), cx))
-            .child(tab_button(
-                PickerTab::Stickers,
-                crate::tr!(PickerStickers),
-                cx,
-            ))
-            .child(tab_button(PickerTab::Gifs, crate::tr!(PickerGifs), cx))
-            .when(crate::platform::giphy::enabled(), |tabs| {
-                tabs.child(tab_button(PickerTab::Giphy, "GIPHY", cx))
-            });
-        let page = match tab {
-            PickerTab::Giphy => self.giphy_page(metrics, cx).into_any_element(),
-            PickerTab::Emoji => self.render_emoji_page(metrics, cx).into_any_element(),
-            PickerTab::Stickers | PickerTab::Gifs => self
-                .render_media_page(tab == PickerTab::Stickers, &query, metrics, cx)
-                .into_any_element(),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(metrics.space_sm())
-            .child(tabs)
-            .child(crate::motion::swap_in(
-                div().child(page),
-                gpui::ElementId::Name(format!("picker-page-{}", tab.key()).into()),
-            ))
-    }
-
-    /// Stickers or GIFs already in the account's chats, as tiles.
-    fn render_media_page(
-        &self,
-        stickers: bool,
-        query: &str,
-        metrics: Metrics,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        // A search looks through every pack and your chats at once; without
-        // one, the shelf the chips picked.
-        let mut builtin = if stickers {
-            crate::components::sticker_packs::tiles()
-        } else {
-            Vec::new()
-        };
-        let user_shelves = if stickers {
-            crate::components::sticker_packs::user_shelves()
-        } else {
-            Vec::new()
-        };
-        builtin.extend(
-            user_shelves
-                .iter()
-                .flat_map(|shelf| shelf.tiles.iter().cloned()),
-        );
-        const FAVOURITES: &str = ":starred:";
-        let shelf = self.sticker_pack.clone();
-        let from_chats = self
-            .recent_media
-            .iter()
-            .filter(|item| item.sticker == stickers);
-        let tiles: Vec<&PickerMedia> = if stickers && query.is_empty() {
-            match shelf.as_deref() {
-                Some(FAVOURITES) => from_chats.filter(|item| item.favourite).take(60).collect(),
-                Some(pack) => builtin
-                    .iter()
-                    .filter(|item| {
-                        item.builtin
-                            .as_deref()
-                            .map(crate::components::sticker_packs::pack_of)
-                            == Some(pack)
-                    })
-                    .collect(),
-                None => from_chats.take(60).collect(),
-            }
-        } else if stickers {
-            builtin
-                .iter()
-                .chain(from_chats)
-                .filter(|item| item.label.to_lowercase().contains(query))
-                .take(60)
-                .collect()
-        } else {
-            from_chats
-                .filter(|item| query.is_empty() || item.label.to_lowercase().contains(query))
-                .take(60)
-                .collect()
-        };
-        let empty = tiles.is_empty();
-        let shelf_chip = |pack: Option<gpui::SharedString>,
-                          label: gpui::SharedString,
-                          cx: &mut Context<Self>| {
-            let selected = shelf == pack;
-            let primary = cx.theme().primary;
-            div()
-                .id(gpui::ElementId::Name(format!("shelf-{label}").into()))
-                .px(metrics.space_md())
-                .py(metrics.space_xxs())
-                .rounded_full()
-                .cursor_pointer()
-                .text_size(metrics.text_small())
-                .border_1()
-                .border_color(if selected { primary } else { cx.theme().border })
-                .when(selected, |el| {
-                    el.bg(primary.opacity(0.14)).text_color(primary)
-                })
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.sticker_pack = pack.clone();
-                    cx.notify();
-                }))
-                .child(label)
-        };
-        let shelves = stickers.then(|| {
-            let mut row = div().flex().flex_wrap().gap(metrics.space_sm());
-            row = row
-                .child(shelf_chip(None, crate::tr!(GalleryRecent).into(), cx))
-                .child(shelf_chip(
-                    Some(FAVOURITES.into()),
-                    crate::tr!(GalleryFavourites).into(),
-                    cx,
-                ));
-            for (pack, label) in crate::components::sticker_packs::PACKS {
-                row = row.child(shelf_chip(Some(pack.into()), label.into(), cx));
-            }
-            for user in &user_shelves {
-                row = row.child(shelf_chip(Some(user.id.clone()), user.title.clone(), cx));
-            }
-            let primary = cx.theme().primary;
-            row.child(
-                div()
-                    .id("shelf-add")
-                    .debug_selector(|| "sticker-add".into())
-                    .flex()
-                    .items_center()
-                    .gap(metrics.space_xxs())
-                    .px(metrics.space_md())
-                    .py(metrics.space_xxs())
-                    .rounded_full()
-                    .cursor_pointer()
-                    .text_size(metrics.text_small())
-                    .text_color(primary)
-                    .border_1()
-                    .border_color(primary.opacity(0.5))
-                    .hover(move |style| style.bg(primary.opacity(0.12)))
-                    .child(
-                        Icon::new(crate::components::ProductIcon::Import)
-                            .size(metrics.icon_small()),
-                    )
-                    .child("Add stickers")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(InputAreaEvent::ImportStickers))),
-            )
-        });
-        let tile = metrics.touch_target() * 1.9;
-        // Keyed by what is showing, so a new search replays the arrival.
-        let round = format!(
-            "{}-{}-{query}",
-            if stickers { "s" } else { "g" },
-            shelf.as_deref().unwrap_or("chats")
-        );
-        div()
-            .flex()
-            .flex_col()
-            .gap(metrics.space_sm())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(metrics.space_sm())
-                    .child(div().flex_1().child(Input::new(&self.emoji_search)))
-                    .child(
-                        Button::new("emoji-close")
-                            .icon(IconName::Close)
-                            .ghost()
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.emoji_open = false;
-                                window.focus(&view.focus_handle(cx), cx);
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .children(shelves)
-            .child(
-                div()
-                    .id(if stickers { "sticker-grid" } else { "gif-grid" })
-                    .h(metrics.touch_target() * 4.2)
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_wrap()
-                    .gap(metrics.space_sm())
-                    .children(tiles.into_iter().enumerate().map(|(index, item)| {
-                        let chat_jid = item.chat_jid.clone();
-                        let message_id = item.message_id.clone();
-                        let builtin = item.builtin.clone();
-                        let hover = cx.theme().secondary;
-                        let jiggle = crate::motion::travel(metrics.space_xs());
-                        let tile_view = div()
-                            .id(gpui::ElementId::Name(
-                                format!("picker-{round}-{}", item.message_id).into(),
-                            ))
-                            .size(tile)
-                            .p(metrics.space_xs())
-                            .rounded(metrics.radius_lg())
-                            .cursor_pointer()
-                            .relative()
-                            .hover(move |style| style.bg(hover))
-                            .tooltip({
-                                let label: gpui::SharedString = item.label.clone().into();
-                                move |window, cx| {
-                                    gpui_component::tooltip::Tooltip::new(label.clone())
-                                        .build(window, cx)
-                                }
-                            })
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                cx.emit(match &builtin {
-                                    Some(name) => InputAreaEvent::SendBuiltinSticker(name.clone()),
-                                    None => InputAreaEvent::SendExisting {
-                                        chat_jid: chat_jid.clone(),
-                                        message_id: message_id.clone(),
-                                    },
-                                });
-                                view.emoji_open = false;
-                                window.focus(&view.focus_handle(cx), cx);
-                                cx.notify();
-                            }))
-                            .child(
-                                gpui::img(item.image.clone())
-                                    .size_full()
-                                    .object_fit(gpui::ObjectFit::Contain)
-                                    .rounded(metrics.radius_md()),
-                            );
-                        if cx.reduce_motion() || jiggle == gpui::Pixels::ZERO {
-                            return tile_view.into_any_element();
-                        }
-                        tile_view
-                            .with_animation(
-                                gpui::ElementId::Name(format!("jiggle-{round}-{index}").into()),
-                                gpui::Animation::new(crate::motion::duration(
-                                    std::time::Duration::from_millis(380 + (index as u64 % 8) * 35),
-                                ))
-                                .with_easing(gpui::ease_out_quint()),
-                                move |el, t| {
-                                    // A pop in from small, with a fading
-                                    // side-to-side wiggle on the way.
-                                    let wobble = (t * std::f32::consts::PI * 4.0).sin() * (1.0 - t);
-                                    el.opacity(0.2 + 0.8 * t).left(jiggle * wobble)
-                                },
-                            )
-                            .into_any_element()
-                    })),
-            )
-            .when(empty, |el| {
-                el.child(
-                    div()
-                        .text_size(metrics.text_small())
-                        .text_color(cx.theme().muted_foreground)
-                        .child(
-                            if stickers && query.is_empty() && shelf.as_deref() == Some(FAVOURITES)
-                            {
-                                crate::tr!(FavouriteStickersHint)
-                            } else if stickers {
-                                crate::tr!(RecentStickersHint)
-                            } else {
-                                crate::tr!(GifPickerEmpty)
-                            },
-                        ),
-                )
-            })
-    }
-
-    fn render_emoji_page(
-        &self,
-        metrics: Metrics,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let entity = cx.entity();
-        let query = self.emoji_search.read(cx).value();
-        let dismiss = entity.clone();
-        div().pb(metrics.space_md()).child(super::emoji_grid::grid(
-            "composer-grid",
-            &query,
-            self.emoji_search.clone(),
-            metrics,
-            cx,
-            move |emoji, window, cx| {
-                entity.update(cx, |view, cx| {
-                    view.input.update(cx, |state, cx| {
-                        state.replace_text_in_range(None, emoji, window, cx)
-                    });
-                    super::emoji_grid::record(emoji);
-                    window.focus(&view.focus_handle(cx), cx);
-                    cx.notify();
-                });
-            },
-            move |window, cx| {
-                dismiss.update(cx, |view, cx| {
-                    view.emoji_open = false;
-                    window.focus(&view.focus_handle(cx), cx);
-                    cx.notify();
-                })
-            },
-        ))
     }
 
     /// The ordinary state: attach, field, emoji, and either record or send.
@@ -1336,6 +1029,7 @@ impl InputAreaView {
                     .px(metrics.space_lg())
                     .child(
                         Textarea::new(&self.input)
+                            .when(gpui::right_to_left(), |field| field.text_right())
                             .token(|token, _, cx| {
                                 div()
                                     .text_color(cx.theme().primary)
@@ -1589,7 +1283,7 @@ impl InputAreaView {
                 ProductIcon::AttachSticker,
                 crate::tr!(AttachSticker),
                 theme.green,
-                AttachChoice::Files(AttachmentCategory::Sticker),
+                AttachChoice::Event(InputAreaEvent::CreateSticker),
             ),
         ];
         let selected = self.attach_index;
@@ -1926,6 +1620,8 @@ mod tests {
 
     pub(super) struct ComposerHarness {
         input: Entity<InputAreaView>,
+        /// The width of the box in place of the window's.
+        width: Option<gpui::Pixels>,
     }
 
     pub(super) struct ComposerFixture {
@@ -1939,7 +1635,7 @@ mod tests {
     impl ComposerHarness {
         fn new(window: &mut Window, cx: &mut gpui::Context<Self>) -> Self {
             let input = cx.new(|cx| InputAreaView::new(window, cx));
-            Self { input }
+            Self { input, width: None }
         }
     }
 
@@ -1949,7 +1645,11 @@ mod tests {
             _window: &mut Window,
             _cx: &mut gpui::Context<Self>,
         ) -> impl IntoElement {
-            div().size_full().child(self.input.clone())
+            let frame = div().h_full().child(self.input.clone());
+            match self.width {
+                Some(width) => frame.w(width),
+                None => frame.w_full(),
+            }
         }
     }
 
@@ -2016,6 +1716,76 @@ mod tests {
         }
     }
 
+    /// #118: what a long draft costs while the window is made narrower and
+    /// wider, and right after a letter is typed into it. Run it in release:
+    /// `cargo test --release -p velo-gui -- --ignored --nocapture draft_resize_cost`
+    #[test]
+    #[ignore = "a measurement, not an assertion"]
+    fn draft_resize_cost() {
+        const HINDI: &str = "आज की बैठक शाम पाँच बजे है। कृपया फ़ाइल पढ़ें और अपने सुझाव लिखें। कल फिर मिलेंगे!";
+        const MIXED: &str = "आज की बैठक शाम पाँच बजे है। 👩🏽‍💻 कृपया Project Velo की फ़ाइल पढ़ें और अपने सुझाव लिखें। कल फिर मिलेंगे! 🇮🇳";
+        const LATIN: &str = "The meeting is at five this evening. Please read the Project Velo file and write down your suggestions. See you!";
+        const LATIN_EMOJI: &str = "The meeting is at five this evening. 👩🏽‍💻 Please read the Project Velo file and write your suggestions. See you! 🇮🇳";
+        for (name, sample) in [
+            ("latin", LATIN),
+            ("latin and emoji", LATIN_EMOJI),
+            ("hindi", HINDI),
+            ("hindi, latin, emoji", MIXED),
+        ] {
+            for copies in [1usize, 40] {
+                let ComposerFixture {
+                    mut cx,
+                    window,
+                    input,
+                    ..
+                } = setup();
+                let draft = vec![sample; copies].join(" ");
+                cx.update_window(*window, |_, window, cx| {
+                    input.update(cx, |view, cx| view.swap_text(&draft, window, cx));
+                })
+                .unwrap();
+                let mut draw = |width: f32| {
+                    window
+                        .update(&mut cx, |harness, _, cx| {
+                            harness.width = Some(px(width));
+                            cx.notify();
+                        })
+                        .unwrap();
+                    let started = wacore::time::Instant::now();
+                    cx.update_window(*window, |_, window, cx| window.draw(cx).clear(cx))
+                        .unwrap();
+                    started.elapsed().as_secs_f64() * 1000.
+                };
+                // Warmed up, then ten times narrower and wider, 8 px a step.
+                draw(640.);
+                let steps = (0..10)
+                    .flat_map(|_| (0..20).chain((0..20).rev()))
+                    .map(|step| 640. - step as f32 * 8.);
+                let mut times: Vec<f64> = steps.map(&mut draw).collect();
+                times.sort_by(f64::total_cmp);
+                let mut typed: Vec<f64> = (0..20)
+                    .map(|_| {
+                        let started = wacore::time::Instant::now();
+                        cx.update_window(*window, |_, window, cx| {
+                            window.dispatch_keystroke(Keystroke::parse("a").unwrap(), cx);
+                            window.draw(cx).clear(cx);
+                        })
+                        .unwrap();
+                        started.elapsed().as_secs_f64() * 1000.
+                    })
+                    .collect();
+                typed.sort_by(f64::total_cmp);
+                println!(
+                    "{name}, {copies} copies, {} bytes: a resize step {:.2} ms median, {:.2} ms p95; a letter {:.2} ms median",
+                    draft.len(),
+                    times[times.len() / 2],
+                    times[times.len() * 95 / 100],
+                    typed[typed.len() / 2],
+                );
+            }
+        }
+    }
+
     fn paste_shortcut() -> Keystroke {
         Keystroke::parse(if cfg!(target_os = "macos") {
             "cmd-v"
@@ -2049,7 +1819,7 @@ mod tests {
         let window = cx.open_window(size(px(640.), px(120.)), |window, cx| {
             let input = cx.new(|cx| InputAreaView::new(window, cx));
             input_entity = Some(input.clone());
-            ComposerHarness { input }
+            ComposerHarness { input, width: None }
         });
         let input = input_entity.expect("composer input should be created");
         let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);

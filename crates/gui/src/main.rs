@@ -21,6 +21,7 @@ mod assets;
 mod components;
 mod glide;
 mod i18n;
+mod improve;
 mod labs;
 mod motion;
 #[cfg(windows)]
@@ -34,6 +35,7 @@ mod updates;
 mod utils;
 mod video;
 mod views;
+mod winter;
 
 use gpui::{
     App, AppContext, Bounds, Pixels, SharedString, Size, WindowBounds, WindowOptions, px, size,
@@ -59,6 +61,7 @@ fn main() {
     for line in renamed {
         log::info!("{line}");
     }
+    crate::improve::start();
     // Before anything reads it: the first read is what settles the default.
     crate::platform::clocks();
     // Before the session exists, so the ask cannot be missed: `shutdown` keeps
@@ -155,6 +158,12 @@ fn open_the_window() {
         let opening = cx.open_window(options, move |window, cx| {
             crate::platform::window_placement::keep_title_bar_on_screen(window);
             let view = cx.new(WhatsAppApp::new);
+            let unsent = view.downgrade();
+            cx.on_app_quit(move |cx| {
+                let _ = unsent.update(cx, |app, cx| app.save_drafts_now(cx));
+                async {}
+            })
+            .detach();
             let notification_view = view.downgrade();
             let notification_window = window.window_handle();
             let app_notification_window = notification_window;

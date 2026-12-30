@@ -92,8 +92,8 @@ pub(crate) fn gutter_width(metrics: Metrics) -> Pixels {
 }
 
 /// How much of the row is free on the icons' side of the bubble.
-fn room(bubble: Bounds<Pixels>, row: Bounds<Pixels>, from_me: bool, gap: Pixels) -> Pixels {
-    if from_me {
+fn room(bubble: Bounds<Pixels>, row: Bounds<Pixels>, on_the_right: bool, gap: Pixels) -> Pixels {
+    if on_the_right {
         bubble.left() - gap - row.left()
     } else {
         row.right() - gap - bubble.right()
@@ -106,10 +106,10 @@ fn origin(
     bubble: Bounds<Pixels>,
     seen: Bounds<Pixels>,
     icons: Size<Pixels>,
-    from_me: bool,
+    on_the_right: bool,
     gap: Pixels,
 ) -> Point<Pixels> {
-    let x = if from_me {
+    let x = if on_the_right {
         bubble.left() - gap - icons.width
     } else {
         bubble.right() + gap
@@ -292,6 +292,12 @@ impl HoverIcons {
 
     /// The quick reactions over the icons at `beside`, or under them where
     /// `seen` ends too soon. They float, so no message makes room for them.
+    /// Our own bubbles are on the right, or on the left in a window laid out
+    /// from right to left.
+    fn on_the_right(&self) -> bool {
+        self.from_me != gpui::right_to_left()
+    }
+
     fn strip(
         &self,
         beside: Bounds<Pixels>,
@@ -307,7 +313,7 @@ impl HoverIcons {
         } else {
             beside.bottom() + gap
         };
-        let (anchor, x) = match (self.from_me, above) {
+        let (anchor, x) = match (self.on_the_right(), above) {
             (false, true) => (Anchor::BottomLeft, beside.left()),
             (false, false) => (Anchor::TopLeft, beside.left()),
             (true, true) => (Anchor::BottomRight, beside.right()),
@@ -450,7 +456,7 @@ impl Element for HoverIcons {
         let gap = self.metrics.space_md();
         let parts = fitting(
             self.answers,
-            room(bubble, row, self.from_me, gap),
+            room(bubble, row, self.on_the_right(), gap),
             self.metrics,
         );
         if parts.is_empty() {
@@ -469,7 +475,7 @@ impl Element for HoverIcons {
             .in_sight
             .get()
             .unwrap_or_else(|| window.content_mask().bounds);
-        let at = origin(bubble, seen, size, self.from_me, gap);
+        let at = origin(bubble, seen, size, self.on_the_right(), gap);
         icons.prepaint_at(at, window, cx);
         let mut drawn = vec![icons];
         if self.picker_open && !self.picker_full && seen.intersects(&bubble) {

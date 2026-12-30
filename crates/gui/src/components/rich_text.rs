@@ -122,9 +122,9 @@ impl BubbleText {
     pub fn of_message(message: &velo_core::ChatMessage) -> Self {
         if message.revoked && !crate::labs::hidden_by_delete(message) {
             if message.content.is_empty() {
-                return Self::of("⊘ Deleted");
+                return Self::of(crate::tr!(DeletedMark));
             }
-            let label = "⊘ Deleted · ";
+            let label = crate::tr!(DeletedWithText);
             let mentions: Option<Vec<_>> = message.mentions.as_ref().map(|mentions| {
                 mentions
                     .iter()
@@ -214,7 +214,12 @@ pub(crate) fn render_message_segment(
 ) -> impl IntoElement + use<> {
     let content = message_segment(parsed, selection_key, document_order, link_ink, cx);
     if !gpui::reads_right_to_left(&parsed.text) {
-        return content;
+        if !gpui::right_to_left() {
+            return content;
+        }
+        // Other scripts keep starting at the left in an Arabic window.
+        use gpui::{ParentElement as _, Styled as _, div};
+        return div().text_left().child(content).into_any_element();
     }
     // Arabic, Hebrew, Persian and Urdu start each line at the right.
     use gpui::{ParentElement as _, Styled as _, div};

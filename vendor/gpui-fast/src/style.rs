@@ -650,6 +650,7 @@ impl Style {
         bounds: Bounds<Pixels>,
         rem_size: Pixels,
     ) -> Option<ContentMask<Pixels>> {
+        let border_widths = crate::fast::mirror::edges(&self.border_widths);
         match self.overflow {
             Point {
                 x: Overflow::Visible,
@@ -663,10 +664,10 @@ impl Style {
                     .border_color
                     .is_some_and(|color| !color.is_transparent())
                 {
-                    min.x += self.border_widths.left.to_pixels(rem_size);
-                    max.x -= self.border_widths.right.to_pixels(rem_size);
-                    min.y += self.border_widths.top.to_pixels(rem_size);
-                    max.y -= self.border_widths.bottom.to_pixels(rem_size);
+                    min.x += border_widths.left.to_pixels(rem_size);
+                    max.x -= border_widths.right.to_pixels(rem_size);
+                    min.y += border_widths.top.to_pixels(rem_size);
+                    max.y -= border_widths.bottom.to_pixels(rem_size);
                 }
 
                 let bounds = match (
@@ -713,8 +714,7 @@ impl Style {
         }
 
         let rem_size = window.rem_size();
-        let corner_radii = self
-            .corner_radii
+        let corner_radii = crate::fast::mirror::corners(&self.corner_radii)
             .to_pixels(rem_size)
             .clamp_radii_for_quad_size(bounds.size);
 
@@ -752,7 +752,8 @@ impl Style {
         crate::fast::rounded_clip::paint_children(self, bounds, window, cx, continuation);
 
         if self.is_border_visible() {
-            let border_widths = self.border_widths.to_pixels(rem_size);
+            let border_widths =
+                crate::fast::mirror::edges(&self.border_widths).to_pixels(rem_size);
             let mut background = self.border_color.unwrap_or_default();
             background.a = 0.;
             window.paint_quad(quad(

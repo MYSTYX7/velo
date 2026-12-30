@@ -132,7 +132,7 @@ fn one_module(chosen: crate::platform::picker::Chosen) -> Result<Option<Module>,
         .rsplit_once('.')
         .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("wasm"))
     {
-        return Err(format!("{} is not a .wasm module.", file.file_name));
+        return Err(crate::tr!(not_a_plugin, file.file_name));
     }
     Ok(Some(Module {
         file_name: file.file_name,

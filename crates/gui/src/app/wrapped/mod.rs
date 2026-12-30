@@ -123,10 +123,10 @@ impl WhatsAppApp {
                     };
                     cx.background_spawn(async move { artwork::render(&stats) })
                         .await
-                        .ok_or("Could not draw your recap.")
+                        .ok_or(crate::tr!(WrappedNotDrawn))
                 }
-                Some(Ok(Ok(_))) => Err("No chats from this year on this device."),
-                _ => Err("Could not load Wrapped. Close it and try again."),
+                Some(Ok(Ok(_))) => Err(crate::tr!(WrappedNoChats)),
+                _ => Err(crate::tr!(WrappedNotLoaded)),
             };
             let _ = app.update(cx, |app, cx| {
                 if let Some(story) = &mut app.wrapped.story {
@@ -147,7 +147,7 @@ impl WhatsAppApp {
             });
         });
         self.wrapped.story = Some(Story {
-            note: "Counting messages on this device...".into(),
+            note: crate::tr!(WrappedCounting).into(),
             hidden,
             _loading: Some(loading),
             ..Default::default()
@@ -159,7 +159,7 @@ impl WhatsAppApp {
         self.find_chat(jid)
             .map(|chat| chat.name.clone())
             .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "A chat".into())
+            .unwrap_or_else(|| crate::tr!(AChat).into())
     }
 }
 
@@ -183,9 +183,9 @@ pub(crate) fn banner(year: i32, owner: Entity<WhatsAppApp>) -> impl IntoElement 
                 .child(
                     div()
                         .font_weight(gpui::FontWeight::BOLD)
-                        .child(format!("Your {year} Wrapped")),
+                        .child(crate::tr!(wrapped_yours, year)),
                 )
-                .child(div().text_sm().child("View until Jan 7  →"))
+                .child(div().text_sm().child(crate::tr!(WrappedViewUntil)))
                 .on_click(move |_, window, cx| {
                     owner.update(cx, |app, cx| app.open_wrapped(window, cx));
                 }),
@@ -194,7 +194,7 @@ pub(crate) fn banner(year: i32, owner: Entity<WhatsAppApp>) -> impl IntoElement 
             Button::new("hide-wrapped")
                 .ghost()
                 .label("×")
-                .tooltip("Dismiss Wrapped")
+                .tooltip(crate::tr!(WrappedDismiss))
                 .on_click(move |_, _, cx| {
                     dismiss.update(cx, |app, cx| {
                         app.wrapped.dismissed = Some(year);
@@ -233,11 +233,11 @@ impl State {
         };
         if copy {
             cx.write_to_clipboard(ClipboardItem::new_image(card));
-            story.note = "Copied. Paste into a chat to share.".into();
+            story.note = crate::tr!(WrappedCopied).into();
         } else {
             let bytes = card.bytes.clone();
             let name = format!("Velo-Wrapped-{}.png", self.year.unwrap_or_default());
-            story.note = "Saving...".into();
+            story.note = crate::tr!(Saving).into();
             story._saving = Some(cx.spawn(async move |owner, cx| {
                 let saved = cx
                     .background_spawn(async move {
@@ -247,9 +247,9 @@ impl State {
                 let _ = owner.update(cx, |app, cx| {
                     if let Some(story) = &mut app.wrapped.story {
                         story.note = if saved {
-                            "Saved to Downloads".into()
+                            crate::tr!(SavedToDownloads).into()
                         } else {
-                            "Could not save the card.".into()
+                            crate::tr!(WrappedNotSaved).into()
                         };
                         cx.notify();
                     }
@@ -314,7 +314,7 @@ impl State {
                     .child(
                         Button::new("wrapped-close")
                             .label("×")
-                            .tooltip("Close Wrapped (Esc)")
+                            .tooltip(crate::tr!(WrappedClose))
                             .on_click(move |_, _, cx| {
                                 close.update(cx, |app, cx| {
                                     app.close_wrapped(cx);
@@ -332,7 +332,7 @@ impl State {
                         el.child(
                             Button::new("wrapped-prev")
                                 .label("‹")
-                                .tooltip("Previous slide")
+                                .tooltip(crate::tr!(PreviousSlide))
                                 .on_click(move |_, _, cx| {
                                     previous.update(cx, |app, cx| app.wrapped.step(-1, cx));
                                 }),
@@ -343,7 +343,7 @@ impl State {
                         el.child(
                             Button::new("wrapped-next")
                                 .label("›")
-                                .tooltip("Next slide")
+                                .tooltip(crate::tr!(NextSlide))
                                 .on_click(move |_, _, cx| {
                                     next.update(cx, |app, cx| app.wrapped.step(1, cx));
                                 }),
@@ -356,14 +356,16 @@ impl State {
                         .flex()
                         .justify_center()
                         .gap_2()
-                        .child(Button::new("wrapped-save").label("Save").on_click(
-                            move |_, _, cx| {
-                                save.update(cx, |app, cx| app.wrapped.export(false, cx));
-                            },
-                        ))
+                        .child(
+                            Button::new("wrapped-save")
+                                .label(crate::tr!(Save))
+                                .on_click(move |_, _, cx| {
+                                    save.update(cx, |app, cx| app.wrapped.export(false, cx));
+                                }),
+                        )
                         .child(
                             Button::new("wrapped-share")
-                                .label("Copy to share")
+                                .label(crate::tr!(CopyToShare))
                                 .on_click(move |_, _, cx| {
                                     owner.update(cx, |app, cx| app.wrapped.export(true, cx));
                                 }),
@@ -371,11 +373,6 @@ impl State {
                 )
             })
             .child(div().text_center().text_sm().child(story.note.clone()))
-            .child(
-                div()
-                    .text_center()
-                    .text_sm()
-                    .child("Local chats · Jan 1 to Dec 23"),
-            )
+            .child(div().text_center().text_sm().child(crate::tr!(WrappedSpan)))
     }
 }

@@ -62,7 +62,7 @@ pub struct AccountRow {
 pub(super) struct Accounts {
     list: Vec<AccountOverview>,
     /// Unsent text of the accounts this window has left, by chat.
-    drafts: HashMap<AccountId, HashMap<String, InputContent>>,
+    pub(super) drafts: HashMap<AccountId, HashMap<String, InputContent>>,
     /// Files waiting to be sent from them, by chat as well.
     waiting_files: HashMap<AccountId, HashMap<String, crate::components::WaitingFiles>>,
     /// The supervisor accepted removal but may still be draining the session.
@@ -831,7 +831,9 @@ impl WhatsAppApp {
         self.close_command_palette(cx);
         self.close_poll_composer(cx);
         self.close_camera_capture(cx);
+        self.close_sticker_maker(cx);
         self.close_sticker_hub(cx);
+        self.forget_transcripts();
         self.close_schedule_picker(cx);
         self.close_scheduled_list(cx);
         self.cancel_chat_confirmation(cx);
@@ -1111,6 +1113,7 @@ impl WhatsAppApp {
             save |= self.account_selection.pictures.remove(&id.get()).is_some();
             false
         });
+        self.drafts_changed(cx);
         if save {
             self.save_account_selection(cx);
         }

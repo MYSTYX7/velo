@@ -162,7 +162,7 @@ pub(crate) fn restore_quoted(msg: &mut wa::Message, stanza_id: &str, quoted: wa:
             return None;
         }
         let quoted = slot.take()?;
-        ctx.quoted_message = buffa::MessageField::some(quoted);
+        ctx.quoted_message = waproto::protobuf::MessageField::some(quoted);
         Some(())
     });
 }
@@ -186,7 +186,7 @@ pub(crate) fn quote_link(msg: &wa::Message) -> Option<QuoteTarget> {
 pub(crate) fn inject_quoted(msg: &mut wa::Message, stanza_id: &str, quoted: &wa::Message) -> bool {
     with_contexts_mut(msg, |ctx| {
         if ctx.stanza_id.as_deref() == Some(stanza_id) && !ctx.quoted_message.is_set() {
-            ctx.quoted_message = buffa::MessageField::some(quoted.clone());
+            ctx.quoted_message = waproto::protobuf::MessageField::some(quoted.clone());
             Some(())
         } else {
             None
@@ -201,7 +201,7 @@ pub(crate) fn deleted_original() -> wa::Message {
     let mut revoke = wa::message::ProtocolMessage::default();
     revoke.r#type = Some(wa::message::protocol_message::Type::REVOKE);
     let mut message = wa::Message::default();
-    message.protocol_message = buffa::MessageField::some(revoke);
+    message.protocol_message = waproto::protobuf::MessageField::some(revoke);
     message
 }
 
@@ -216,7 +216,7 @@ pub(crate) fn deleted_original() -> wa::Message {
 /// or not. Either way a bot-metadata, thread-id, or reporting-token envelope
 /// is never touched.
 fn is_secret_only(ctx: &wa::MessageContextInfo) -> bool {
-    use buffa::Message as _;
+    use waproto::protobuf::Message as _;
     ctx.message_secret.is_some()
         && !ctx.device_list_metadata.is_set()
         && ctx.device_list_metadata_version.is_none()
@@ -255,7 +255,7 @@ fn is_secret_only(ctx: &wa::MessageContextInfo) -> bool {
 ///
 /// Returns true when the message was touched.
 pub(crate) fn strip_redundant_secret(msg: &mut wa::Message) -> bool {
-    use buffa::Message as _;
+    use waproto::protobuf::Message as _;
     // A vote that cannot find its secret is a refusal, not a retryable
     // error — and the stored copy is the only copy this crate can read
     // back. Strip nothing here; the envelope is the ballot's key.
@@ -668,7 +668,7 @@ pub(crate) enum StorageProtoError {
     #[error("decompress: {0}")]
     Decompress(#[from] std::io::Error),
     #[error("decode: {0}")]
-    Decode(#[from] buffa::DecodeError),
+    Decode(#[from] waproto::protobuf::DecodeError),
 }
 
 #[cfg(test)]
@@ -677,20 +677,20 @@ mod tests {
     // helpers; only `wa::Message` does).
     #![allow(clippy::disallowed_methods)]
     use super::*;
-    use buffa::Message as _;
     use wacore::proto_helpers::MessageBuilderExt as _;
+    use waproto::protobuf::Message as _;
 
     fn text_reply(stanza_id: &str, participant: &str, quoted: wa::Message) -> wa::Message {
         {
             let mut constructed: wa::Message = Default::default();
-            constructed.extended_text_message = buffa::MessageField::some({
+            constructed.extended_text_message = waproto::protobuf::MessageField::some({
                 let mut constructed: wa::message::ExtendedTextMessage = Default::default();
                 constructed.text = Some("pong".into());
-                constructed.context_info = buffa::MessageField::some({
+                constructed.context_info = waproto::protobuf::MessageField::some({
                     let mut constructed: wa::ContextInfo = Default::default();
                     constructed.stanza_id = Some(stanza_id.into());
                     constructed.participant = Some(participant.into());
-                    constructed.quoted_message = buffa::MessageField::some(quoted);
+                    constructed.quoted_message = waproto::protobuf::MessageField::some(quoted);
                     constructed
                 });
                 constructed
@@ -738,7 +738,7 @@ mod tests {
     #[test]
     fn secret_only_envelope_is_stripped_entirely() {
         let mut msg = wa::Message::text("hi");
-        msg.message_context_info = buffa::MessageField::some({
+        msg.message_context_info = waproto::protobuf::MessageField::some({
             let mut constructed: wa::MessageContextInfo = Default::default();
             constructed.message_secret = Some(vec![7u8; 32]);
             constructed
@@ -751,7 +751,7 @@ mod tests {
     fn secret_envelope_on_a_poll_creation_is_kept_for_voting() {
         let mut msg = {
             let mut constructed: wa::Message = Default::default();
-            constructed.poll_creation_message_v3 = buffa::MessageField::some({
+            constructed.poll_creation_message_v3 = waproto::protobuf::MessageField::some({
                 let mut constructed: wa::message::PollCreationMessage = Default::default();
                 constructed.name = Some("Onde jantamos?".into());
                 constructed.options = ["Centro", "Praia"]
@@ -766,7 +766,7 @@ mod tests {
                 constructed.selectable_options_count = Some(1);
                 constructed
             });
-            constructed.message_context_info = buffa::MessageField::some({
+            constructed.message_context_info = waproto::protobuf::MessageField::some({
                 let mut constructed: wa::MessageContextInfo = Default::default();
                 constructed.message_secret = Some(vec![7u8; 32]);
                 constructed
@@ -785,8 +785,9 @@ mod tests {
     fn v5_v6_poll_secrets_survive_storage_compaction() {
         let v5 = {
             let mut constructed: wa::Message = Default::default();
-            constructed.poll_creation_message_v5 = buffa::MessageField::some(Default::default());
-            constructed.message_context_info = buffa::MessageField::some({
+            constructed.poll_creation_message_v5 =
+                waproto::protobuf::MessageField::some(Default::default());
+            constructed.message_context_info = waproto::protobuf::MessageField::some({
                 let mut constructed: wa::MessageContextInfo = Default::default();
                 constructed.message_secret = Some(vec![9; 32]);
                 constructed
@@ -795,8 +796,9 @@ mod tests {
         };
         let v6 = {
             let mut constructed: wa::Message = Default::default();
-            constructed.poll_creation_message_v6 = buffa::MessageField::some(Default::default());
-            constructed.message_context_info = buffa::MessageField::some({
+            constructed.poll_creation_message_v6 =
+                waproto::protobuf::MessageField::some(Default::default());
+            constructed.message_context_info = waproto::protobuf::MessageField::some({
                 let mut constructed: wa::MessageContextInfo = Default::default();
                 constructed.message_secret = Some(vec![8; 32]);
                 constructed
@@ -820,10 +822,11 @@ mod tests {
     #[test]
     fn secret_envelope_with_bot_metadata_is_untouched() {
         let mut msg = wa::Message::text("hi");
-        msg.message_context_info = buffa::MessageField::some({
+        msg.message_context_info = waproto::protobuf::MessageField::some({
             let mut constructed: wa::MessageContextInfo = Default::default();
             constructed.message_secret = Some(vec![7u8; 32]);
-            constructed.bot_metadata = buffa::MessageField::some(wa::BotMetadata::default());
+            constructed.bot_metadata =
+                waproto::protobuf::MessageField::some(wa::BotMetadata::default());
             constructed
         });
         assert!(!strip_redundant_secret(&mut msg));
@@ -848,7 +851,7 @@ mod tests {
         // envelope still reads as secret-only and the strip proceeds.
         assert_eq!(decoded.encode_to_vec().len(), ctx.encode_to_vec().len());
         let mut msg = wa::Message::text("hi");
-        msg.message_context_info = buffa::MessageField::some(decoded);
+        msg.message_context_info = waproto::protobuf::MessageField::some(decoded);
         assert!(strip_redundant_secret(&mut msg));
         assert!(msg.message_context_info.as_option().is_none());
     }
@@ -880,7 +883,7 @@ mod tests {
         }
         let msg = {
             let mut constructed: wa::Message = Default::default();
-            constructed.image_message = buffa::MessageField::some({
+            constructed.image_message = waproto::protobuf::MessageField::some({
                 let mut constructed: wa::message::ImageMessage = Default::default();
                 constructed.file_sha256 = Some(bytes);
                 constructed

@@ -170,11 +170,7 @@ impl WhatsAppApp {
             if app.selected_chat.as_deref() == Some(action.jid.as_ref()) {
                 app.close_chat(window, cx);
             }
-            app.notify_user(
-                "Chat hidden. Show it again from Settings → Velo Labs.",
-                notices::Tone::Info,
-                cx,
-            );
+            app.notify_user(crate::tr!(ChatHidden), notices::Tone::Info, cx);
         }))
         .on_action(cx.listener(|app, action: &PinChat, _window, cx| {
             app.run_chat_action(action.jid.to_string(), ChatAction::Pin(action.pin), cx);
@@ -364,11 +360,7 @@ impl WhatsAppApp {
         cx: &mut Context<Self>,
     ) {
         let Some(client) = self.client.as_ref() else {
-            self.notify_user(
-                "Velo is not connected yet. Try again in a moment.",
-                notices::Tone::Problem,
-                cx,
-            );
+            self.notify_user(crate::tr!(NotConnectedYet), notices::Tone::Problem, cx);
             return;
         };
         let write = matches!(action, ChatAction::ManageMember { .. }).then(|| {
@@ -414,11 +406,9 @@ impl WhatsAppApp {
                         notices::Tone::Problem,
                         cx,
                     ),
-                    Err(_) => app.notify_user(
-                        "Velo lost its connection before WhatsApp answered.",
-                        notices::Tone::Problem,
-                        cx,
-                    ),
+                    Err(_) => {
+                        app.notify_user(crate::tr!(LostBeforeAnswer), notices::Tone::Problem, cx)
+                    }
                 }
             });
         })
@@ -439,7 +429,7 @@ impl WhatsAppApp {
                 }
                 self.departed_chats.insert(jid.to_owned());
                 self.message_list_cache.borrow_mut().remove(jid);
-                self.notify_user("Chat deleted", notices::Tone::Info, cx);
+                self.notify_user(crate::tr!(ChatDeleted), notices::Tone::Info, cx);
             }
             ChatAction::Block(block) => {
                 self.blocked.insert(jid.to_owned(), *block);
@@ -480,7 +470,7 @@ impl WhatsAppApp {
                 }
                 if matches!(other, ChatAction::Clear) {
                     self.message_list_cache.borrow_mut().remove(jid);
-                    self.notify_user("Chat cleared", notices::Tone::Info, cx);
+                    self.notify_user(crate::tr!(ChatCleared), notices::Tone::Info, cx);
                 }
                 if let ChatAction::Archive(archive) = other {
                     if *archive && self.selected_chat.as_deref() == Some(jid) {
@@ -488,9 +478,9 @@ impl WhatsAppApp {
                     }
                     self.notify_user(
                         if *archive {
-                            "Chat archived"
+                            crate::tr!(ChatArchived)
                         } else {
-                            "Chat unarchived"
+                            crate::tr!(ChatUnarchived)
                         },
                         notices::Tone::Info,
                         cx,
@@ -510,20 +500,20 @@ impl WhatsAppApp {
 
 fn chat_action_failed(action: &ChatAction) -> &'static str {
     match action {
-        ChatAction::Pin(true) => "Couldn't pin this chat.",
-        ChatAction::Pin(false) => "Couldn't unpin this chat.",
-        ChatAction::Mute(Some(0)) => "Couldn't unmute this chat.",
-        ChatAction::Mute(_) => "Couldn't mute this chat.",
-        ChatAction::Archive(true) => "Couldn't archive this chat.",
-        ChatAction::Archive(false) => "Couldn't unarchive this chat.",
-        ChatAction::MarkUnread => "Couldn't mark this chat unread.",
-        ChatAction::Clear => "Couldn't clear this chat.",
-        ChatAction::Delete => "Couldn't delete this chat.",
+        ChatAction::Pin(true) => crate::tr!(CouldNotPinChat),
+        ChatAction::Pin(false) => crate::tr!(CouldNotUnpinChat),
+        ChatAction::Mute(Some(0)) => crate::tr!(CouldNotUnmuteChat),
+        ChatAction::Mute(_) => crate::tr!(CouldNotMuteChat),
+        ChatAction::Archive(true) => crate::tr!(CouldNotArchiveChat),
+        ChatAction::Archive(false) => crate::tr!(CouldNotUnarchiveChat),
+        ChatAction::MarkUnread => crate::tr!(CouldNotMarkUnread),
+        ChatAction::Clear => crate::tr!(CouldNotClearChat),
+        ChatAction::Delete => crate::tr!(CouldNotDeleteChat),
         ChatAction::Block(true) => crate::tr!(BlockFailed),
         ChatAction::Block(false) => crate::tr!(UnblockFailed),
         ChatAction::ManageMember { .. } => crate::tr!(MembershipUnconfirmed),
         ChatAction::Group { .. } => crate::tr!(GroupOperationFailed),
-        ChatAction::UnmuteStatus => "Couldn't unmute this contact's status updates.",
+        ChatAction::UnmuteStatus => crate::tr!(CouldNotUnmuteStatus),
     }
 }
 
@@ -564,18 +554,18 @@ pub(super) fn render_chat_confirmation(
             crate::tr!(Block),
         ),
         Irreversible::Delete => (
-            format!("Delete chat with {}?", confirmation.name),
+            crate::tr!(confirm_delete_chat, confirmation.name),
             if confirmation.is_group {
-                "The chat and its media are removed from this device, your phone and your other linked devices. You stay in the group."
+                crate::tr!(DeleteGroupChatHint)
             } else {
-                "The chat and its media are removed from this device, your phone and your other linked devices."
+                crate::tr!(DeleteChatHint)
             },
-            "Delete chat",
+            crate::tr!(DeleteChat),
         ),
         Irreversible::Clear => (
-            format!("Clear this chat with {}?", confirmation.name),
-            "Every message in this chat is removed on all your devices. Starred messages are kept, and the chat stays in your list.",
-            "Clear chat",
+            crate::tr!(confirm_clear_chat, confirmation.name),
+            crate::tr!(ClearChatHint),
+            crate::tr!(ClearChat),
         ),
     };
     let cancel = app.clone();
@@ -645,7 +635,7 @@ impl WhatsAppApp {
         };
         let pin = input.read(cx).value().trim().to_string();
         if pin.len() < 4 || !pin.chars().all(|c| c.is_ascii_digit()) {
-            self.notify_user("Use at least four digits.", notices::Tone::Problem, cx);
+            self.notify_user(crate::tr!(PinTooShort), notices::Tone::Problem, cx);
             return;
         }
         let labs = crate::labs::current();
@@ -654,17 +644,13 @@ impl WhatsAppApp {
             if labs.pin_matches(&pin) {
                 self.hidden_unlocked = true;
             } else {
-                self.notify_user("That PIN isn't right.", notices::Tone::Problem, cx);
+                self.notify_user(crate::tr!(PinWrong), notices::Tone::Problem, cx);
             }
         } else {
             let hash = crate::labs::hash_pin(&pin);
             self.change_labs(move |l| l.hidden_pin = Some(hash), cx);
             self.hidden_unlocked = true;
-            self.notify_user(
-                "PIN saved. Hidden chats stay locked until you enter it.",
-                notices::Tone::Info,
-                cx,
-            );
+            self.notify_user(crate::tr!(PinSaved), notices::Tone::Info, cx);
         }
         input.update(cx, |input, cx| input.set_value("", window, cx));
         cx.notify();
@@ -683,11 +669,7 @@ impl WhatsAppApp {
             .to_string();
         let body = text.read(cx).value().trim().to_string();
         if name.is_empty() || body.is_empty() || name.contains(char::is_whitespace) {
-            self.notify_user(
-                "Give the quick reply a one-word shortcut and some text.",
-                notices::Tone::Problem,
-                cx,
-            );
+            self.notify_user(crate::tr!(QuickReplyNeedsBoth), notices::Tone::Problem, cx);
             return;
         }
         self.change_labs(
@@ -711,7 +693,7 @@ impl WhatsAppApp {
     ) {
         if let Err(error) = crate::labs::update(change) {
             self.notify_user(
-                format!("Velo Labs couldn't save that: {error}"),
+                crate::tr!(labs_not_saved, error),
                 notices::Tone::Problem,
                 cx,
             );

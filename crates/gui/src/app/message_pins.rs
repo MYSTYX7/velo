@@ -10,7 +10,7 @@ pub struct SetPin {
 
 impl WhatsAppApp {
     pub(crate) fn reveal_pinned_message(&mut self, jid: &str, id: &str, cx: &mut Context<Self>) {
-        self.reveal_message(jid, id, "This pinned message is unavailable.", cx);
+        self.reveal_message(jid, id, crate::tr!(PinnedUnavailable), cx);
     }
 
     /// Show the message a reply answers, in the group it is in if that is
@@ -27,11 +27,7 @@ impl WhatsAppApp {
             return;
         };
         if self.find_chat(group).is_none() {
-            self.notify_user(
-                "This message is not on this computer.",
-                notices::Tone::Info,
-                cx,
-            );
+            self.notify_user(crate::tr!(MessageNotHere), notices::Tone::Info, cx);
             return;
         }
         self.open_search_hit(group.to_owned(), id.to_owned(), window, cx);
@@ -51,7 +47,7 @@ impl WhatsAppApp {
         let Some(jid) = self.selected_destination_jid() else {
             return;
         };
-        self.reveal_message(&jid, id, "This message is not on this computer.", cx);
+        self.reveal_message(&jid, id, crate::tr!(MessageNotHere), cx);
     }
 
     /// Scroll to a message, loading it first when it has to be. `missing` is
@@ -75,11 +71,7 @@ impl WhatsAppApp {
             return;
         }
         let Some(client) = &self.client else {
-            self.notify_user(
-                "Connect to Velo to load this message.",
-                notices::Tone::Problem,
-                cx,
-            );
+            self.notify_user(crate::tr!(ConnectToLoadMessage), notices::Tone::Problem, cx);
             return;
         };
         let (jid, id) = (jid.to_owned(), id.to_owned());
@@ -122,7 +114,7 @@ impl WhatsAppApp {
             return;
         }
         let Some(client) = &self.client else {
-            self.notify_user("Velo is disconnected.", notices::Tone::Problem, cx);
+            self.notify_user(crate::tr!(VeloDisconnected), notices::Tone::Problem, cx);
             return;
         };
         let answer =
@@ -130,7 +122,7 @@ impl WhatsAppApp {
         cx.spawn(async move |entity: WeakEntity<Self>, cx| {
             let result = answer
                 .await
-                .unwrap_or_else(|_| Err("Connection closed before WhatsApp answered.".into()));
+                .unwrap_or_else(|_| Err(crate::tr!(ClosedBeforeAnswer).into()));
             if let Err(error) = result {
                 let _ = entity.update(cx, |app, cx| {
                     app.notify_user(error, notices::Tone::Problem, cx)

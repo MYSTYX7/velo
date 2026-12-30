@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use gpui::{prelude::*, *};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::InputState;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _};
 use velo_core::{Chat, GroupMember, GroupRoster, MediaType, ParticipantChange};
@@ -32,11 +32,11 @@ pub(crate) fn describe_address(jid: &str) -> (Option<String>, &'static str) {
     let user = user.split([':', '.']).next().unwrap_or(user);
     match server {
         "s.whatsapp.net" | "c.us" if user.chars().all(|c| c.is_ascii_digit()) => {
-            (Some(format_number(user)), "Phone")
+            (Some(format_number(user)), crate::tr!(PhoneWord))
         }
-        "lid" => (None, "Number hidden by WhatsApp (privacy ID)"),
-        "g.us" => (None, "Group"),
-        "newsletter" => (None, "Channel"),
+        "lid" => (None, crate::tr!(NumberHidden)),
+        "g.us" => (None, crate::tr!(Group)),
+        "newsletter" => (None, crate::tr!(Channel)),
         _ => (None, ""),
     }
 }
@@ -96,12 +96,14 @@ fn counts(chat: &Chat) -> Counts {
 
 fn mute_line(chat: &Chat) -> String {
     match chat.muted_until {
-        Some(until) if until == chrono::DateTime::<chrono::Utc>::MAX_UTC => "Muted".into(),
-        Some(until) if until > velo_core::clock::now_utc() => format!(
-            "Muted until {}",
-            until.with_timezone(&chrono::Local).format("%b %-d, %H:%M")
+        Some(until) if until == chrono::DateTime::<chrono::Utc>::MAX_UTC => {
+            crate::tr!(Muted).into()
+        }
+        Some(until) if until > velo_core::clock::now_utc() => crate::tr!(
+            muted_until,
+            crate::utils::when(&until.with_timezone(&chrono::Local))
         ),
-        _ => "On".into(),
+        _ => crate::tr!(OnWord).into(),
     }
 }
 
@@ -296,7 +298,7 @@ fn directory(
         .child(
             div()
                 .px(metrics.space_lg())
-                .child(Input::new(input).cleanable(true)),
+                .child(crate::components::text_field(input).cleanable(true)),
         )
         .child(
             div()
@@ -726,7 +728,7 @@ pub fn render(
                                 action(
                                     "info-call",
                                     Icon::new(ProductIcon::Phone),
-                                    "Audio",
+                                    crate::tr!(AttachAudio),
                                     can_call,
                                 )
                                 .on_click(move |_, _, cx| {
@@ -739,7 +741,7 @@ pub fn render(
                                 action(
                                     "info-video",
                                     Icon::new(ProductIcon::Video),
-                                    "Video",
+                                    crate::tr!(Video),
                                     can_call,
                                 )
                                 .on_click(move |_, _, cx| {
@@ -914,14 +916,14 @@ pub fn render(
                             .ghost()
                             .small()
                             .icon(IconName::Copy)
-                            .label("Copy number")
+                            .label(crate::tr!(CopyNumber))
                             .on_click(move |_, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
                             }),
                     )
                 }))
                 // Shared: counts, and the way into the full list.
-                .child(section("Media, links and docs"))
+                .child(section(crate::tr!(MediaLinksDocs)))
                 .child(
                     div()
                         .id("info-open-files")
@@ -994,11 +996,11 @@ pub fn render(
                         .pt(metrics.space_xxs())
                         .text_size(metrics.text_micro())
                         .text_color(cx.theme().muted_foreground)
-                        .child("Counts cover the messages loaded so far."),
+                        .child(crate::tr!(CountsLoadedOnly)),
                 )
                 // About this conversation.
-                .child(section("Chat"))
-                .child(fact("Notifications", mute_line(chat).into()))
+                .child(section(crate::tr!(ChatWord)))
+                .child(fact(crate::tr!(Notifications), mute_line(chat).into()))
                 .child(
                     div().py(metrics.space_sm()).child(
                         Button::new("info-mute")
@@ -1024,17 +1026,22 @@ pub fn render(
                     ),
                 )
                 .child(fact(
-                    "Pinned",
+                    crate::tr!(Pinned),
                     if chat.pinned_at.is_some() {
-                        "Yes"
+                        crate::tr!(YesWord)
                     } else {
-                        "No"
+                        crate::tr!(NoWord)
                     }
                     .into(),
                 ))
                 .child(fact(
-                    "Archived",
-                    if chat.archived { "Yes" } else { "No" }.into(),
+                    crate::tr!(Archived),
+                    if chat.archived {
+                        crate::tr!(YesWord)
+                    } else {
+                        crate::tr!(NoWord)
+                    }
+                    .into(),
                 ))
                 .when_some(blocked, |el, blocked| {
                     let button = Button::new("info-block")
@@ -1069,10 +1076,7 @@ pub fn render(
                                 .mt(metrics.scaled(3.))
                                 .text_color(cx.theme().muted_foreground),
                         )
-                        .child(div().flex_1().min_w_0().child(
-                            "Messages and calls are end-to-end encrypted. Only the people in \
-                             this chat can read or listen to them.",
-                        )),
+                        .child(div().flex_1().min_w_0().child(crate::tr!(ChatIsEncrypted))),
                 ),
         )
         .into_any_element()

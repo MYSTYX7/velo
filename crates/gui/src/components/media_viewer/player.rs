@@ -12,7 +12,6 @@ use gpui::{
     Window, canvas, div, img, prelude::FluentBuilder as _, px, relative, size,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::spinner::Spinner;
 use gpui_component::{Icon, IconName, Sizable as _};
 
 use crate::app::{PlayerBar, ViewerVideoProps, WhatsAppApp};
@@ -181,7 +180,7 @@ fn overlay(
                 .py(metrics.space_sm())
                 .map(|pill| match video.progress {
                     Some(progress) => pill.child(progress),
-                    None => pill.child(Spinner::new().small().color(ink)),
+                    None => pill.child(parts::spinner("video-spinner", ink, cx)),
                 })
                 .child(crate::tr!(LoadingVideo))
                 .into_any_element(),
@@ -262,7 +261,8 @@ fn overlay(
             .on_click(move |_, _, cx| play.update(cx, |app, cx| app.toggle_viewer_video(cx))),
         )
         .child(time(video.position.min(total)))
-        .child(
+        // The start of a video is on the left in every language.
+        .child(gpui::left_to_right(
             Bar {
                 which: PlayerBar::Position,
                 label: crate::tr!(VideoPosition),
@@ -272,7 +272,7 @@ fn overlay(
             }
             .render(entity.clone(), metrics, cx)
             .flex_1(),
-        )
+        ))
         .child(time(total))
         .child(
             button(
@@ -292,7 +292,7 @@ fn overlay(
         )
         .when(!compact, |pill| {
             let volume = if video.muted { 0. } else { video.volume };
-            pill.child(
+            pill.child(gpui::left_to_right(
                 Bar {
                     which: PlayerBar::Volume,
                     label: crate::tr!(VideoVolume),
@@ -303,7 +303,7 @@ fn overlay(
                 .render(entity, metrics, cx)
                 .flex_shrink_0()
                 .w(metrics.scaled(72.)),
-            )
+            ))
         })
         .child(
             button(

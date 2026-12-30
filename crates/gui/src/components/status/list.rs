@@ -17,9 +17,9 @@ use gpui_component::{VirtualListScrollHandle, v_virtual_list};
 use std::{cell::RefCell, rc::Rc};
 
 use crate::app::WhatsAppApp;
+use crate::components::EmptyState;
 use crate::components::parts;
 use crate::components::status::status_ring;
-use crate::components::{EmptyState, ProductIcon};
 use crate::responsive::ResponsiveLayout;
 use crate::theme::{Metrics, material};
 use crate::utils::format_status_time;
@@ -409,7 +409,7 @@ fn render_recent(
                 .justify_center()
                 .child(
                     EmptyState::new(crate::tr!(NoStatusUpdates))
-                        .icon(ProductIcon::CircleDashed)
+                        .artwork(crate::components::Artwork::Status)
                         .description(crate::tr!(UpdatesFromYourContactsShowUpHereFor24Hours)),
                 )
                 .into_any_element(),
@@ -688,7 +688,7 @@ fn render_placeholder_row(
                 .ghost()
                 .large()
                 .disabled(true)
-                .tooltip("Posting a status update is not available yet"),
+                .tooltip(crate::tr!(StatusPostingLater)),
         )
         .child(
             parts::detail_stack()
@@ -701,7 +701,7 @@ fn render_placeholder_row(
                         .text_size(metrics.text_body())
                         .text_color(cx.theme().foreground)
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .child("My status"),
+                        .child(crate::tr!(MyStatus)),
                 )
                 .child(
                     div()
@@ -719,9 +719,9 @@ fn render_placeholder_row(
 /// has to read as a sentence rather than a bare number.
 fn update_count(count: usize) -> String {
     if count == 1 {
-        "1 update".to_string()
+        crate::tr!(OneUpdate).to_owned()
     } else {
-        format!("{count} updates")
+        crate::tr!(updates_count, count)
     }
 }
 

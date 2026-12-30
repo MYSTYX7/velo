@@ -13,7 +13,7 @@ use gpui_component::ActiveTheme as _;
 use gpui_component::Disableable as _;
 use gpui_component::FocusTrapElement as _;
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::InputState;
 
 pub(super) struct StickerHub {
     link: Entity<InputState>,
@@ -22,9 +22,8 @@ pub(super) struct StickerHub {
 
 impl WhatsAppApp {
     pub(super) fn open_sticker_hub(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let link = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Paste a link to a .wastickers or .zip pack")
-        });
+        let link =
+            cx.new(|cx| InputState::new(window, cx).placeholder(crate::tr!(StickerLinkHint)));
         self.sticker_hub = Some(StickerHub { link, busy: false });
         cx.notify();
     }
@@ -61,7 +60,7 @@ impl WhatsAppApp {
             let results = cx
                 .background_spawn(async move {
                     let root = sticker_import::packs_dir()
-                        .ok_or_else(|| "Velo's data folder could not be found.".to_string())?;
+                        .ok_or_else(|| crate::tr!(StickerNotKept).to_owned())?;
                     Ok::<_, String>(
                         paths
                             .iter()
@@ -90,11 +89,7 @@ impl WhatsAppApp {
         };
         let url = hub.link.read(cx).value().trim().to_string();
         if !url.starts_with("https://") {
-            self.notify_user(
-                "Paste a link that starts with https://",
-                notices::Tone::Problem,
-                cx,
-            );
+            self.notify_user(crate::tr!(StickerLinkHttps), notices::Tone::Problem, cx);
             return;
         }
         self.set_hub_busy(true, cx);
@@ -102,7 +97,7 @@ impl WhatsAppApp {
             let results = cx
                 .background_spawn(async move {
                     let root = sticker_import::packs_dir()
-                        .ok_or_else(|| "Velo's data folder could not be found.".to_string())?;
+                        .ok_or_else(|| crate::tr!(StickerNotKept).to_owned())?;
                     let (name, bytes) = imp::fetch(&url)?;
                     Ok::<_, String>(vec![sticker_import::import(&root, &name, &bytes)])
                 })
@@ -125,18 +120,14 @@ impl WhatsAppApp {
                 for result in results {
                     match result {
                         Ok(imported) => {
-                            let skipped = if imported.skipped > 0 {
-                                format!(" ({} couldn't be used)", imported.skipped)
-                            } else {
-                                String::new()
-                            };
+                            let (added, skipped) = (imported.added, imported.skipped);
+                            let title = imported.title;
                             self.notify_user(
-                                format!(
-                                    "Added {} sticker{} to “{}”{skipped}.",
-                                    imported.added,
-                                    if imported.added == 1 { "" } else { "s" },
-                                    imported.title
-                                ),
+                                if skipped > 0 {
+                                    crate::tr!(stickers_added_some, added, title, skipped)
+                                } else {
+                                    crate::tr!(stickers_added, added, title)
+                                },
                                 notices::Tone::Info,
                                 cx,
                             );
@@ -157,9 +148,57 @@ impl WhatsAppApp {
         cx.notify();
     }
 
+    /// Put a sticker of the panel among the favourites, or take it out.
+    pub(super) fn favourite_sticker(
+        &mut self,
+        which: &crate::components::input_area_view::PickerSticker,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::components::input_area_view::PickerSticker;
+        match which {
+            PickerSticker::Pack(name) => {
+                let kept = crate::labs::update(|labs| {
+                    let liked = &mut labs.favourite_stickers;
+                    if let Some(at) = liked.iter().position(|liked| liked == name) {
+                        liked.remove(at);
+                    } else {
+                        liked.insert(0, name.clone());
+                    }
+                });
+                if let Err(error) = kept {
+                    warn!("The favourite stickers were not saved: {error}");
+                }
+            }
+            PickerSticker::Message {
+                chat_jid,
+                message_id,
+            } => self.toggle_starred(chat_jid, message_id, cx),
+        }
+        self.refresh_picker(cx);
+    }
+
+    fn refresh_picker(&mut self, cx: &mut Context<Self>) {
+        let media = self.picker_media();
+        if let Some(input) = self.input_area.clone() {
+            input.update(cx, |view, cx| view.set_recent_media(media, cx));
+        }
+    }
+
+    pub(super) fn remove_sticker(&mut self, name: &str, cx: &mut Context<Self>) {
+        let removed = sticker_import::packs_dir()
+            .ok_or_else(|| "no data folder".to_owned())
+            .and_then(|root| sticker_import::remove_one(&root, name));
+        if let Err(error) = removed {
+            warn!("A sticker was not removed: {error}");
+        }
+        let _ = crate::labs::update(|labs| labs.favourite_stickers.retain(|liked| liked != name));
+        crate::components::sticker_packs::invalidate_user_shelves();
+        self.refresh_picker(cx);
+    }
+
     fn remove_sticker_pack(&mut self, id: String, cx: &mut Context<Self>) {
         let result = sticker_import::packs_dir()
-            .ok_or_else(|| "Velo's data folder could not be found.".to_string())
+            .ok_or_else(|| crate::tr!(StickerNotKept).to_owned())
             .and_then(|root| sticker_import::remove(&root, &id));
         crate::components::sticker_packs::invalidate_user_shelves();
         if let Err(error) = result {
@@ -178,14 +217,14 @@ mod imp {
         let response = ureq::get(url)
             .header("User-Agent", concat!("Velo/", env!("CARGO_PKG_VERSION")))
             .call()
-            .map_err(|error| format!("The link couldn't be opened ({error})."))?;
+            .map_err(|error| crate::tr!(sticker_link_failed, error))?;
         let mut bytes = Vec::new();
         response
             .into_body()
             .into_reader()
             .take(super::sticker_import::MAX_IMPORT as u64 + 1)
             .read_to_end(&mut bytes)
-            .map_err(|error| format!("The download was interrupted ({error})."))?;
+            .map_err(|error| crate::tr!(sticker_link_failed, error))?;
         let name = url
             .split(['?', '#'])
             .next()
@@ -200,7 +239,7 @@ mod imp {
 #[cfg(target_family = "wasm")]
 mod imp {
     pub(super) fn fetch(_: &str) -> Result<(String, Vec<u8>), String> {
-        Err("Download the pack, then add it as a file.".into())
+        Err(crate::tr!(StickerPackChoose).to_owned())
     }
 }
 
@@ -237,24 +276,20 @@ pub(super) fn render_sticker_hub(
                             .size(metrics.scaled(22.))
                             .text_color(cx.theme().green),
                         )
-                        .child(parts::dialog_title("Sticker Hub", cx)),
+                        .child(parts::dialog_title(crate::tr!(StickerPacks), cx)),
                 )
                 .child(
                     div()
                         .text_size(metrics.text_small())
                         .text_color(muted)
-                        .child(
-                            "Add packs shared as .wastickers or .zip files, or single pictures. \
-                             Each sticker is made 512 × 512 like WhatsApp's, and the pack \
-                             appears in your Stickers tab.",
-                        ),
+                        .child(crate::tr!(StickerPacksHint)),
                 )
                 .child(
                     Button::new("sticker-hub-file")
                         .label(if busy {
-                            "Adding…"
+                            crate::tr!(StickerPackAdding)
                         } else {
-                            "Choose a pack or pictures…"
+                            crate::tr!(StickerPackPick)
                         })
                         .primary()
                         .disabled(busy)
@@ -267,10 +302,14 @@ pub(super) fn render_sticker_hub(
                     div()
                         .flex()
                         .gap(metrics.space_md())
-                        .child(div().flex_1().child(Input::new(&hub.link)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(crate::components::text_field(&hub.link)),
+                        )
                         .child(
                             Button::new("sticker-hub-link")
-                                .label("Add from link")
+                                .label(crate::tr!(StickerPackLink))
                                 .outline()
                                 .disabled(busy)
                                 .when(!busy, |button| button.cursor_pointer())
@@ -285,9 +324,9 @@ pub(super) fn render_sticker_hub(
                         .text_size(metrics.text_small())
                         .text_color(muted)
                         .child(if shelves.is_empty() {
-                            "No packs added yet.".to_string()
+                            crate::tr!(StickerPacksNone)
                         } else {
-                            "Your packs".to_string()
+                            crate::tr!(StickerPacksYours)
                         }),
                 )
                 .children(shelves.into_iter().map(|shelf| {
@@ -322,15 +361,12 @@ pub(super) fn render_sticker_hub(
                                     div()
                                         .text_size(metrics.text_small())
                                         .text_color(muted)
-                                        .child(format!(
-                                            "{count} sticker{}",
-                                            if count == 1 { "" } else { "s" }
-                                        )),
+                                        .child(crate::tr!(sticker_count, count)),
                                 ),
                         )
                         .child(
                             Button::new(gpui::SharedString::from(format!("remove-pack-{id}")))
-                                .label("Remove")
+                                .label(crate::tr!(Remove))
                                 .ghost()
                                 .cursor_pointer()
                                 .on_click(move |_, _, cx| {
@@ -342,7 +378,7 @@ pub(super) fn render_sticker_hub(
                 .child(
                     parts::dialog_actions(cx).child(
                         Button::new("sticker-hub-done")
-                            .label("Done")
+                            .label(crate::tr!(CropDone))
                             .cursor_pointer()
                             .on_click(move |_, _, cx| {
                                 close.update(cx, |app, cx| {

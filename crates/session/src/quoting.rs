@@ -175,24 +175,24 @@ mod tests {
     use super::*;
     // Re-exported by waproto because its types permeate the generated API;
     // depending on it directly would mean version-matching that crate exactly.
-    use whatsapp_rust::waproto::buffa;
+    use whatsapp_rust::waproto;
     use whatsapp_rust::waproto::whatsapp::message;
 
     fn text_reply(context: wa::ContextInfo) -> wa::Message {
         {
             let mut constructed: wa::Message = Default::default();
-            constructed.extended_text_message = buffa::MessageField::some({
+            constructed.extended_text_message = waproto::protobuf::MessageField::some({
                 let mut constructed: message::ExtendedTextMessage = Default::default();
                 constructed.text = Some("e o áudio?".to_string());
-                constructed.context_info = buffa::MessageField::some(context);
+                constructed.context_info = waproto::protobuf::MessageField::some(context);
                 constructed
             });
             constructed
         }
     }
 
-    fn quoted_text(text: &str) -> buffa::MessageField<wa::Message> {
-        buffa::MessageField::some({
+    fn quoted_text(text: &str) -> waproto::protobuf::MessageField<wa::Message> {
+        waproto::protobuf::MessageField::some({
             let mut constructed: wa::Message = Default::default();
             constructed.conversation = Some(text.to_string());
             constructed
@@ -243,9 +243,9 @@ mod tests {
     fn reads_a_reply_sent_as_a_video_note() {
         let message = {
             let mut constructed: wa::Message = Default::default();
-            constructed.ptv_message = buffa::MessageField::some({
+            constructed.ptv_message = waproto::protobuf::MessageField::some({
                 let mut constructed: message::VideoMessage = Default::default();
-                constructed.context_info = buffa::MessageField::some({
+                constructed.context_info = waproto::protobuf::MessageField::some({
                     let mut constructed: wa::ContextInfo = Default::default();
                     constructed.stanza_id = Some("ORIGINAL".to_string());
                     constructed.participant = Some("a@s.whatsapp.net".to_string());
@@ -284,10 +284,10 @@ mod tests {
             let mut constructed: wa::ContextInfo = Default::default();
             constructed.stanza_id = Some("ORIGINAL".to_string());
             constructed.participant = Some("a@s.whatsapp.net".to_string());
-            constructed.quoted_message = buffa::MessageField::some({
+            constructed.quoted_message = waproto::protobuf::MessageField::some({
                 let mut constructed: wa::Message = Default::default();
                 constructed.image_message =
-                    buffa::MessageField::some(message::ImageMessage::default());
+                    waproto::protobuf::MessageField::some(message::ImageMessage::default());
                 constructed
             });
             constructed
@@ -313,12 +313,13 @@ mod tests {
         }
         let inside = |original: wa::Message| {
             let mut wrapper = message::FutureProofMessage::default();
-            wrapper.message = buffa::MessageField::some(original);
-            buffa::MessageField::some(wrapper)
+            wrapper.message = waproto::protobuf::MessageField::some(original);
+            waproto::protobuf::MessageField::some(wrapper)
         };
         let photo = || {
             quoting(|m| {
-                m.image_message = buffa::MessageField::some(message::ImageMessage::default())
+                m.image_message =
+                    waproto::protobuf::MessageField::some(message::ImageMessage::default())
             })
         };
 
@@ -332,38 +333,49 @@ mod tests {
             ("photo", photo(), Some(QuotedKind::Image), "Photo"),
             (
                 "video",
-                quoting(|m| m.video_message = buffa::MessageField::some(Default::default())),
+                quoting(|m| {
+                    m.video_message = waproto::protobuf::MessageField::some(Default::default())
+                }),
                 Some(QuotedKind::Video),
                 "Video",
             ),
             (
                 "video note",
-                quoting(|m| m.ptv_message = buffa::MessageField::some(Default::default())),
+                quoting(|m| {
+                    m.ptv_message = waproto::protobuf::MessageField::some(Default::default())
+                }),
                 Some(QuotedKind::Video),
                 "Video",
             ),
             (
                 "voice",
-                quoting(|m| m.audio_message = buffa::MessageField::some(Default::default())),
+                quoting(|m| {
+                    m.audio_message = waproto::protobuf::MessageField::some(Default::default())
+                }),
                 Some(QuotedKind::Audio),
                 "Voice message",
             ),
             (
                 "document without a caption",
-                quoting(|m| m.document_message = buffa::MessageField::some(Default::default())),
+                quoting(|m| {
+                    m.document_message = waproto::protobuf::MessageField::some(Default::default())
+                }),
                 Some(QuotedKind::Document),
                 "Document",
             ),
             (
                 "sticker",
-                quoting(|m| m.sticker_message = buffa::MessageField::some(Default::default())),
+                quoting(|m| {
+                    m.sticker_message = waproto::protobuf::MessageField::some(Default::default())
+                }),
                 Some(QuotedKind::Sticker),
                 "Sticker",
             ),
             (
                 "poll",
                 quoting(|m| {
-                    m.poll_creation_message_v3 = buffa::MessageField::some(poll(Some("Which day?")))
+                    m.poll_creation_message_v3 =
+                        waproto::protobuf::MessageField::some(poll(Some("Which day?")))
                 }),
                 Some(QuotedKind::Poll),
                 "Which day?",
@@ -371,21 +383,24 @@ mod tests {
             (
                 "first poll format",
                 quoting(|m| {
-                    m.poll_creation_message = buffa::MessageField::some(poll(Some("Which day?")))
+                    m.poll_creation_message =
+                        waproto::protobuf::MessageField::some(poll(Some("Which day?")))
                 }),
                 Some(QuotedKind::Poll),
                 "Which day?",
             ),
             (
                 "poll without its question",
-                quoting(|m| m.poll_creation_message_v3 = buffa::MessageField::some(poll(None))),
+                quoting(|m| {
+                    m.poll_creation_message_v3 = waproto::protobuf::MessageField::some(poll(None))
+                }),
                 Some(QuotedKind::Poll),
                 "Poll",
             ),
             (
                 "contact",
                 quoting(|m| {
-                    m.contact_message = buffa::MessageField::some({
+                    m.contact_message = waproto::protobuf::MessageField::some({
                         let mut contact = message::ContactMessage::default();
                         contact.display_name = Some("Ana".into());
                         contact
@@ -396,39 +411,51 @@ mod tests {
             ),
             (
                 "location",
-                quoting(|m| m.location_message = buffa::MessageField::some(Default::default())),
+                quoting(|m| {
+                    m.location_message = waproto::protobuf::MessageField::some(Default::default())
+                }),
                 None,
                 "Location",
             ),
             (
                 "live location",
                 quoting(|m| {
-                    m.live_location_message = buffa::MessageField::some(Default::default())
+                    m.live_location_message =
+                        waproto::protobuf::MessageField::some(Default::default())
                 }),
                 None,
                 "Live location",
             ),
             (
                 "album",
-                quoting(|m| m.album_message = buffa::MessageField::some(Default::default())),
+                quoting(|m| {
+                    m.album_message = waproto::protobuf::MessageField::some(Default::default())
+                }),
                 None,
                 "Photo album",
             ),
             (
                 "event",
-                quoting(|m| m.event_message = buffa::MessageField::some(Default::default())),
+                quoting(|m| {
+                    m.event_message = waproto::protobuf::MessageField::some(Default::default())
+                }),
                 None,
                 "Event. Open it in WhatsApp on your phone.",
             ),
             (
                 "group invitation",
-                quoting(|m| m.group_invite_message = buffa::MessageField::some(Default::default())),
+                quoting(|m| {
+                    m.group_invite_message =
+                        waproto::protobuf::MessageField::some(Default::default())
+                }),
                 None,
                 "Group invitation. Open it in WhatsApp on your phone.",
             ),
             (
                 "product",
-                quoting(|m| m.product_message = buffa::MessageField::some(Default::default())),
+                quoting(|m| {
+                    m.product_message = waproto::protobuf::MessageField::some(Default::default())
+                }),
                 None,
                 "Product. Open it in WhatsApp on your phone.",
             ),
@@ -441,7 +468,7 @@ mod tests {
             (
                 "deleted",
                 quoting(|m| {
-                    m.protocol_message = buffa::MessageField::some({
+                    m.protocol_message = waproto::protobuf::MessageField::some({
                         let mut revoke = message::ProtocolMessage::default();
                         revoke.r#type = Some(message::protocol_message::Type::REVOKE);
                         revoke
@@ -453,7 +480,7 @@ mod tests {
             (
                 "a kind nobody here knows",
                 quoting(|m| {
-                    m.call = buffa::MessageField::some({
+                    m.call = waproto::protobuf::MessageField::some({
                         let mut call = message::Call::default();
                         call.call_key = Some(vec![1]);
                         call
@@ -468,7 +495,7 @@ mod tests {
             let message = text_reply({
                 let mut constructed: wa::ContextInfo = Default::default();
                 constructed.stanza_id = Some("ORIGINAL".to_string());
-                constructed.quoted_message = buffa::MessageField::some(original);
+                constructed.quoted_message = waproto::protobuf::MessageField::some(original);
                 constructed
             });
             let quoted = quoted_from(&message).expect(what);
@@ -482,12 +509,15 @@ mod tests {
     #[test]
     fn a_quoted_business_message_is_never_an_empty_line() {
         let empties: [fn(&mut wa::Message); 6] = [
-            |m| m.list_message = buffa::MessageField::some(Default::default()),
-            |m| m.list_response_message = buffa::MessageField::some(Default::default()),
-            |m| m.buttons_message = buffa::MessageField::some(Default::default()),
-            |m| m.buttons_response_message = buffa::MessageField::some(Default::default()),
-            |m| m.template_message = buffa::MessageField::some(Default::default()),
-            |m| m.interactive_message = buffa::MessageField::some(Default::default()),
+            |m| m.list_message = waproto::protobuf::MessageField::some(Default::default()),
+            |m| m.list_response_message = waproto::protobuf::MessageField::some(Default::default()),
+            |m| m.buttons_message = waproto::protobuf::MessageField::some(Default::default()),
+            |m| {
+                m.buttons_response_message =
+                    waproto::protobuf::MessageField::some(Default::default())
+            },
+            |m| m.template_message = waproto::protobuf::MessageField::some(Default::default()),
+            |m| m.interactive_message = waproto::protobuf::MessageField::some(Default::default()),
         ];
         for (place, fill) in empties.into_iter().enumerate() {
             let mut original = wa::Message::default();

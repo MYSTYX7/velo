@@ -103,16 +103,17 @@ fn run(
 /// The menu and the icon, on the thread that will own both.
 fn build(initial: &TrayState) -> Result<TrayIcon, String> {
     let menu = Menu::new();
-    let open = MenuItem::with_id(OPEN_ID, "Open", true, None);
-    let hide = MenuItem::with_id(HIDE_ID, "Hide", true, None);
-    let quit = MenuItem::with_id(QUIT_ID, "Quit", true, None);
+    let words = super::wording::menu();
+    let open = MenuItem::with_id(OPEN_ID, words.open, true, None);
+    let hide = MenuItem::with_id(HIDE_ID, words.hide, true, None);
+    let quit = MenuItem::with_id(QUIT_ID, words.quit, true, None);
     // One call each rather than `append_items`, so every item coerces to a
     // menu item on its own: a slice of mixed item types needs a shared type
     // annotation to say the same thing.
     menu.append(&open)
         .map_err(|e| format!("building the tray menu: {e}"))?;
-    for (label, _) in super::DESTINATIONS {
-        menu.append(&MenuItem::with_id(label, label, true, None))
+    for ((id, _), name) in super::DESTINATIONS.into_iter().zip(words.places) {
+        menu.append(&MenuItem::with_id(id, name, true, None))
             .map_err(|e| format!("building the tray menu: {e}"))?;
     }
     menu.append(&hide)

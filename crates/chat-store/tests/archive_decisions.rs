@@ -1,7 +1,7 @@
 //! Which chats are in the archive: the newest of what somebody decided and,
 //! with the phone's "Keep chats archived" switched off, what a message did.
 
-// Tests exercise the raw buffa API.
+// Tests exercise the raw protobuf API.
 #![allow(clippy::disallowed_methods)]
 
 mod common;

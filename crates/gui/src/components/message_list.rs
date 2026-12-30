@@ -158,7 +158,7 @@ pub fn render_message_list(
             .relative()
             .child({
                 let empty = EmptyState::new(crate::tr!(NoMessagesYet))
-                    .icon(ProductIcon::MessageSquare)
+                    .artwork(super::Artwork::Talk)
                     .description(crate::tr!(SaySomethingToStartThisConversation));
                 if liquid_glass::active(cx) {
                     liquid_glass::glass_panel(
@@ -699,6 +699,7 @@ fn render_row(
                 decoded_image,
                 audio,
                 playback_speed: app.playback_speed(),
+                transcript: app.transcript(chat_jid, message_id).cloned(),
                 is_downloading: app.is_downloading(message_id)
                     || app.is_document_downloading(message_id),
                 saved_document_path: app.saved_document_path(message_id),

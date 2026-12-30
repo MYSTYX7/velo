@@ -104,6 +104,8 @@ web-sys = { version = "0.3.106", features = [
 workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+# The chimes, which the clip tests read back.
+velo-platform = { workspace = true }
 # A paused clock, for the waits between attempts at replacing a device.
 tokio = { workspace = true, features = ["test-util"] }
 

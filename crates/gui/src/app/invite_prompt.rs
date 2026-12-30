@@ -109,7 +109,8 @@ impl WhatsAppApp {
         if invite.is_channel() {
             let answer = client.preview_channel_invite(code);
             cx.spawn(async move |entity, cx| {
-                let result = crate::platform::with_timeout(answer, std::time::Duration::from_secs(45)).await;
+                let result =
+                    crate::platform::with_timeout(answer, std::time::Duration::from_secs(45)).await;
                 let _ = entity.update(cx, |app, cx| {
                     if app.invite_generation != generation {
                         return;
@@ -126,12 +127,12 @@ impl WhatsAppApp {
                         }
                         Some(Ok(Err(_))) => {
                             if let Some(prompt) = app.invite_prompt.as_mut() {
-                                prompt.error = Some("Could not load this invite. Check the link and your connection.".into());
+                                prompt.error = Some(crate::tr!(InviteNotLoaded).into());
                             }
                         }
                         Some(Err(_)) | None => {
                             if let Some(prompt) = app.invite_prompt.as_mut() {
-                                prompt.error = Some("Failed to load invite preview".to_string());
+                                prompt.error = Some(crate::tr!(InvitePreviewFailed).to_string());
                             }
                         }
                     }
@@ -142,7 +143,8 @@ impl WhatsAppApp {
         } else {
             let answer = client.preview_group_invite(code);
             cx.spawn(async move |entity, cx| {
-                let result = crate::platform::with_timeout(answer, std::time::Duration::from_secs(45)).await;
+                let result =
+                    crate::platform::with_timeout(answer, std::time::Duration::from_secs(45)).await;
                 let _ = entity.update(cx, |app, cx| {
                     if app.invite_generation != generation {
                         return;
@@ -159,12 +161,12 @@ impl WhatsAppApp {
                         }
                         Some(Ok(Err(_))) => {
                             if let Some(prompt) = app.invite_prompt.as_mut() {
-                                prompt.error = Some("Could not load this invite. Check the link and your connection.".into());
+                                prompt.error = Some(crate::tr!(InviteNotLoaded).into());
                             }
                         }
                         Some(Err(_)) | None => {
                             if let Some(prompt) = app.invite_prompt.as_mut() {
-                                prompt.error = Some("Failed to load invite preview".to_string());
+                                prompt.error = Some(crate::tr!(InvitePreviewFailed).to_string());
                             }
                         }
                     }
@@ -278,11 +280,10 @@ impl WhatsAppApp {
                             if let Some(prompt) = app.invite_prompt.as_mut() {
                                 prompt.joining = false;
                                 prompt.error = Some(if matches!(failure, Some(Ok(Err(_)))) {
-                                    "Could not join. Check the invite and your connection.".into()
+                                    crate::tr!(CouldNotJoin).into()
                                 } else {
                                     prompt.jid = None;
-                                    "Join not confirmed. Reopen the invite to check membership."
-                                        .into()
+                                    crate::tr!(JoinNotConfirmed).into()
                                 });
                             }
                             cx.notify();
@@ -291,11 +292,7 @@ impl WhatsAppApp {
                     };
                     app.invite_prompt = None;
                     if joined.pending_approval {
-                        app.notify_user(
-                            "Request sent. You will join when an admin approves it.",
-                            notices::Tone::Info,
-                            cx,
-                        );
+                        app.notify_user(crate::tr!(JoinRequested), notices::Tone::Info, cx);
                     } else {
                         if let Some(client) = app.client.as_ref() {
                             client.load_chats(None, false);
@@ -385,15 +382,15 @@ pub(super) fn render_invite_prompt(
             prompt.name.clone()
         }
     } else if prompt.error.is_some() {
-        "This link did not work".to_string()
+        crate::tr!(InviteLinkFailed).to_string()
     } else {
-        "Loading...".to_string()
+        crate::tr!(Loading).to_string()
     };
     let count_line = prompt.count.map(|count| {
         if is_channel {
-            format!("{count} followers")
+            crate::tr!(followers_count, count)
         } else {
-            format!("{count} members")
+            crate::tr!(members_count, count)
         }
     });
     let body = prompt
@@ -403,23 +400,23 @@ pub(super) fn render_invite_prompt(
         .or_else(|| count_line.clone())
         .unwrap_or_else(|| {
             if is_channel {
-                "Channel".to_string()
+                crate::tr!(Channel).to_string()
             } else {
-                "Group".to_string()
+                crate::tr!(Group).to_string()
             }
         });
     let confirm_label = if already_joined {
-        "Open"
+        crate::tr!(Open)
     } else if prompt.joining {
         if is_channel {
-            "Following..."
+            crate::tr!(FollowingNow)
         } else {
-            "Joining..."
+            crate::tr!(JoiningNow)
         }
     } else if is_channel {
-        "Follow channel"
+        crate::tr!(FollowThisChannel)
     } else {
-        "Join group"
+        crate::tr!(JoinGroup)
     };
     let can_confirm = prompt.loaded() && !prompt.joining;
     let cancel = app.clone();

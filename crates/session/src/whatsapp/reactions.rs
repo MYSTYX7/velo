@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use velo_core::{MediaContent, UiEvent};
 use whatsapp_rust::client::Client;
 use whatsapp_rust::wacore_binary::jid::{Jid, JidExt as _};
-use whatsapp_rust::waproto::{buffa::MessageField, whatsapp as wa};
+use whatsapp_rust::waproto::{protobuf::MessageField, whatsapp as wa};
 
 use super::history::own_jids;
 use super::ui_queue::Sender as UiEventSender;

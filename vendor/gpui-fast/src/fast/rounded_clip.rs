@@ -71,14 +71,13 @@ impl Shape {
             return None;
         }
         // Match the radii used to paint this element's background and border.
-        let radii = style
-            .corner_radii
+        let radii = crate::fast::mirror::corners(&style.corner_radii)
             .to_pixels(rem)
             .clamp_radii_for_quad_size(bounds.size);
         if radii.max() <= Pixels::ZERO {
             return None;
         }
-        let widths = style.border_widths.to_pixels(rem);
+        let widths = crate::fast::mirror::edges(&style.border_widths).to_pixels(rem);
         let inner = |radius: Pixels, horizontal: Pixels, vertical: Pixels| {
             size(
                 ScaledPixels(f32::from((radius - horizontal).max(Pixels::ZERO)) * scale),

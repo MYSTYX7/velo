@@ -139,6 +139,7 @@ pub use fast::layers::scene::{
     decode_layer_tile, layer_tile_id, layer_tile_texture_id, painted_path_key,
 };
 pub use fast::wheel_turn::{ScrollMark, ScrollRoom, ScrollTarget, WheelHandler, WheelTurn};
+pub use fast::mirror::{LeftToRight, left_to_right, right_to_left, set_right_to_left};
 #[cfg(any(test, feature = "test-support"))]
 pub use fast::stats::LayoutStats;
 pub use geometry::*;

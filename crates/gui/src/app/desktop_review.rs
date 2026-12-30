@@ -111,6 +111,9 @@ fn review_settings() -> ThemeSettings {
     ThemeSettings {
         preset,
         palette: preset.palette(),
+        language: std::env::var("VELO_REVIEW_LANGUAGE")
+            .map(|code| crate::i18n::Language::parse(&code))
+            .unwrap_or_default(),
         follow_accent: review_accent().is_some(),
         message_scale,
         font_size: std::env::var("VELO_REVIEW_FONT_SIZE").map_or_else(
@@ -2246,6 +2249,7 @@ fn synthetic_desktop() {
                     || account == "rename"
                     || appearance
                     || std::env::var_os("VELO_REVIEW_LABS").is_some()
+                    || std::env::var_os("VELO_REVIEW_SETTINGS").is_some()
                 {
                     // Show the settings state directly without requesting storage or plugins.
                     let mut state = SettingsState::new(review_settings());
@@ -2253,7 +2257,15 @@ fn synthetic_desktop() {
                         let id = velo_core::AccountId::new(2).unwrap();
                         app.begin_account_rename(id, window, cx);
                     }
-                    state.section = if account == "settings" || account == "rename" {
+                    let page = std::env::var("VELO_REVIEW_SETTINGS").ok();
+                    let page = page.as_deref().and_then(|id| {
+                        SettingsSection::all()
+                            .chain([SettingsSection::Plugins, SettingsSection::Advanced])
+                            .find(|section| section.id() == id)
+                    });
+                    state.section = if let Some(page) = page {
+                        page
+                    } else if account == "settings" || account == "rename" {
                         SettingsSection::Account
                     } else if appearance {
                         SettingsSection::Appearance
@@ -2264,11 +2276,10 @@ fn synthetic_desktop() {
                         .update(cx, |settings, cx| settings.show(state, cx));
                     if devices.is_some() && !appearance {
                         // Only this experiment, or it is below the fold.
-                        app.ensure_labs_inputs(window, cx);
-                        if let Some(search) = &app.labs_search {
-                            search.update(cx, |search, cx| {
-                                search.set_value(crate::tr!(LabsDevice), window, cx)
-                            });
+                        if let Some(settings) = app.settings(cx) {
+                            let scroll = settings.scroll.clone();
+                            let title = crate::tr!(LabsDeviceMark);
+                            crate::views::settings_find::point_at(title, scroll, cx);
                         }
                     }
                     return;
@@ -2443,6 +2454,51 @@ fn synthetic_desktop() {
                     }
                 });
             }
+            if let Ok(tab) = std::env::var("VELO_REVIEW_PICKER") {
+                app.update(cx, |app, cx| {
+                    let media = app.picker_media();
+                    if let Some(input) = app.input_area.clone() {
+                        input.update(cx, |view, cx| {
+                            view.set_recent_media(media, cx);
+                            view.review_picker(&tab, cx);
+                        });
+                    }
+                });
+            }
+            if let Ok(path) = std::env::var("VELO_REVIEW_MAKER") {
+                let bytes = std::fs::read(path).expect("a picture to make a sticker of");
+                app.update(cx, |app, cx| app.open_sticker_maker(Arc::new(bytes), cx));
+            }
+            if std::env::var_os("VELO_REVIEW_IMPROVE").is_some() {
+                use crate::improve::{Trouble, note, switch};
+                switch(true).unwrap();
+                note(Trouble::ConnectionLost);
+                note(Trouble::ConnectionLost);
+                note(Trouble::MessageNotSent);
+            }
+            if let Ok(which) = std::env::var("VELO_REVIEW_TRANSCRIPT") {
+                app.update(cx, |app, cx| {
+                    if let Some(chat) = app.find_chat_mut("fixture0@example.invalid") {
+                        for at in [2, 5] {
+                            if let Some(message) = chat.messages.get_mut(at) {
+                                let mut note = velo_core::MediaContent::document(
+                                    "audio/ogg; codecs=opus".into(),
+                                    None,
+                                );
+                                note.media_type = velo_core::MediaType::Audio;
+                                note.data = Arc::new(vec![0]);
+                                note.duration_secs = Some(9);
+                                note.waveform = Some(Arc::new(
+                                    (0..64_u32).map(|n| (n * 37 % 90 + 8) as u8).collect(),
+                                ));
+                                message.content = String::new();
+                                message.media = Some(note);
+                            }
+                        }
+                    }
+                    app.review_transcripts(&which, cx);
+                });
+            }
             if let Ok(mood) = std::env::var("VELO_REVIEW_EMOJI") {
                 app.update(cx, |app, cx| {
                     let id = app
@@ -2526,7 +2582,7 @@ fn synthetic_desktop() {
                         return;
                     }
                     let mut state = SettingsState::new(review_settings());
-                    state.section = SettingsSection::Appearance;
+                    state.section = SettingsSection::Chats;
                     app.settings
                         .update(cx, |settings, cx| settings.show(state, cx));
                     if mode == "choosing" {
@@ -3177,6 +3233,7 @@ impl Render for PhotoSheet {
                             files: Vec::new(),
                             audio: None,
                             playback_speed: 1.0,
+                            transcript: None,
                             is_downloading: false,
                             is_preparing: false,
                             saved_document_path: None,

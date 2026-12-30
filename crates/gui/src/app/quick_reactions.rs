@@ -65,7 +65,7 @@ impl WhatsAppApp {
         }
         cx.notify();
         self.settings(cx)
-            .is_some_and(|settings| settings.section == SettingsSection::Appearance)
+            .is_some_and(|settings| settings.section == SettingsSection::Chats)
     }
 
     /// Fill the open place with `emoji`.
@@ -139,7 +139,7 @@ mod tests {
         visual.update(|window, cx| {
             app.update(cx, |app, cx| {
                 let mut state = SettingsState::new(crate::theme::ThemeSettings::default());
-                state.section = SettingsSection::Appearance;
+                state.section = SettingsSection::Chats;
                 app.settings
                     .update(cx, |settings, cx| settings.show(state, cx));
                 assert_eq!(row(app, cx), USUAL);

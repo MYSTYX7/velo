@@ -122,9 +122,9 @@ impl Recorder {
         // Every microphone was tried before either of these: what is left
         // to say is where to look.
         let help = if cfg!(windows) {
-            "Check that a microphone is connected and that Windows lets apps use it              (Settings → Privacy & security → Microphone), or choose one in              Velo's Settings → Audio & video."
+            crate::tr!(MicrophoneHelpWindows)
         } else {
-            "Check that a microphone is connected and not muted, or choose one in              Settings → Audio & video."
+            crate::tr!(MicrophoneHelp)
         };
         if let Err(e) = self.device.init() {
             error!("Failed to initialize audio recorder: {}", e);

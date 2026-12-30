@@ -12,7 +12,7 @@ use velo_chat_store::{ChatStore, MessageKind, MessageStatus};
 
 use whatsapp_rust::wacore::types::events::{ArchiveUpdate, Event, UserStatusMuteUpdate};
 use whatsapp_rust::wacore_binary::jid::{Jid, JidExt as _, observe_str};
-use whatsapp_rust::waproto::{buffa::MessageField, whatsapp as wa};
+use whatsapp_rust::waproto::{protobuf::MessageField, whatsapp as wa};
 
 use super::WhatsAppClient;
 use super::reactions::{Given, ReactionSticker};
@@ -643,19 +643,19 @@ impl WhatsAppClient {
             };
             let message = {
                 let mut constructed: wa::Message = Default::default();
-                constructed.list_response_message = whatsapp_rust::buffa::MessageField::some({
+                constructed.list_response_message = whatsapp_rust::waproto::protobuf::MessageField::some({
                     let mut constructed: wa::message::ListResponseMessage = Default::default();
                     constructed.title = Some(title);
                     constructed.list_type =
                         Some(wa::message::list_response_message::ListType::SingleSelect);
-                    constructed.single_select_reply = whatsapp_rust::buffa::MessageField::some({
+                    constructed.single_select_reply = whatsapp_rust::waproto::protobuf::MessageField::some({
                         let mut constructed: wa::message::list_response_message::SingleSelectReply =
                             Default::default();
                         constructed.selected_row_id = Some(row_id);
                         constructed
                     });
                     constructed.context_info = context
-                        .map(whatsapp_rust::buffa::MessageField::some)
+                        .map(whatsapp_rust::waproto::protobuf::MessageField::some)
                         .unwrap_or_default();
                     constructed
                 });

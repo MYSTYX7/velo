@@ -116,6 +116,7 @@ pub async fn open_for_account(
     database_path: &str,
     account_id: AccountId,
 ) -> Result<whatsapp_rust::store::SqliteStore, StoreError> {
+    super::free_library_versions(database_path);
     whatsapp_rust::store::SqliteDatabase::open(database_path, settings())
         .await
         .map(|database| database.store(account_id.as_i32()))

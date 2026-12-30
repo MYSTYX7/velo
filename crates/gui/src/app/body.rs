@@ -147,7 +147,7 @@ impl Render for Body {
                                 use gpui_component::input::{InputEvent, InputState};
                                 let input = cx.new(|cx| {
                                     InputState::new(window, cx)
-                                        .placeholder("Search files in this chat…")
+                                        .placeholder(crate::tr!(SearchFilesInChat))
                                 });
                                 cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
                                     if matches!(event, InputEvent::Change) {
@@ -749,25 +749,37 @@ pub(super) mod tests {
                         );
                     });
                 });
-                visual.run_until_parked();
-                visual.update(|window, cx| window.draw(cx).clear(cx));
                 let viewport = visual.update(|window, _| window.viewport_size());
-                for selector in [
-                    "settings-header-text",
-                    "settings-font-controls",
-                    "settings-font-description",
-                    "settings-theme-file-header",
-                    "settings-theme-file-actions",
+                for (section, selectors) in [
+                    (
+                        SettingsSection::Language,
+                        &[
+                            "settings-header-text",
+                            "settings-font-controls",
+                            "settings-font-description",
+                        ][..],
+                    ),
+                    (
+                        SettingsSection::Advanced,
+                        &["settings-theme-file-header", "settings-theme-file-actions"][..],
+                    ),
                 ] {
-                    let bounds = visual
-                        .debug_bounds(selector)
-                        .unwrap_or_else(|| panic!("{language:?}, {width}: missing {selector}"));
-                    assert!(
-                        bounds.origin.x >= gpui::px(-0.1)
-                            && bounds.right() <= viewport.width + gpui::px(0.1),
-                        "{language:?}, {width}, {selector}: {bounds:?} outside {viewport:?}"
-                    );
-                    assert!(bounds.size.width > gpui::px(0.0), "{selector} has no width");
+                    visual.update(|_, cx| {
+                        app.update(cx, |app, cx| app.set_settings_section(section, cx));
+                    });
+                    visual.run_until_parked();
+                    visual.update(|window, cx| window.draw(cx).clear(cx));
+                    for selector in selectors {
+                        let bounds = visual
+                            .debug_bounds(selector)
+                            .unwrap_or_else(|| panic!("{language:?}, {width}: missing {selector}"));
+                        assert!(
+                            bounds.origin.x >= gpui::px(-0.1)
+                                && bounds.right() <= viewport.width + gpui::px(0.1),
+                            "{language:?}, {width}, {selector}: {bounds:?} outside {viewport:?}"
+                        );
+                        assert!(bounds.size.width > gpui::px(0.0), "{selector} has no width");
+                    }
                 }
             }
         }

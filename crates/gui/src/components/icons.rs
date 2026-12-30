@@ -95,11 +95,25 @@ pub enum ProductIcon {
     DeviceAndroid,
     DeviceApple,
     DeviceComputer,
+    Heart,
+    Coffee,
+    Snowflake,
+    Keyboard,
+    Globe,
+    Sparkle,
+    Sliders,
+    Bug,
+    Bulb,
+    Code,
+    Refresh,
+    LinkOut,
+    Translate,
+    Question,
 }
 
 impl ProductIcon {
     /// Every icon, so a test can prove each one actually loads.
-    pub const ALL: [Self; 66] = [
+    pub const ALL: [Self; 80] = [
         Self::Phone,
         Self::PhoneOff,
         Self::Video,
@@ -166,6 +180,20 @@ impl ProductIcon {
         Self::DeviceAndroid,
         Self::DeviceApple,
         Self::DeviceComputer,
+        Self::Heart,
+        Self::Coffee,
+        Self::Snowflake,
+        Self::Keyboard,
+        Self::Globe,
+        Self::Sparkle,
+        Self::Sliders,
+        Self::Bug,
+        Self::Bulb,
+        Self::Code,
+        Self::Refresh,
+        Self::LinkOut,
+        Self::Translate,
+        Self::Question,
     ];
 
     /// Path inside the embedded asset bundle.
@@ -237,6 +265,20 @@ impl ProductIcon {
             Self::DeviceAndroid => "icons/device-android.svg",
             Self::DeviceApple => "icons/device-apple.svg",
             Self::DeviceComputer => "icons/device-computer.svg",
+            Self::Heart => "icons/heart.svg",
+            Self::Coffee => "icons/coffee.svg",
+            Self::Snowflake => "icons/snowflake.svg",
+            Self::Keyboard => "icons/keyboard.svg",
+            Self::Globe => "icons/globe.svg",
+            Self::Sparkle => "icons/sparkle.svg",
+            Self::Sliders => "icons/sliders.svg",
+            Self::Bug => "icons/bug.svg",
+            Self::Bulb => "icons/bulb.svg",
+            Self::Code => "icons/code.svg",
+            Self::Refresh => "icons/refresh.svg",
+            Self::LinkOut => "icons/link-out.svg",
+            Self::Translate => "icons/translate.svg",
+            Self::Question => "icons/question.svg",
         }
     }
 }
@@ -272,6 +314,10 @@ mod tests {
     fn every_embedded_asset_is_reachable_from_the_enum() {
         let known: Vec<&str> = ProductIcon::ALL.iter().map(|i| i.path()).collect();
         for path in CustomIcons::iter() {
+            // The drawings are named, and checked, in artwork.rs.
+            if path.starts_with("icons/art/") {
+                continue;
+            }
             assert!(
                 known.contains(&path.as_ref()),
                 "{path} is embedded but no ProductIcon names it"

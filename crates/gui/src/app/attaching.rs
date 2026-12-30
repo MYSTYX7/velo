@@ -266,7 +266,7 @@ impl WhatsAppApp {
         let Some(client) = &self.client else {
             warn!("Cannot send a file: client is unavailable");
             self.notify_user(
-                format!("{} could not be sent: not connected.", file.file_name),
+                crate::tr!(file_not_sent_offline, file.file_name),
                 notices::Tone::Problem,
                 cx,
             );

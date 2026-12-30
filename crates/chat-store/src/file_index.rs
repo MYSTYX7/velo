@@ -246,7 +246,7 @@ mod tests {
 
     fn store_document(conn: &mut SqliteConnection, id: i64, chat: &str, name: &str) {
         let mut message = wa::Message::default();
-        message.document_message = buffa::MessageField::some({
+        message.document_message = waproto::protobuf::MessageField::some({
             let mut document = wa::message::DocumentMessage::default();
             document.file_name = Some(name.to_owned());
             document.mimetype = Some("application/pdf".to_owned());

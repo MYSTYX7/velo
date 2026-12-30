@@ -45,6 +45,9 @@ impl AutoDownload {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Labs {
+    /// Favourites among the stickers of packs, by name. Those in chats are
+    /// starred messages, which the phone knows as well.
+    pub favourite_stickers: Vec<String>,
     /// The master switch.
     pub enabled: bool,
     /// Ghost mode: read chats without sending blue ticks.
@@ -100,6 +103,18 @@ pub struct Labs {
     /// Privacy preference: never ask a site about a link being written.
     /// Not an experiment either. Off is the default, as in WhatsApp.
     pub no_link_previews: bool,
+    /// Never look for a newer Velo by itself.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_update_checks: bool,
+    /// Bring a newer Velo in the background. Installing it is still asked.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub download_updates: bool,
+    /// No snow from December to January. See [`crate::winter`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_snow: bool,
+    /// Snow in the window only, and none on the Windows taskbar.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_taskbar_snow: bool,
     /// Show what each message was sent from, beside its time.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub show_sender_device: bool,
@@ -362,7 +377,7 @@ pub fn update(change: impl FnOnce(&mut Labs)) -> Result<(), String> {
         change(&mut guard);
         guard.clone()
     };
-    let path = file().ok_or("Velo's data folder could not be found.")?;
+    let path = file().ok_or(crate::tr!(DataFolderMissing))?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }

@@ -24,6 +24,7 @@ prism = ["dep:prism_windows"]
 embed-resource = "3.0.12"
 
 [dependencies]
+sys-locale = "0.3.2"
 # Reading .wastickers packs, which are zip files.
 miniz_oxide = "0.8.9"
 # The video's own audio track: `mp4` demuxes the container and `symphonia`
@@ -55,6 +56,7 @@ log = { workspace = true }
 
 velo-audio = { workspace = true }
 velo-speech = { workspace = true }
+velo-sticker = { workspace = true }
 # Settings validates advertised modes using the capture capability's exact codec limits.
 velo-video = { workspace = true }
 velo-core = { workspace = true }
@@ -128,6 +130,9 @@ windows = { version = "0.62.2", features = [
 ] }
 windows-sys = { version = "0.61.2", features = [
     "Wdk_System_SystemServices",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Power",
+    "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_JobObjects",
     "Win32_Security",
@@ -247,6 +252,7 @@ gpui = { workspace = true, features = ["test-support"] }
 gpui_wgpu = { package = "gpui-fast-wgpu", version = "=0.1.25" }
 # The same synthetic chats and messages every crate above core tests against.
 velo-core = { workspace = true, features = ["fixtures"] }
+tempfile = "3"
 
 # What the right-to-left tests shape with. A headless platform on Windows has
 # no real text system, and on macOS it can only be made on the main thread.

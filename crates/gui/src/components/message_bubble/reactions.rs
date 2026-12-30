@@ -696,11 +696,7 @@ fn render_sticker_page(
                 .flex()
                 .items_center()
                 .gap(metrics.space_sm())
-                .child(
-                    div()
-                        .flex_1()
-                        .child(gpui_component::input::Input::new(&search)),
-                )
+                .child(div().flex_1().child(crate::components::text_field(&search)))
                 .child(
                     gpui_component::button::Button::new("reaction-stickers-close")
                         .icon(IconName::Close)

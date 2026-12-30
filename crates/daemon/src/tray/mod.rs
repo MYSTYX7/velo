@@ -18,6 +18,7 @@ use anyhow::Result;
 use crate::state::TrayState;
 mod accounts;
 
+/// The id of each place in the menu; its name is in [`wording`].
 const DESTINATIONS: [(&str, velo_ipc::TrayDestination); 3] = [
     ("Chats", velo_ipc::TrayDestination::Chats),
     ("Calls", velo_ipc::TrayDestination::Calls),
@@ -25,14 +26,11 @@ const DESTINATIONS: [(&str, velo_ipc::TrayDestination); 3] = [
 ];
 pub use accounts::TrayHub;
 
-/// The dot the icon-less platforms paint. Shared rather than once per tray,
-/// so no two platforms can disagree about which state gets which colour.
-/// Present on Linux for its tests alone: nothing here draws it, and the
-/// module would otherwise be dead code outside Windows and macOS.
-#[cfg(any(test, target_os = "macos"))]
-mod dot;
 #[cfg(target_os = "linux")]
 mod linux;
+/// Present on Linux for its tests alone: nothing there draws it.
+#[cfg(any(test, target_os = "macos"))]
+mod menu_bar;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::deliver;
 #[cfg(windows)]
@@ -41,7 +39,11 @@ pub(crate) use windows::deliver;
 pub mod macos;
 #[cfg(target_os = "windows")]
 pub(crate) mod windows;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+#[cfg_attr(
+    target_os = "macos",
+    allow(dead_code, reason = "macOS banners say what they say elsewhere")
+)]
 pub(crate) mod wording;
 
 /// A live tray presence. Dropping it removes the icon.

@@ -1,6 +1,70 @@
-# Velo 1.8 measurements
+# Measurements
 
-Windows 11 Home build 26300, Core i5-11300H (8 logical processors), 16 GB RAM, x64 MSVC Rust 1.100.0. Measurements use synthetic inputs, except the comparison with WhatsApp Desktop. A MiB is 1,048,576 bytes.
+Everything below the 2.0 part: Windows 11 Home build 26300, Core i5-11300H (8 logical processors), 16 GB RAM, x64 MSVC Rust 1.100.0. Measurements use synthetic inputs, except the comparison with WhatsApp Desktop. A MiB is 1,048,576 bytes.
+
+## Velo 2.0 and 1.8.1 on Linux
+
+30 December 2026. A cloud machine with 4 processors and 16 GB, Linux x86_64, no graphics card: the picture is drawn by the processor (Mesa lavapipe) at 2280 × 1408. Release builds, 1.8.1 against commit bf51d38 of 2.0. Four pairs, each with a new empty profile, the order turned around every time. Medians, with the lowest and highest in brackets. **These numbers compare the two versions with each other. They are not what a computer with a graphics card uses. The Windows ones are further down.**
+
+| | 1.8.1 | 2.0 |
+| --- | ---: | ---: |
+| Start to first window | 209 ms (200–520) | 212 ms (200–255) |
+| Processor time in 20 s, connecting screen | 64.6 s (64.2–64.8) | 18.7 s (18.6–19.0) |
+| Processor time in 20 s, a chat open and nothing happening | 8.3 s (8.1–8.4) | 3.0 s (3.0–3.0) |
+| Processor time in 20 s, background service | 0.01 s | 0.02 s |
+| Memory of the window, connecting (PSS) | 183.5 MiB | 205.4 MiB |
+| Memory of the window, a chat open (PSS) | 199.5 MiB | 223.6 MiB |
+| Memory of the background service (PSS) | 21.6 MiB | 26.7 MiB |
+| `velo` on disk | 71.4 MB | 74.7 MB |
+| `velod` on disk | 37.3 MB | 40.2 MB |
+
+- The seconds of processor time are added up over all processors, so 20 s can hold up to 80.
+- **The window needs less work when nothing changes.** The connecting mark used to draw the whole window again on each refresh of the screen. It now moves in eight steps. The rest comes with GPUI Fast 0.1.25.
+- **The window needs more memory here, 22 to 24 MiB.** About 12 MiB is a buffer as large as the window, with which the new GPUI Fast skips what is hidden. On a computer with a graphics card it is in graphics memory. About 9 MiB is program code that Linux keeps loaded and can drop.
+- The service's 5 MiB are program code too. What it writes to memory itself is the same, 3.9 MiB.
+- No service here had an account or a connection. Memory with a real history has to be measured on a real computer.
+
+Single operations, three runs of `cargo test --release -p velo-gui --all-features -- --ignored --nocapture --test-threads=1 cost`:
+
+| | 1.8.1 | 2.0 |
+| --- | ---: | ---: |
+| Filter 1,000 chats | 0.13–0.14 ms | 0.14–0.15 ms |
+| Merge a page of 100 into 3,000 chats | 0.12–0.16 ms | 0.12–0.14 ms |
+| Add a picture to a chat of 10,000 messages | 0.19–0.22 ms | 0.12–0.13 ms |
+| Status page with 1,000 people, one frame | 0.40–0.41 ms | 0.43–0.47 ms |
+
+### Long drafts (#118)
+
+2.0 only, the message box alone, with a font for each script installed. The width changes 400 times by 8 pixels. A letter is typed 20 times at the end.
+
+| Draft | Size | A resize step, median (95th percentile) | A letter, median |
+| --- | ---: | ---: | ---: |
+| Latin | 112 bytes | 0.3 ms (0.5) | 1.4 ms |
+| Latin × 40 | 4.5 KB | 1.1 ms (1.4) | 4.4 ms |
+| Latin and emoji × 40 | 5.3 KB | 1.7 ms (2.8) | 8.5 ms |
+| Hindi × 40 | 8.5 KB | 1.7 ms (2.7) | 11.6 ms |
+| Hindi, Latin and emoji × 40 | 10.3 KB | 1.9 ms (3.2) | 14.3 ms |
+
+A screen at 60 Hz leaves 16.7 ms for everything. Resizing is far below that. Typing in one paragraph of 10 KB is close to it. [@agustux measured](https://github.com/Ruchin-Audichya/velo/issues/118) that typing Hindi without a Hindi font costs several times as much.
+
+## Velo 2.0 and 1.8.1 on Windows
+
+30 December 2026. The computer named at the top, 1920 × 1080 at 125%. The window alone, with made-up chats and hidden, built by `.github/workflows/review-build.yml` before the winter snow was added. 1.8.1 and 2.0 took turns. Medians, with the lowest and highest in brackets.
+
+| | 1.8.1 | 2.0 |
+|---|---|---|
+| **A group chat, 5 runs each** | | |
+| Reserved memory (private), MB | 93.4 (93.2–96.8) | 78.9 (78.9–79.0) |
+| In RAM (working set), MB | 95.4 (95.1–109.0) | 104.1 (103.8–104.2) |
+| Processor time over 30 s, ms | 250 (203–1484) | 172 (172–234) |
+| Until the window exists, ms | 193 (186–603) | 130 (121–149) |
+| **Photos, 3 runs each** | | |
+| Reserved memory (private), MB | 95.4 (95.3–95.4) | 79.4 (79.4–79.5) |
+| In RAM (working set), MB | 93.3 (93.1–93.6) | 100.8 (100.7–100.8) |
+| Processor time over 30 s, ms | 250 (219–250) | 172 (156–188) |
+| Until the window exists, ms | 185 (176–206) | 120 (119–122) |
+
+The highest 1.8.1 group figures come from its first start ever on that computer. The background service, scrolling, animation and a real account are not in these numbers, and a window that exists has not drawn its first picture yet.
 
 ## Velo 1.8 and WhatsApp Desktop
 

@@ -35,6 +35,7 @@ pub(crate) mod layers;
 pub(crate) mod layout;
 pub(crate) mod layout_bounds;
 pub(crate) mod layout_key;
+pub(crate) mod mirror;
 #[cfg(test)]
 mod line_break;
 pub(crate) mod list_height_hint;

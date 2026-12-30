@@ -16,7 +16,7 @@ use gpui::{
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::InputState;
 use gpui_component::switch::Switch;
 use gpui_component::{Disableable as _, Sizable as _};
 use velo_core::{PluginNode, PluginSlot, PluginSurface, PluginWidget};
@@ -162,11 +162,11 @@ fn widget(
                 .when(!node.label.is_empty(), |el| {
                     el.child(field_label(&node.label, metrics, cx))
                 })
-                .children(
-                    state.map(|state: &Entity<InputState>| {
-                        Input::new(state).w_full().disabled(!live)
-                    }),
-                )
+                .children(state.map(|state: &Entity<InputState>| {
+                    crate::components::text_field(state)
+                        .w_full()
+                        .disabled(!live)
+                }))
                 .when(unsaved, |el| {
                     el.child(unsaved_row(
                         &surface.id,

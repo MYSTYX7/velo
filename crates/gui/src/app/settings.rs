@@ -5,7 +5,7 @@
 //! the wrong shape for it. It opens over the conversation view and Escape
 //! closes it.
 
-use gpui::{App, Context, WeakEntity, Window};
+use gpui::{App, AppContext as _, Context, WeakEntity, Window};
 
 use velo_core::LogLevel;
 
@@ -19,57 +19,114 @@ use log::{error, info};
 ///
 /// Named for the object each one is about, not for the fact that they are
 /// settings — the surrounding screen already says that.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum SettingsSection {
-    Account,
     #[default]
+    General,
+    Account,
     Appearance,
+    Chats,
     Notifications,
     AudioVideo,
-    Privacy,
+    Language,
     Storage,
+    Privacy,
+    Shortcuts,
     /// Experiments, with Plugins reached from inside.
     Labs,
+    Updates,
+    News,
+    About,
     Plugins,
+    /// Logs and the theme file, reached from About.
     Advanced,
 }
 
 impl SettingsSection {
-    /// The sections the side nav lists. Plugins is reached from Velo Labs.
-    pub const ALL: [Self; 8] = [
-        Self::Account,
-        Self::Appearance,
-        Self::Notifications,
-        Self::AudioVideo,
-        Self::Privacy,
-        Self::Storage,
-        Self::Labs,
-        Self::Advanced,
+    /// The sections the side nav lists, in the groups it draws them in.
+    /// Plugins is reached from Velo Labs and Advanced from About.
+    pub const GROUPS: [&'static [Self]; 3] = [
+        &[
+            Self::General,
+            Self::Account,
+            Self::Appearance,
+            Self::Language,
+        ],
+        &[
+            Self::Chats,
+            Self::Notifications,
+            Self::AudioVideo,
+            Self::Storage,
+            Self::Privacy,
+            Self::Shortcuts,
+        ],
+        &[Self::Labs, Self::Updates, Self::News, Self::About],
     ];
+
+    /// Every section there is a way to, in the order they are listed.
+    pub fn all() -> impl Iterator<Item = Self> {
+        Self::GROUPS
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|section| section.offered())
+    }
+
+    /// Whether this build has anything to show there. A page is updated by
+    /// its server.
+    pub fn offered(self) -> bool {
+        match self {
+            Self::Updates | Self::News => !cfg!(target_family = "wasm"),
+            _ => true,
+        }
+    }
+
+    /// The page this one is reached from, when it is not in the side nav.
+    pub fn parent(self) -> Option<Self> {
+        match self {
+            Self::Plugins => Some(Self::Labs),
+            Self::Advanced => Some(Self::About),
+            _ => None,
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Account => crate::tr!(Account),
+            Self::General => crate::tr!(SettingsGeneral),
+            Self::Account => crate::tr!(Accounts),
             Self::Appearance => crate::tr!(Appearance),
-            Self::Notifications => crate::tr!(NotificationsText),
-            Self::AudioVideo => crate::tr!(AudioVideo),
-            Self::Privacy => crate::tr!(PrivacyKeys),
-            Self::Storage => crate::tr!(StorageMedia),
+            Self::Chats => crate::tr!(SettingsChats),
+            Self::Notifications => crate::tr!(SettingsNotifications),
+            Self::AudioVideo => crate::tr!(SettingsVoiceVideo),
+            Self::Language => crate::tr!(SettingsLanguage),
+            Self::Storage => crate::tr!(SettingsStorage),
+            Self::Privacy => crate::tr!(SettingsPrivacy),
+            Self::Shortcuts => crate::tr!(SettingsShortcuts),
             Self::Labs => "Velo Labs",
+            Self::Updates => crate::tr!(SettingsUpdates),
+            Self::News => crate::tr!(SettingsNews),
+            Self::About => crate::tr!(SettingsAbout),
             Self::Plugins => crate::tr!(PluginsText),
-            Self::Advanced => crate::tr!(Advanced),
+            Self::Advanced => crate::tr!(SettingsTroubleshooting),
         }
     }
 
     pub fn id(self) -> &'static str {
         match self {
+            Self::General => "general",
             Self::Account => "account",
             Self::Appearance => "appearance",
+            Self::Chats => "chats",
             Self::Notifications => "notifications",
             Self::AudioVideo => "audio-video",
-            Self::Privacy => "privacy",
+            Self::Language => "language",
             Self::Storage => "storage",
+            Self::Privacy => "privacy",
+            Self::Shortcuts => "shortcuts",
             Self::Labs => "labs",
+            Self::Updates => "updates",
+            Self::News => "news",
+            Self::About => "about",
             Self::Plugins => "plugins",
             Self::Advanced => "advanced",
         }
@@ -79,6 +136,8 @@ impl SettingsSection {
 /// What the Settings screen is showing and editing.
 pub struct SettingsState {
     pub section: SettingsSection,
+    /// How far down the page is scrolled. Each section starts at its top.
+    pub scroll: gpui::ScrollHandle,
     /// The theme as it would be saved. Edited live so the window shows the
     /// result while it is being chosen, which is the only honest way to pick
     /// a colour.
@@ -127,6 +186,7 @@ impl SettingsState {
     pub fn new(current: ThemeSettings) -> Self {
         Self {
             section: SettingsSection::default(),
+            scroll: gpui::ScrollHandle::new(),
             draft: current.clone(),
             original: current,
         }
@@ -142,6 +202,7 @@ impl SettingsState {
             || self.draft.font_size != self.original.font_size
             || self.draft.message_scale != self.original.message_scale
             || self.draft.language != self.original.language
+            || self.draft.language_auto != self.original.language_auto
             || self.draft.wallpaper != self.original.wallpaper
             || self.draft.doodle_size != self.original.doodle_size
             || self.draft.quick_reactions != self.original.quick_reactions
@@ -271,6 +332,7 @@ impl Settings {
             return None;
         }
         open.section = section;
+        open.scroll = gpui::ScrollHandle::new();
         cx.notify();
         Some(section)
     }
@@ -376,6 +438,10 @@ impl Settings {
             } else {
                 favourites.push(preset);
             }
+            settings.save_choice(
+                |saved, draft| saved.favourites.clone_from(&draft.favourites),
+                crate::theme::config::save,
+            );
             self.apply_draft(window, cx);
         }
     }
@@ -425,12 +491,20 @@ impl Settings {
 
     pub(super) fn set_language(
         &mut self,
-        language: crate::i18n::Language,
+        choice: Option<crate::i18n::Language>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(settings) = &mut self.open {
-            settings.draft.language = language;
+            settings.draft.language = choice.unwrap_or_else(crate::i18n::Language::of_system);
+            settings.draft.language_auto = choice.is_none();
+            settings.save_choice(
+                |saved, draft| {
+                    saved.language = draft.language;
+                    saved.language_auto = draft.language_auto;
+                },
+                crate::theme::config::save,
+            );
         }
         self.apply_draft(window, cx);
     }
@@ -443,6 +517,10 @@ impl Settings {
     ) {
         if let Some(settings) = &mut self.open {
             settings.draft.density = density;
+            settings.save_choice(
+                |saved, draft| saved.density = draft.density,
+                crate::theme::config::save,
+            );
         }
         self.apply_draft(window, cx);
     }
@@ -455,6 +533,10 @@ impl Settings {
     ) {
         if let Some(settings) = &mut self.open {
             settings.draft.reduce_transparency = reduce;
+            settings.save_choice(
+                |saved, draft| saved.reduce_transparency = draft.reduce_transparency,
+                crate::theme::config::save,
+            );
         }
         self.apply_draft(window, cx);
     }
@@ -547,6 +629,10 @@ impl Settings {
     ) {
         if let Some(settings) = &mut self.open {
             settings.draft.motion = motion;
+            settings.save_choice(
+                |saved, draft| saved.motion = draft.motion,
+                crate::theme::config::save,
+            );
         }
         self.apply_draft(window, cx);
     }
@@ -612,6 +698,10 @@ impl Settings {
             return;
         }
         settings.draft.message_scale = scale;
+        settings.save_choice(
+            |saved, draft| saved.message_scale = draft.message_scale,
+            crate::theme::config::save,
+        );
         self.apply_draft(window, cx);
     }
 
@@ -631,6 +721,10 @@ impl Settings {
             return;
         }
         settings.draft.font_size = next;
+        settings.save_choice(
+            |saved, draft| saved.font_size = draft.font_size,
+            crate::theme::config::save,
+        );
         self.apply_draft(window, cx);
     }
 
@@ -705,6 +799,28 @@ impl Settings {
 }
 
 impl WhatsAppApp {
+    /// Ask where to put the problem report and write it there.
+    pub(crate) fn save_report_as(&mut self, report: String, cx: &mut Context<Self>) {
+        let Some(folder) = crate::platform::download::save_as_directory() else {
+            return;
+        };
+        let chosen = cx.prompt_for_new_path(&folder, Some("velo-report.txt"));
+        cx.spawn(async move |entity, cx| {
+            let Ok(Ok(Some(target))) = chosen.await else {
+                return;
+            };
+            let written = cx
+                .background_spawn(async move { std::fs::write(target, report) })
+                .await;
+            if let Err(error) = written {
+                let _ = entity.update(cx, |app, cx| {
+                    app.report_desktop_setting_error(error.to_string(), cx);
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn report_desktop_setting_error(&mut self, error: String, cx: &mut Context<Self>) {
         self.notify_user(error, super::notices::Tone::Problem, cx);
     }
@@ -1123,9 +1239,15 @@ mod tests {
 
     #[test]
     fn section_ids_are_distinct() {
-        let mut ids: Vec<&str> = SettingsSection::ALL.iter().map(|s| s.id()).collect();
+        let mut ids: Vec<&str> = SettingsSection::all().map(|s| s.id()).collect();
+        let listed = ids.len();
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), SettingsSection::ALL.len());
+        assert_eq!(ids.len(), listed);
+        // The two that are not listed have a page to go back to.
+        for section in [SettingsSection::Plugins, SettingsSection::Advanced] {
+            assert!(!ids.contains(&section.id()));
+            assert!(ids.contains(&section.parent().unwrap().id()));
+        }
     }
 }

@@ -90,6 +90,18 @@ impl Voice {
     }
 
     fn fetch(&self, fetched: &AtomicU64, stop: &AtomicBool) -> Result<(), String> {
+        /// Two places offer it, and there is one file to write it to.
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+        let _one = ONE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if stop.load(Ordering::Relaxed) {
+            return Err("stopped".to_owned());
+        }
+        if self.installed() {
+            return Ok(());
+        }
         let said = |error: std::io::Error| error.to_string();
         if let Some(folder) = self.path.parent() {
             fs::create_dir_all(folder).map_err(said)?;

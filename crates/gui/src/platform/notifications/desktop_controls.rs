@@ -8,6 +8,8 @@ pub struct DesktopOptions {
     pub sound: bool,
     /// Chime volume, 0–100.
     pub volume: u32,
+    /// The voice the chimes speak in, by [`velo_platform::chimes::Voice::id`].
+    pub voice: &'static str,
     /// Whether the platform has a notification self-check to offer.
     pub can_test: bool,
 }
@@ -30,6 +32,10 @@ pub fn set_message_sound(enabled: bool) -> Result<(), String> {
 
 pub fn set_chime_volume(volume: u32) -> Result<(), String> {
     imp::set_chime_volume(volume)
+}
+
+pub fn set_chime_voice(id: &str) -> Result<(), String> {
+    imp::set_chime_voice(id)
 }
 
 /// Play the chime now, at the saved volume — Settings' preview. `group`
@@ -68,6 +74,7 @@ mod imp {
             startup_window: startup.then(windows_desktop::opens_window_at_sign_in),
             sound: windows_desktop::sound_enabled(),
             volume: windows_desktop::chime_volume(),
+            voice: windows_desktop::chime_voice().id(),
             can_test: true,
         })
     }
@@ -86,6 +93,10 @@ mod imp {
 
     pub(super) fn set_chime_volume(volume: u32) -> Result<(), String> {
         windows_desktop::set_chime_volume(volume)
+    }
+
+    pub(super) fn set_chime_voice(id: &str) -> Result<(), String> {
+        windows_desktop::set_chime_voice(velo_platform::chimes::Voice::from_id(id))
     }
 
     pub(super) fn preview_chime(group: bool) -> bool {
@@ -112,17 +123,17 @@ mod imp {
     use serde::{Deserialize, Serialize};
     use std::path::PathBuf;
     use std::sync::Mutex;
+    use velo_platform::chimes::{self, Voice};
 
-    const MESSAGE: &[u8] = include_bytes!("../../../../../packaging/windows/soft-chime.wav");
-    const GROUP: &[u8] = include_bytes!("../../../../../packaging/windows/group-chime.wav");
     /// A burst of messages is one chime, as on Windows.
     const BURST_MS: i64 = 1_500;
 
-    #[derive(Clone, Copy, Serialize, Deserialize)]
+    #[derive(Clone, Serialize, Deserialize)]
     #[serde(default)]
     struct Sound {
         enabled: bool,
         volume: u32,
+        voice: String,
     }
 
     impl Default for Sound {
@@ -132,6 +143,7 @@ mod imp {
             Self {
                 enabled: true,
                 volume: 80,
+                voice: Voice::default().id().to_owned(),
             }
         }
     }
@@ -150,23 +162,20 @@ mod imp {
     fn save(change: impl FnOnce(&mut Sound)) -> Result<(), String> {
         let mut sound = load();
         change(&mut sound);
-        let path = sound_file().ok_or("Velo's data folder could not be found.")?;
+        let path = sound_file().ok_or(crate::tr!(DataFolderMissing))?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let bytes = serde_json::to_vec_pretty(&sound).map_err(|e| e.to_string())?;
-        std::fs::write(&path, bytes).map_err(|e| format!("Couldn't save the sound setting: {e}"))
+        std::fs::write(&path, bytes).map_err(|e| crate::tr!(sound_not_saved, e))
     }
 
-    fn play(group: bool, volume: u32) -> bool {
-        let Some((samples, rate)) = velo_audio::wav_mono_i16(if group { GROUP } else { MESSAGE })
-        else {
-            return false;
-        };
+    fn play(group: bool, sound: &Sound) -> bool {
+        let samples = chimes::samples(Voice::from_id(&sound.voice), group);
         // The device chosen for the ringtone, so a headset user hears both
         // in the same place; the system default otherwise.
         let output = velo_audio::devices::call_preferences().ringtone_output;
-        velo_audio::play_clip(output, samples, rate, volume);
+        velo_audio::play_clip(output, samples, chimes::RATE, sound.volume);
         true
     }
 
@@ -236,6 +245,7 @@ mod imp {
             startup_window: None,
             sound: sound.enabled,
             volume: sound.volume,
+            voice: Voice::from_id(&sound.voice).id(),
             can_test: false,
         })
     }
@@ -245,7 +255,7 @@ mod imp {
     /// window closed.
     #[cfg(target_os = "linux")]
     pub(super) fn set_start_at_sign_in(enabled: bool) -> Result<(), String> {
-        let path = autostart_file().ok_or("Your home folder could not be found.")?;
+        let path = autostart_file().ok_or(crate::tr!(HomeFolderMissing))?;
         if !enabled {
             return match std::fs::remove_file(&path) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -264,17 +274,16 @@ mod imp {
             "[Desktop Entry]\nType=Application\nName=Velo (background)\nComment=Keeps Velo connected so messages and calls arrive\nExec=\"{}\"\nIcon=io.github.RuchinAudichya.Velo\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n",
             daemon.display()
         );
-        std::fs::write(&path, entry)
-            .map_err(|error| format!("Couldn't turn on start at sign-in: {error}"))
+        std::fs::write(&path, entry).map_err(|error| crate::tr!(sign_in_start_failed, error))
     }
 
     #[cfg(not(target_os = "linux"))]
     pub(super) fn set_start_at_sign_in(_: bool) -> Result<(), String> {
-        Err("Starting at sign-in isn't available on this platform yet.".into())
+        Err(crate::tr!(SignInStartUnavailable).into())
     }
 
     pub(super) fn set_window_at_sign_in(_: bool) -> Result<(), String> {
-        Err("Opening the window at sign-in isn't available on this platform yet.".into())
+        Err(crate::tr!(SignInWindowUnavailable).into())
     }
 
     pub(super) fn set_message_sound(enabled: bool) -> Result<(), String> {
@@ -285,8 +294,12 @@ mod imp {
         save(|sound| sound.volume = volume.min(100))
     }
 
+    pub(super) fn set_chime_voice(id: &str) -> Result<(), String> {
+        save(|sound| sound.voice = Voice::from_id(id).id().to_owned())
+    }
+
     pub(super) fn preview_chime(group: bool) -> bool {
-        play(group, load().volume)
+        play(group, &load())
     }
 
     pub(super) fn test_message_alert() -> Result<(), String> {
@@ -296,7 +309,7 @@ mod imp {
     pub(super) fn play_message_chime(group: bool) {
         let sound = load();
         if sound.enabled && desktop_allows_sound() && claim_slot() {
-            play(group, sound.volume);
+            play(group, &sound);
         }
     }
 }
@@ -317,6 +330,9 @@ mod imp {
         Err("Message sounds are not available in a browser.".into())
     }
     pub(super) fn set_chime_volume(_: u32) -> Result<(), String> {
+        Err("Message sounds are not available in a browser.".into())
+    }
+    pub(super) fn set_chime_voice(_: &str) -> Result<(), String> {
         Err("Message sounds are not available in a browser.".into())
     }
     pub(super) fn preview_chime(_: bool) -> bool {

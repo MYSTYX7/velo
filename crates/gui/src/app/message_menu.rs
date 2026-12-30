@@ -7,6 +7,7 @@
 
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     Action, Anchor, AnyElement, App, Bounds, Context, DismissEvent, Div, Entity, EventEmitter,
@@ -60,6 +61,8 @@ pub enum Command {
     OpenFile,
     SaveAs,
     KeepInVelo,
+    Transcribe,
+    MakeSticker,
     Info,
     CopySelection,
     CopyCaption,
@@ -257,6 +260,93 @@ impl WhatsAppApp {
         cx.notify();
     }
 
+    /// The menu of a message, asked for with a key: `by` rows from the one it
+    /// is open for, or of the newest message in view.
+    pub(super) fn open_message_menu_by_key(
+        &mut self,
+        by: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::app::messages::TimelineItem;
+
+        if self.showing_settings(cx) || !self.message_selection.is_empty() {
+            return;
+        }
+        let Some(jid) = self.selected_chat.clone() else {
+            return;
+        };
+        let state = self.message_list().clone();
+        let view = state.viewport_bounds();
+        let current = self.message_menu.as_ref().map(|menu| &menu.message_id);
+        let found = {
+            let cache = self.message_list_cache.borrow();
+            let Some(rows) = cache.get(&jid) else { return };
+            let messages: Vec<(usize, usize)> = rows
+                .items
+                .iter()
+                .enumerate()
+                .filter_map(|(row, item)| match item {
+                    TimelineItem::Message { ix, .. } if rows.messages[*ix].system.is_none() => {
+                        Some((row, *ix))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let at = match current {
+                Some(id) => messages
+                    .iter()
+                    .position(|(_, ix)| rows.messages[*ix].id == *id)
+                    .and_then(|at| at.checked_add_signed(by)),
+                None => messages.iter().rposition(|(row, _)| {
+                    state
+                        .bounds_for_item(*row)
+                        .is_some_and(|bounds| bounds.top() < view.bottom())
+                }),
+            };
+            at.and_then(|at| messages.get(at)).map(|(row, ix)| {
+                (
+                    *row,
+                    Arc::clone(&rows.messages[*ix]),
+                    rows.text[*ix].link_targets().clone(),
+                )
+            })
+        };
+        let Some((row, message, links)) = found else {
+            return;
+        };
+        state.scroll_to_reveal_item(row);
+        let bounds = state.bounds_for_item(row).unwrap_or(view);
+        // Over the message, on the side its bubble is on.
+        let inset = cx.product().metrics.menu_width() + cx.product().metrics.space_xxl();
+        let position = point(
+            if message.is_from_me != gpui::right_to_left() {
+                (view.right() - inset).max(view.left())
+            } else {
+                view.left() + cx.product().metrics.space_xxl() * 2.
+            },
+            bounds.bottom().clamp(view.top(), view.bottom()),
+        );
+        let pinned = self.find_chat(&jid).is_some_and(|chat| {
+            let now = wacore::time::now_millis();
+            chat.pinned_messages
+                .iter()
+                .any(|(id, _, until)| *id == message.id && *until > now)
+        });
+        let menu = crate::components::message_bubble::menu_for(
+            &message,
+            &jid.clone().into(),
+            links,
+            self.saved_document_path(&message.id).is_some(),
+            pinned,
+            self.transcript(&jid, &message.id).is_some(),
+        );
+        self.open_message_menu(&message.id, position, menu, window, cx);
+        if let Some(open) = &self.message_menu {
+            open.menu.update(cx, |menu, cx| menu.select(Some(0), cx));
+        }
+    }
+
     /// Close the menu, and give focus back unless an entry already gave it
     /// to something else.
     pub(super) fn dismiss_message_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -425,7 +515,7 @@ impl MenuPieces {
         match self.selected {
             None => self.select((!self.entries.entries.is_empty()).then_some(0), cx),
             Some(ix) if ix < self.entries.quick => {
-                let next = if right {
+                let next = if right != gpui::right_to_left() {
                     (ix + 1).min(self.entries.quick - 1)
                 } else {
                     ix.saturating_sub(1)
@@ -461,8 +551,12 @@ impl MenuPieces {
     /// as its longest choice, which is never more than the list.
     fn choices_go_right(&self, window: &Window, cx: &App) -> bool {
         let metrics = cx.product().metrics;
-        self.bounds.right() + metrics.menu_width() + metrics.space_md()
-            <= window.viewport_size().width
+        let room = metrics.menu_width() + metrics.space_md();
+        if gpui::right_to_left() {
+            self.bounds.left() < room
+        } else {
+            self.bounds.right() + room <= window.viewport_size().width
+        }
     }
 
     /// What all entries share: the name, the pointer and the click.
@@ -671,7 +765,13 @@ impl MenuPieces {
         div()
             .absolute()
             .top(-metrics.space_md())
-            .map(|el| if right { el.right_0() } else { el.left_0() })
+            .map(|el| {
+                if right != gpui::right_to_left() {
+                    el.right_0()
+                } else {
+                    el.left_0()
+                }
+            })
             .child(
                 deferred(
                     anchored()
@@ -772,7 +872,7 @@ impl Render for MenuPieces {
             .id("message-menu")
             .role(Role::Menu)
             // The library binds the arrows, Enter and Escape to this name.
-            .key_context("PopupMenu")
+            .key_context("PopupMenu MessageMenu")
             .track_focus(&self.focus)
             .occlude()
             .gap(gap)

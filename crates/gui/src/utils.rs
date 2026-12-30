@@ -49,7 +49,7 @@ pub fn mime_to_image_format(mime: &str) -> Option<ImageFormat> {
     None
 }
 
-fn weekday(day: chrono::Weekday, short: bool) -> &'static str {
+pub fn weekday(day: chrono::Weekday, short: bool) -> &'static str {
     use crate::i18n::{Language, TextKey};
     let names = if short {
         [
@@ -88,6 +88,57 @@ pub fn scale_media_dimensions(width: u32, height: u32, max_size: f32) -> (f32, f
     let cap = (max_size / (w.max(h) * fit)).max(1.0);
     let scale = fit * floor.clamp(1.0, cap);
     (w * scale, h * scale)
+}
+
+/// The name of a month, counted from 0, in the language of the window.
+pub fn month(index: u32, short: bool) -> &'static str {
+    let names = if short {
+        crate::tr!(MonthsShort)
+    } else {
+        crate::tr!(MonthsLong)
+    };
+    names.split('|').nth(index as usize).unwrap_or_default()
+}
+
+/// "14 Mar 2027"
+pub fn day_month_year(date: chrono::NaiveDate) -> String {
+    crate::tr!(
+        date_day_month_year,
+        date.day(),
+        month(date.month0(), true),
+        date.year()
+    )
+}
+
+/// "14 March 2027"
+pub fn long_date(date: chrono::NaiveDate) -> String {
+    crate::tr!(
+        date_long,
+        date.day(),
+        month(date.month0(), false),
+        date.year()
+    )
+}
+
+/// "14 Mar"
+pub fn day_month(date: chrono::NaiveDate) -> String {
+    crate::tr!(date_day_month, date.day(), month(date.month0(), true))
+}
+
+/// "March 2027"
+pub fn month_year(date: chrono::NaiveDate) -> String {
+    crate::tr!(date_month_year, month(date.month0(), false), date.year())
+}
+
+/// "Tue 25 Nov, 9:00 AM": a moment to come, named back to the person.
+pub fn when(at: &DateTime<Local>) -> String {
+    let clock = at.format(crate::tr!(ClockFormat));
+    crate::tr!(
+        date_when,
+        weekday(at.weekday(), true),
+        day_month(at.date_naive()),
+        clock
+    )
 }
 
 /// How a timestamp reads in a conversation list.
@@ -142,15 +193,7 @@ pub fn format_date_divider(timestamp: &DateTime<Utc>) -> String {
         0 => crate::tr!(Today).to_string(),
         1 => crate::tr!(YesterdayText).to_string(),
         2..=6 => weekday(local.weekday(), false).to_string(),
-        _ => local
-            .format(
-                if crate::i18n::Language::current() == crate::i18n::Language::Portuguese {
-                    "%d/%m/%Y"
-                } else {
-                    "%d %b %Y"
-                },
-            )
-            .to_string(),
+        _ => day_month_year(local.date_naive()),
     }
 }
 

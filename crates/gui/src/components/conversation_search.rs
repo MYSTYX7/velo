@@ -9,7 +9,7 @@ use gpui::{
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::InputState;
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _};
 
 use crate::app::{ConversationSearch, WhatsAppApp};
@@ -46,7 +46,12 @@ pub fn render_conversation_search(
                 .flex_shrink_0()
                 .text_color(subtle),
         )
-        .children(input.map(|input| div().flex_1().min_w_0().child(Input::new(input).w_full())))
+        .children(input.map(|input| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(crate::components::text_field(input).w_full())
+        }))
         // Mono, because it is a count that changes under the reader's eyes and
         // a proportional one would jitter the buttons beside it.
         .children(status.map(|status| {

@@ -253,9 +253,9 @@ impl super::WhatsAppApp {
 /// bubble is not the root — still have to say the same sentence.
 pub fn what_went_wrong(what: &str, failure: &Failure) -> String {
     if failure.retryable {
-        format!("{what}: {failure}. Try again.")
+        crate::tr!(failed_try_again, what, failure)
     } else {
-        format!("{what}: {failure}. Trying again will not help.")
+        crate::tr!(failed_for_good, what, failure)
     }
 }
 

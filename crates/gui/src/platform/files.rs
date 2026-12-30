@@ -27,13 +27,13 @@ impl Category {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::All => "All files",
-            Self::Images => "Images",
-            Self::Videos => "Videos",
-            Self::Audio => "Audio",
-            Self::Documents => "Documents",
-            Self::Stickers => "Stickers",
-            Self::Other => "Other",
+            Self::All => crate::tr!(AllFiles),
+            Self::Images => crate::tr!(ImagesWord),
+            Self::Videos => crate::tr!(AutoDownloadVideos),
+            Self::Audio => crate::tr!(AttachAudio),
+            Self::Documents => crate::tr!(AutoDownloadDocuments),
+            Self::Stickers => crate::tr!(PickerStickers),
+            Self::Other => crate::tr!(OtherWord),
         }
     }
 
@@ -201,9 +201,9 @@ mod imp {
                 std::env::var_os("USERPROFILE")
                     .or_else(|| std::env::var_os("HOME"))
                     .filter(|value| !value.is_empty())
-                    .map(|value| PathBuf::from(value).join("Downloads"))
+                    .map(|value| PathBuf::from(value).join(crate::tr!(Downloads)))
             })
-            .ok_or_else(|| "The Downloads folder could not be located.".to_string())
+            .ok_or_else(|| crate::tr!(DownloadsFolderMissing).to_string())
     }
 
     pub(super) fn root() -> Result<PathBuf, String> {
@@ -215,9 +215,9 @@ mod imp {
                 std::env::var_os("USERPROFILE")
                     .or_else(|| std::env::var_os("HOME"))
                     .filter(|value| !value.is_empty())
-                    .map(|value| PathBuf::from(value).join("Downloads"))
+                    .map(|value| PathBuf::from(value).join(crate::tr!(Downloads)))
             })
-            .ok_or_else(|| "The Downloads folder could not be located.".to_string())?;
+            .ok_or_else(|| crate::tr!(DownloadsFolderMissing).to_string())?;
         Ok(base.join("Velo"))
     }
 
@@ -288,10 +288,10 @@ mod imp {
         root()
     }
     pub(super) fn root() -> Result<PathBuf, String> {
-        Err("Your browser manages downloaded files in its Downloads view.".into())
+        Err(crate::tr!(BrowserManagesDownloads).into())
     }
     pub(super) fn scan() -> Result<Vec<Entry>, String> {
-        Err("Your browser manages downloaded files in its Downloads view.".into())
+        Err(crate::tr!(BrowserManagesDownloads).into())
     }
 }
 

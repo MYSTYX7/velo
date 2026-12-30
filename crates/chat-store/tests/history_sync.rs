@@ -1,7 +1,7 @@
 //! Bulk arrivals: a history sync payload, a batch a hook has already
 //! committed, and what hydrating a large history costs.
 
-// Tests exercise the raw buffa API.
+// Tests exercise the raw protobuf API.
 #![allow(clippy::disallowed_methods)]
 
 mod common;
@@ -751,7 +751,7 @@ async fn history_pin_metadata_restores_an_existing_pin() {
     key.remote_jid = Some(PEER.into());
     key.from_me = Some(false);
     history_row.message_timestamp = Some(sent_at as u64);
-    history_row.message = waproto::buffa::MessageField::some(wa::Message::text("Old pin"));
+    history_row.message = waproto::protobuf::MessageField::some(wa::Message::text("Old pin"));
     let pin = history_row.pin_in_chat.get_or_insert_default();
     pin.r#type = Some(wa::pin_in_chat::Type::PinForAll);
     pin.key = history_row.key.clone();
@@ -760,7 +760,7 @@ async fn history_pin_metadata_restores_an_existing_pin() {
         .get_or_insert_default()
         .message_add_on_duration_in_secs = Some(86_400);
     let mut entry = wa::HistorySyncMsg::default();
-    entry.message = waproto::buffa::MessageField::some(history_row);
+    entry.message = waproto::protobuf::MessageField::some(history_row);
     let mut conversation = wa::Conversation::default();
     conversation.id = PEER.into();
     conversation.messages.push(entry);

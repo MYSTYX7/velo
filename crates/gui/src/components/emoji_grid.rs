@@ -1,4 +1,5 @@
 //! One searchable catalog for composing messages and choosing reactions.
+use crate::i18n::TextKey;
 use crate::theme::Metrics;
 use gpui::{
     App, Entity, EntityInputHandler as _, Focusable as _, Window, div, prelude::*, uniform_list,
@@ -108,6 +109,33 @@ const GROUPS: [(&str, &str, usize); 12] = [
     ("🏁", "Flags", 3693),
 ];
 
+/// What a shelf is called in the language of the window.
+fn shelf_name(id: &str) -> &'static str {
+    match id {
+        "Recent" => crate::tr!(Recent),
+        "Frequent" => crate::tr!(EmojiFrequent),
+        "Faces" => crate::tr!(EmojiFaces),
+        "People" => crate::tr!(EmojiPeople),
+        "Nature" => crate::tr!(EmojiNature),
+        "Food" => crate::tr!(EmojiFood),
+        "Travel" => crate::tr!(EmojiTravel),
+        "Activities" => crate::tr!(EmojiActivities),
+        "Objects" => crate::tr!(EmojiObjects),
+        "Symbols" => crate::tr!(EmojiSymbols),
+        "Flags" => crate::tr!(EmojiFlags),
+        _ => crate::tr!(All),
+    }
+}
+
+/// A shelf asked for by its name in the window's language, by its own name.
+fn asked_shelf(query: &str) -> Option<String> {
+    let name = query.strip_prefix('#')?;
+    GROUPS
+        .iter()
+        .find(|(_, id, _)| shelf_name(id) == name)
+        .map(|(_, id, _)| format!("#{id}"))
+}
+
 #[derive(Default)]
 struct History {
     // A session preference shared by the composer and the reaction picker.
@@ -115,7 +143,90 @@ struct History {
     recent: Vec<(usize, u32)>,
     cached: Option<(String, Rc<Vec<usize>>)>,
 }
-thread_local! {static HISTORY:RefCell<History>=RefCell::default();}
+thread_local! {static HISTORY:RefCell<History>=RefCell::new(saved::read());}
+
+/// The recent ones and the skin tone, kept between runs. Emoji and counts, and
+/// nothing of where they were used.
+mod saved {
+    use super::{History, glyph_at, glyph_index};
+
+    #[derive(Default, serde::Serialize, serde::Deserialize)]
+    #[serde(default)]
+    struct Saved {
+        tone: usize,
+        recent: Vec<(String, u32)>,
+    }
+
+    fn file() -> Option<std::path::PathBuf> {
+        // A test has no business in the person's own folder.
+        if cfg!(test) {
+            return None;
+        }
+        velo_ipc::data_dir().map(|dir| dir.join("emoji.json"))
+    }
+
+    pub(super) fn read() -> History {
+        let saved: Saved = file()
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        restored(saved)
+    }
+
+    fn restored(saved: Saved) -> History {
+        History {
+            tone: if saved.tone < super::TONES.len() {
+                saved.tone
+            } else {
+                0
+            },
+            recent: saved
+                .recent
+                .into_iter()
+                .filter_map(|(glyph, count)| Some((glyph_index(&glyph)?, count)))
+                .take(128)
+                .collect(),
+            cached: None,
+        }
+    }
+
+    pub(super) fn write(history: &History) {
+        let Some(path) = file() else { return };
+        if let Err(error) = std::fs::write(&path, as_json(history)) {
+            log::warn!("The recent emoji were not kept: {error}");
+        }
+    }
+
+    fn as_json(history: &History) -> Vec<u8> {
+        let recent = history
+            .recent
+            .iter()
+            .filter_map(|(index, count)| Some((glyph_at(*index)?.to_owned(), *count)))
+            .collect();
+        serde_json::to_vec(&Saved {
+            tone: history.tone,
+            recent,
+        })
+        .unwrap_or_default()
+    }
+
+    #[test]
+    fn recent_emoji_come_back_and_strange_ones_do_not() {
+        let at = glyph_index("🍕").unwrap();
+        let history = History {
+            tone: 2,
+            recent: vec![(at, 4)],
+            cached: None,
+        };
+        let back = restored(serde_json::from_slice(&as_json(&history)).unwrap());
+        assert_eq!((back.tone, back.recent), (2, vec![(at, 4)]));
+        let odd = restored(Saved {
+            tone: 99,
+            recent: vec![("hello".into(), 1)],
+        });
+        assert_eq!((odd.tone, odd.recent.len()), (0, 0));
+    }
+}
 
 pub(crate) fn record(glyph: &str) {
     if let Some(index) = catalog().iter().position(|item| item.emoji == glyph) {
@@ -128,17 +239,13 @@ pub(crate) fn record(glyph: &str) {
             h.recent.insert(0, (index, count.saturating_add(1)));
             h.recent.truncate(128);
             h.cached = None;
+            saved::write(h);
         });
     }
 }
 
 pub(crate) fn placeholder() -> &'static str {
-    use crate::i18n::Language;
-    match Language::current() {
-        Language::Hindi => "भावना या इमोजी खोजें…",
-        Language::Portuguese => "Busque por emoção ou emoji…",
-        _ => "Search by mood or emoji…",
-    }
+    crate::tr!(EmojiMood)
 }
 
 // An exact conversational phrase gets a small ranked shortlist before
@@ -386,13 +493,13 @@ pub(crate) fn glyph_at(index: usize) -> Option<&'static str> {
     catalog().get(index).map(|item| item.emoji.as_str())
 }
 
-const TONES: [(&str, &str); 6] = [
-    ("👋", "Default skin tone"),
-    ("👋🏻", "Light skin tone"),
-    ("👋🏼", "Medium-light skin tone"),
-    ("👋🏽", "Medium skin tone"),
-    ("👋🏾", "Medium-dark skin tone"),
-    ("👋🏿", "Dark skin tone"),
+const TONES: [(&str, TextKey); 6] = [
+    ("👋", TextKey::ToneDefault),
+    ("👋🏻", TextKey::ToneLight),
+    ("👋🏼", TextKey::ToneMediumLight),
+    ("👋🏽", TextKey::ToneMedium),
+    ("👋🏾", TextKey::ToneMediumDark),
+    ("👋🏿", TextKey::ToneDark),
 ];
 
 // In Unicode keyboard order, the five individual variants follow their
@@ -479,7 +586,10 @@ struct Cursor {
 // Only one search box can have keyboard focus. Never retain the input entity.
 thread_local! {static CURSOR:RefCell<Cursor>=RefCell::default();}
 pub(crate) fn clear_session() {
-    HISTORY.with_borrow_mut(|h| *h = History::default());
+    HISTORY.with_borrow_mut(|h| {
+        *h = History::default();
+        saved::write(h);
+    });
     reset_cursor();
 }
 
@@ -543,6 +653,10 @@ fn step(key: &str, current: Option<usize>, len: usize, columns: usize) -> Option
     }
 }
 
+fn shelf_icon(icon: impl Into<gpui_component::Icon>, metrics: Metrics) -> gpui::AnyElement {
+    icon.into().size(metrics.scaled(16.)).into_any_element()
+}
+
 // A partial final row keeps the same column centers as a full one.
 fn column(button: impl IntoElement, columns: usize) -> impl IntoElement {
     div()
@@ -566,9 +680,9 @@ pub(crate) fn grid<
     close: C,
 ) -> impl IntoElement + use<F, C> {
     let query = query.trim();
-    let ids = results(query);
+    let ids = results(asked_shelf(query).as_deref().unwrap_or(query));
     let select = Rc::new(select);
-    let cell = metrics.touch_target() * 1.15;
+    let cell = metrics.scaled(44.);
     let columns = columns_of(id);
     let (marked, handle) = CURSOR.with_borrow_mut(|cursor| {
         if !matches!(&cursor.key,Some((id,s)) if *id==search.entity_id() && s==query) {
@@ -633,11 +747,7 @@ pub(crate) fn grid<
                 .flex()
                 .items_center()
                 .gap(metrics.space_sm())
-                .child(
-                    div()
-                        .flex_1()
-                        .child(gpui_component::input::Input::new(&search)),
-                )
+                .child(div().flex_1().child(crate::components::text_field(&search)))
                 .child(
                     Button::new("emoji-close")
                         .icon(gpui_component::IconName::Close)
@@ -645,13 +755,13 @@ pub(crate) fn grid<
                         .on_click(move |_, window, cx| close(window, cx)),
                 ),
         );
-    for row in GROUPS.chunks(columns) {
+    {
         let mut bar = div().flex().w_full();
-        for &(label, name, _) in row {
+        for &(label, name, _) in &GROUPS {
             let value = if name == "All" {
                 String::new()
             } else {
-                format!("#{name}")
+                format!("#{}", shelf_name(name))
             };
             let input = search.clone();
             bar = bar.child(column(
@@ -659,11 +769,15 @@ pub(crate) fn grid<
                     .ghost()
                     .small()
                     .rounded_full()
-                    .tooltip(name)
-                    .child(if label.is_ascii() {
-                        label.into_any_element()
-                    } else {
-                        super::emoji_art::symbol(label, metrics.text_title())
+                    .tooltip(shelf_name(name))
+                    .accessibility_label(shelf_name(name))
+                    .p_0()
+                    .size(metrics.scaled(28.))
+                    .child(match name {
+                        "All" => shelf_icon(super::ProductIcon::Grid, metrics),
+                        "Recent" => shelf_icon(super::ProductIcon::Clock, metrics),
+                        "Frequent" => shelf_icon(gpui_component::IconName::Star, metrics),
+                        _ => super::emoji_art::symbol(label, metrics.scaled(17.)),
                     })
                     .when(query == value, |b| b.bg(cx.theme().secondary))
                     .on_click(move |_, window, cx| {
@@ -673,7 +787,7 @@ pub(crate) fn grid<
                         });
                         window.focus(&input.read(cx).focus_handle(cx), cx);
                     }),
-                columns,
+                GROUPS.len(),
             ));
         }
         panel = panel.child(bar);
@@ -691,7 +805,7 @@ pub(crate) fn grid<
                 .small()
                 .ghost()
                 .rounded_full()
-                .tooltip(tip)
+                .tooltip(crate::i18n::Language::current().text(tip))
                 .child(if label.is_ascii() {
                     label.into_any_element()
                 } else {
@@ -702,6 +816,7 @@ pub(crate) fn grid<
                     HISTORY.with_borrow_mut(|h| {
                         h.tone = index;
                         h.cached = None;
+                        saved::write(h);
                     });
                     reset_cursor();
                     window.focus(&field.read(cx).focus_handle(cx), cx);
@@ -775,7 +890,7 @@ pub(crate) fn grid<
         },
     )
     .track_scroll(&handle)
-    .h(cell * 4.)
+    .h(cell * 5.)
     .w_full();
     // Fade only when changing shelves or tone. Normal typing is immediate.
     let shelf = if query.starts_with('#') { query } else { "" };

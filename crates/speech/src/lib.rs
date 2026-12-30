@@ -74,7 +74,7 @@ pub const LANGUAGES: [(&str, &str); 19] = [
 
 #[cfg(not(target_family = "wasm"))]
 mod native {
-    pub use crate::dictation::{Dictation, Helper, Speech};
+    pub use crate::dictation::{Dictation, Helper, Speech, transcribe};
     pub use crate::model::{DOWNLOAD_BYTES, Download, Voice};
     pub use crate::worker::worker;
 
@@ -155,6 +155,23 @@ mod web {
         pub fn finished(&self) -> async_channel::Receiver<Result<(), String>> {
             async_channel::bounded(1).1
         }
+    }
+
+    pub struct Helper;
+
+    impl Helper {
+        #[must_use]
+        pub fn events(&self) -> async_channel::Receiver<super::Event> {
+            async_channel::bounded(1).1
+        }
+    }
+
+    pub fn transcribe(
+        _voice: &Path,
+        _language: Option<&str>,
+        _samples: Vec<i16>,
+    ) -> Result<Helper, String> {
+        Err(String::new())
     }
 
     pub struct Dictation;

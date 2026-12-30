@@ -109,13 +109,16 @@ mod stream_tests {
 
     #[async_trait::async_trait]
     impl HttpClient for LocalBody {
-        async fn execute(&self, _: HttpRequest) -> anyhow::Result<HttpResponse> {
+        async fn execute(&self, _: HttpRequest) -> Result<HttpResponse, wacore::net::HttpError> {
             panic!("the metered fixture requires actual streaming");
         }
         fn supports_streaming(&self) -> bool {
             true
         }
-        fn execute_streaming(&self, _: HttpRequest) -> anyhow::Result<StreamingHttpResponse> {
+        fn execute_streaming(
+            &self,
+            _: HttpRequest,
+        ) -> Result<StreamingHttpResponse, wacore::net::HttpError> {
             Ok(StreamingHttpResponse::new(
                 200,
                 Box::new(Cursor::new(self.0.clone())),

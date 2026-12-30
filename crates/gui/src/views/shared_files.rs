@@ -9,12 +9,12 @@
 use crate::theme::liquid_glass::LiquidSurface as _;
 use gpui::{prelude::*, *};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::Input;
 use gpui_component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
 use velo_core::{Chat, ChatMessage, MediaContent, MediaType};
 
 use crate::app::WhatsAppApp;
 use crate::components::file_badge::{FileKind, extension_label, file_badge};
+use crate::i18n::TextKey;
 use crate::theme::Metrics;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -29,13 +29,13 @@ pub enum Filter {
 }
 
 impl Filter {
-    const ALL: [(Filter, &'static str); 6] = [
-        (Filter::All, "All"),
-        (Filter::Documents, "Docs"),
-        (Filter::Images, "Photos"),
-        (Filter::Videos, "Videos"),
-        (Filter::Audio, "Audio"),
-        (Filter::Stickers, "Stickers"),
+    const ALL: [(Filter, TextKey); 6] = [
+        (Filter::All, TextKey::All),
+        (Filter::Documents, TextKey::DocsWord),
+        (Filter::Images, TextKey::Photos),
+        (Filter::Videos, TextKey::AutoDownloadVideos),
+        (Filter::Audio, TextKey::AttachAudio),
+        (Filter::Stickers, TextKey::PickerStickers),
     ];
 
     fn accepts(self, kind: &MediaType) -> bool {
@@ -78,11 +78,11 @@ fn kind_of(media: &MediaContent) -> MediaType {
 fn display_name(media: &MediaContent) -> String {
     media.file_name.clone().unwrap_or_else(|| {
         match media.media_type {
-            MediaType::Image => "Photo",
-            MediaType::Video => "Video",
-            MediaType::Audio => "Voice message",
-            MediaType::Document => "Document",
-            MediaType::Sticker => "Sticker",
+            MediaType::Image => crate::tr!(ImageTapToDownload),
+            MediaType::Video => crate::tr!(Video),
+            MediaType::Audio => crate::tr!(VoiceMessage),
+            MediaType::Document => crate::tr!(Document),
+            MediaType::Sticker => crate::tr!(StickerTapToDownload),
         }
         .into()
     })
@@ -228,6 +228,7 @@ pub fn render(
     let tabs = Filter::ALL
         .into_iter()
         .filter_map(|(choice, label)| {
+            let label = crate::i18n::Language::current().text(label);
             let count = searched.iter().filter(|e| choice.accepts(&e.kind)).count();
             let active = filter == choice;
             if count == 0 && !active && choice != Filter::All {
@@ -301,8 +302,8 @@ pub fn render(
                 .message
                 .timestamp
                 .with_timezone(&chrono::Local)
-                .format("%B %Y")
-                .to_string();
+                .date_naive();
+            let month = crate::utils::month_year(month);
             if last_month.as_ref() != Some(&month) {
                 rows.push(
                     div()
@@ -352,7 +353,7 @@ pub fn render(
                         .child(
                             div()
                                 .text_size(metrics.text_heading())
-                                .child("Shared files"),
+                                .child(crate::tr!(KeySharedFiles)),
                         )
                         .child(
                             div()
@@ -366,7 +367,7 @@ pub fn render(
                     Button::new("close-shared-files")
                         .ghost()
                         .icon(IconName::Close)
-                        .tooltip("Close shared files")
+                        .tooltip(crate::tr!(CloseSharedFiles))
                         .on_click(move |_, _, cx| {
                             close.update(cx, |app, cx| {
                                 app.shared_files_open = false;
@@ -378,7 +379,7 @@ pub fn render(
         .children(
             app.shared_files_search
                 .as_ref()
-                .map(|input| Input::new(input).cleanable(true)),
+                .map(|input| crate::components::text_field(input).cleanable(true)),
         )
         .child(
             div()
@@ -396,20 +397,20 @@ pub fn render(
                 .justify_between()
                 .text_size(metrics.text_small())
                 .text_color(cx.theme().muted_foreground)
-                .child(format!(
-                    "{} file{}",
-                    shown.len(),
-                    if shown.len() == 1 { "" } else { "s" }
-                ))
+                .child(if shown.len() == 1 {
+                    crate::tr!(OneFile).to_owned()
+                } else {
+                    crate::tr!(files_count, shown.len())
+                })
                 .child(
                     Button::new("shared-files-sort")
                         .ghost()
                         .small()
                         .label(match sort {
-                            Sort::Newest => "Newest first",
-                            Sort::Largest => "Largest first",
+                            Sort::Newest => crate::tr!(NewestFirst),
+                            Sort::Largest => crate::tr!(LargestFirst),
                         })
-                        .tooltip("Change order")
+                        .tooltip(crate::tr!(ChangeOrder))
                         .on_click(move |_, _, cx| {
                             sort_entity.update(cx, |app, cx| {
                                 app.shared_files_sort = match app.shared_files_sort {
@@ -427,9 +428,9 @@ pub fn render(
                     .text_size(metrics.text_small())
                     .text_color(cx.theme().muted_foreground)
                     .child(if query.is_empty() {
-                        "No files in the loaded messages yet."
+                        crate::tr!(NoFilesLoaded)
                     } else {
-                        "No files match that search in the loaded messages."
+                        crate::tr!(NoFilesMatchLoaded)
                     }),
             )
         })
@@ -447,7 +448,7 @@ pub fn render(
                     list.child(
                         Button::new("shared-load-older")
                             .ghost()
-                            .label("Load older messages")
+                            .label(crate::tr!(LoadOlderMessages))
                             .on_click(move |_, _, cx| {
                                 more.update(cx, |app, cx| app.load_older_shared_files(&jid, cx))
                             }),
@@ -468,11 +469,8 @@ fn render_row(
     let saved = app.saved_document_path(&message.id).is_some();
     let downloading = app.is_document_downloading(&message.id) || app.is_downloading(&message.id);
     let is_picture = matches!(entry.kind, MediaType::Image | MediaType::Video);
-    let stamp = message
-        .timestamp
-        .with_timezone(&chrono::Local)
-        .format("%b %-d")
-        .to_string();
+    let stamp =
+        crate::utils::day_month(message.timestamp.with_timezone(&chrono::Local).date_naive());
     let detail = match format_size(entry.bytes) {
         Some(size) => format!("{size} · {stamp}"),
         None => stamp,

@@ -52,6 +52,7 @@ velo-platform = { workspace = true }
 # both too, through `getUserMedia` and `VideoEncoder`. That split lives inside
 # the crate, which is where the platform actually is, so the session names one
 # dependency and its video plane is written once.
+velo-sticker = { workspace = true }
 velo-video = { workspace = true }
 # A 64-bit counter, through portable-atomic rather than std (see /clippy.toml).
 portable-atomic = { workspace = true }

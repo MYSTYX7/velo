@@ -14,7 +14,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, img, prelude::FluentBuilder as _,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::spinner::Spinner;
 use gpui_component::{Disableable as _, FocusTrapElement as _, Icon, IconName, Sizable as _};
 
 use crate::app::{
@@ -332,26 +331,29 @@ pub fn render_media_viewer(
                             }
                             .into_any_element(),
                             None => {
-                                // The picture swallows its own clicks. Without
-                                // this they bubble to the scrim and dismiss the
-                                // viewer, so a mis-aimed drag on the photo closes
-                                // the thing being looked at.
+                                // The picture swallows its own clicks, so a
+                                // mis-aimed drag on it closes nothing.
                                 div()
                                     .id(SharedString::from(format!("viewer-frame-{fade_key}")))
                                     .flex()
-                                    .max_w_full()
-                                    .max_h_full()
-                                    .on_click(|_, _window, cx| cx.stop_propagation())
+                                    .size_full()
+                                    .items_center()
+                                    .justify_center()
                                     // Faded in per picture, so stepping to the
                                     // next one settles rather than snaps.
                                     .child(crate::motion::fade_in(
-                                        div().flex().size_full().child(render_frame(
-                                            props.image.map(|image| (image, immersive)),
-                                            props.preview,
-                                            props.is_loading,
-                                            metrics,
-                                            cx,
-                                        )),
+                                        div()
+                                            .flex()
+                                            .size_full()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(render_frame(
+                                                props.image.map(|image| (image, immersive)),
+                                                props.preview,
+                                                props.is_loading,
+                                                metrics,
+                                                cx,
+                                            )),
                                         gpui::ElementId::Name(
                                             format!("viewer-in-{fade_key}").into(),
                                         ),
@@ -386,7 +388,7 @@ pub fn render_media_viewer(
                     .right(metrics.space_md())
                     .child(
                         Button::new("viewer-restore")
-                            .label("Show controls · F")
+                            .label(crate::tr!(ShowControls))
                             .rounded_full()
                             .on_click(move |_, window, cx| fullscreen(&restore, window, cx)),
                     ),
@@ -585,9 +587,9 @@ fn render_bar(
             let entity = save_entity.clone();
             bar.child(
                 Button::new("viewer-fullscreen")
-                    .label("Full screen")
+                    .label(crate::tr!(FullScreenWord))
                     .rounded_full()
-                    .tooltip("Hide controls · F")
+                    .tooltip(crate::tr!(HideControls))
                     .on_click(move |_, window, cx| fullscreen(&entity, window, cx)),
             )
         })
@@ -677,11 +679,11 @@ fn render_frame(
                         .py(metrics.space_sm())
                         .rounded_full()
                         .bg(parts::scrim(cx).opacity(0.7))
-                        .child(
-                            Spinner::new()
-                                .small()
-                                .color(parts::on_scrim(cx).opacity(0.8)),
-                        )
+                        .child(parts::spinner(
+                            "full-quality",
+                            parts::on_scrim(cx).opacity(0.8),
+                            cx,
+                        ))
                         .child(
                             div()
                                 .text_size(metrics.text_small())
@@ -701,11 +703,11 @@ fn render_frame(
             .flex_col()
             .items_center()
             .gap(metrics.space_lg())
-            .child(
-                Spinner::new()
-                    .small()
-                    .color(parts::on_scrim(cx).opacity(0.6)),
-            )
+            .child(parts::spinner(
+                "viewer-spinner",
+                parts::on_scrim(cx).opacity(0.6),
+                cx,
+            ))
             .child(
                 div()
                     .text_size(metrics.text_secondary())

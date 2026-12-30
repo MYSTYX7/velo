@@ -6,7 +6,7 @@ use super::*;
 use crate::theme::{Metrics, Preset};
 use gpui_component::ActiveTheme as _;
 use gpui_component::FocusTrapElement as _;
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState};
 
 actions!(
     velo,
@@ -150,7 +150,7 @@ impl WhatsAppApp {
                     theme.remember_preset();
                     if let Err(error) = crate::theme::config::save(&theme) {
                         self.notify_user(
-                            format!("That theme couldn't be saved: {error}"),
+                            crate::tr!(theme_not_saved, error),
                             notices::Tone::Problem,
                             cx,
                         );
@@ -172,9 +172,9 @@ impl WhatsAppApp {
                 );
                 self.notify_user(
                     if on {
-                        "Focus mode is on."
+                        crate::tr!(FocusIsOn)
                     } else {
-                        "Focus mode is off."
+                        crate::tr!(FocusIsOff)
                     },
                     notices::Tone::Info,
                     cx,
@@ -188,11 +188,7 @@ impl WhatsAppApp {
                     },
                     cx,
                 );
-                self.notify_user(
-                    "Ghost mode for an hour: no blue ticks, no typing.",
-                    notices::Tone::Info,
-                    cx,
-                );
+                self.notify_user(crate::tr!(GhostHourStarted), notices::Tone::Info, cx);
             }
             PaletteCommand::News => self.open_news(cx),
             PaletteCommand::Account(id) => self.show_account(id, window, cx),
@@ -229,26 +225,34 @@ impl WhatsAppApp {
         let query = query.strip_prefix('>').unwrap_or(query).trim_start();
         let mut out: Vec<(String, &'static str, PaletteCommand)> = Vec::new();
         let fixed: [(String, &'static str, PaletteCommand); 6] = [
-            ("New chat".into(), "Action", PaletteCommand::NewChat),
-            ("Media hub".into(), "Go to", PaletteCommand::MediaHub),
             (
-                "Focus mode: on".into(),
+                crate::tr!(StartNewConversation).into(),
+                crate::tr!(PaletteAction),
+                PaletteCommand::NewChat,
+            ),
+            (
+                crate::tr!(MediaHub).into(),
+                crate::tr!(PaletteGoTo),
+                PaletteCommand::MediaHub,
+            ),
+            (
+                crate::tr!(FocusTurnOn).into(),
                 "Velo Labs",
                 PaletteCommand::FocusMode(true),
             ),
             (
-                "Focus mode: off".into(),
+                crate::tr!(FocusTurnOff).into(),
                 "Velo Labs",
                 PaletteCommand::FocusMode(false),
             ),
             (
-                "Ghost mode for an hour".into(),
+                crate::tr!(GhostHour).into(),
                 "Velo Labs",
                 PaletteCommand::GhostForAnHour,
             ),
             (
-                "Toggle sidebar labels".into(),
-                "View",
+                crate::tr!(ToggleSidebarLabels).into(),
+                crate::tr!(PaletteView),
                 PaletteCommand::ToggleSidebar,
             ),
         ];
@@ -280,17 +284,17 @@ impl WhatsAppApp {
                 PaletteCommand::AddAccount,
             ));
         }
-        for section in SettingsSection::ALL {
+        for section in SettingsSection::all() {
             out.push((
-                format!("Settings: {}", section.label()),
-                "Settings",
+                crate::tr!(palette_settings, section.label()),
+                crate::tr!(Settings),
                 PaletteCommand::Settings(section),
             ));
         }
         for preset in Preset::ALL {
             out.push((
-                format!("Theme: {}", preset.label()),
-                "Theme",
+                crate::tr!(palette_theme, preset.label()),
+                crate::tr!(ThemeWord),
                 PaletteCommand::Theme(preset),
             ));
         }
@@ -343,7 +347,11 @@ impl WhatsAppApp {
             .map(|chat| {
                 (
                     chat.name.clone(),
-                    if chat.is_group { "Group" } else { "Chat" },
+                    if chat.is_group {
+                        crate::tr!(Group)
+                    } else {
+                        crate::tr!(ChatWord)
+                    },
                     PaletteCommand::OpenChat(chat.jid.clone()),
                 )
             })
@@ -409,7 +417,7 @@ pub(super) fn render_command_palette(
                 .child(
                     div()
                         .p(metrics.space_md())
-                        .child(Input::new(&palette.input)),
+                        .child(crate::components::text_field(&palette.input)),
                 )
                 .child(
                     div()
@@ -424,7 +432,7 @@ pub(super) fn render_command_palette(
                                     .px(metrics.space_xl())
                                     .py(metrics.space_lg())
                                     .text_color(muted)
-                                    .child("Nothing matches."),
+                                    .child(crate::tr!(NothingMatches)),
                             )
                         })
                         .children(commands.into_iter().enumerate().map(

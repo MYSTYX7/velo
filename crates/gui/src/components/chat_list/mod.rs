@@ -12,7 +12,7 @@ use gpui::{
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::InputState;
 use gpui_component::{Icon, IconName, VirtualListScrollHandle};
 use gpui_component::{scroll::Scrollbar, v_virtual_list};
 
@@ -161,7 +161,11 @@ pub fn render_chat_list(
                     .flex()
                     .items_center()
                     .gap(metrics.space_sm())
-                    .child(div().flex_1().child(Input::new(&input).rounded_full()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(crate::components::text_field(&input).rounded_full()),
+                    )
                     .child(
                         Button::new("channel-follow")
                             .outline()
@@ -296,7 +300,7 @@ fn render_search(
             // The field keeps its own surface. `appearance(false)` used to
             // strip it, which left a search box that looked like a label until
             // the caret appeared in it.
-            Input::new(&input)
+            crate::components::text_field(&input)
                 .rounded_full()
                 .prefix(Icon::new(IconName::Search).text_color(cx.theme().muted_foreground))
                 .suffix(
@@ -560,9 +564,9 @@ fn render_message_hits(
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(cx.theme().muted_foreground)
                 .child(if loading && hits.is_empty() {
-                    "SEARCHING ALL CHATS…".to_string()
+                    crate::tr!(SearchingAllChats).to_owned()
                 } else {
-                    format!("MESSAGES IN ALL CHATS · {}", hits.len())
+                    crate::tr!(found_in_all_chats, hits.len())
                 }),
         )
         .child(

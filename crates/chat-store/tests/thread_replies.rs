@@ -1,7 +1,7 @@
 //! Replies under a community announcement stay out of the conversation and are
 //! listed under the message they answer, whichever way they arrive.
 
-// Tests exercise the raw buffa API.
+// Tests exercise the raw protobuf API.
 #![allow(clippy::disallowed_methods)]
 
 mod common;

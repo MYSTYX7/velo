@@ -129,7 +129,7 @@ pub(super) fn render_audio_player(
             metrics,
             cx,
         ))
-        .child(render_waveform(
+        .child(gpui::left_to_right(render_waveform(
             bars,
             progress,
             message_id.clone(),
@@ -137,7 +137,7 @@ pub(super) fn render_audio_player(
             entity.clone(),
             metrics,
             cx,
-        ))
+        )))
         .child(
             div()
                 .flex()
@@ -546,9 +546,9 @@ pub(super) fn played_label(
     status: velo_core::MessageStatus,
 ) -> Option<&'static str> {
     (status == velo_core::MessageStatus::Played).then_some(if from_me {
-        "Played by recipient"
+        crate::tr!(PlayedByRecipient)
     } else {
-        "Listened"
+        crate::tr!(Listened)
     })
 }
 

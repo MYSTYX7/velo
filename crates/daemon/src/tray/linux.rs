@@ -147,6 +147,7 @@ impl KsniTray for Item {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
+        let words = super::wording::menu();
         // One item, named for what it would do rather than a fixed pair: the
         // menu is read when the host opens it (`menu_about_to_show`), so the
         // label follows the window. Each label does only what it says — Open
@@ -154,7 +155,7 @@ impl KsniTray for Item {
         // host showed stale can at worst do nothing, never the opposite.
         let window = if self.hub.windows_attached() {
             StandardItem {
-                label: "Hide".into(),
+                label: words.hide.into(),
                 // A request, like Open: the daemon owns no window, and the
                 // front end decides what going away means for it. See
                 // `crate::window::hide`.
@@ -165,7 +166,7 @@ impl KsniTray for Item {
             }
         } else {
             StandardItem {
-                label: "Open".into(),
+                label: words.open.into(),
                 // The daemon has no window, so this is a request passed
                 // through to whoever has one — and a front end started for it
                 // when nobody is attached, which is the state the tray is
@@ -177,9 +178,10 @@ impl KsniTray for Item {
             }
         };
         let mut items = vec![window.into()];
-        items.extend(super::DESTINATIONS.map(|(label, destination)| {
+        let places = super::DESTINATIONS.into_iter().zip(words.places);
+        items.extend(places.map(|((_, destination), name)| {
             MenuItem::from(StandardItem {
-                label: label.into(),
+                label: name.into(),
                 activate: Box::new(move |item: &mut Self| {
                     crate::window::navigate(item.hub.hubs(), destination)
                 }),
@@ -189,7 +191,7 @@ impl KsniTray for Item {
         items.extend([
             MenuItem::Separator,
             StandardItem {
-                label: "Quit".into(),
+                label: words.quit.into(),
                 // The daemon owns shutdown, so the menu asks rather than
                 // exits: tearing the process down from a D-Bus callback would
                 // skip the session teardown. The window goes first, or the

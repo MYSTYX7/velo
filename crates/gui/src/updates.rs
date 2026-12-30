@@ -6,8 +6,10 @@
 //! generic user agent and nothing else.
 //!
 //! Installing downloads the file this machine needs, checks its SHA-256
-//! against the checksums published beside it, and installs it the way that
-//! machine installs things:
+//! against the checksums published beside it, and only then offers to install
+//! it. A release that publishes no checksum is never installed. A download that
+//! was paused or interrupted carries on from where it stopped. Installing goes
+//! the way this machine installs things:
 //!
 //! - **Windows:** the ordinary installer, which updates in place and keeps
 //!   the sign-in, exactly as when run by hand.
@@ -84,8 +86,31 @@ pub struct Release {
     pub page: String,
     /// The file this machine installs from.
     pub installer: String,
+    /// The checksum list published beside it. Without one, nothing installs.
     pub checksums: Option<String>,
+    /// The SHA-256 GitHub itself worked out for the file, when it says so. It
+    /// has to agree with the list.
+    pub digest: Option<String>,
     pub package: Package,
+}
+
+/// A release's file, on this computer and checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Downloaded {
+    pub release: Release,
+    pub path: std::path::PathBuf,
+    /// What it was checked against. Checked again before it is run, because
+    /// it may have waited on the disk for days.
+    sha256: String,
+}
+
+/// How far installing got by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Applied {
+    /// The new version is in place: Velo only has to start again.
+    Installed,
+    /// Windows' own installer, or the desktop's, is open and takes it from here.
+    HandedOver,
 }
 
 /// Where an update check got to, for Settings and the side rail.
@@ -97,6 +122,10 @@ pub enum UpdateState {
     UpToDate,
     Available(Release),
     Installing(Progress),
+    /// Downloaded and checked, waiting for the person to install it.
+    Ready(Downloaded),
+    /// The new version is on disk, and this one is still running.
+    Installed(String),
     Failed(String),
 }
 
@@ -118,20 +147,20 @@ impl Progress {
     pub fn label(&self) -> String {
         use crate::utils::format_size;
         if self.verifying {
-            return format!("Verifying update for Velo {}…", self.version);
+            return crate::tr!(update_verifying, self.version);
         }
         let size = format_size(self.bytes);
-        let mut label = format!("Downloading Velo {} · {size}", self.version);
+        let mut label = format!("{} · {size}", crate::tr!(update_downloading, self.version));
         if let Some(total) = self.total
             && let Some(percent) = self.percent()
         {
-            label.push_str(&format!(" of {} ({percent}%)", format_size(total)));
+            label.push_str(&format!(" / {} ({percent}%)", format_size(total)));
         }
         if self.speed > 0 {
             label.push_str(&format!(" · {}/s", format_size(self.speed)));
             if let Some(total) = self.total.filter(|&size| size > self.bytes) {
                 let seconds = (total - self.bytes).div_ceil(self.speed);
-                label.push_str(&format!(" · ~{seconds}s left"));
+                label.push_str(&format!(" · {}", crate::tr!(seconds_left, seconds)));
             }
         }
         label
@@ -160,6 +189,15 @@ impl UpdateState {
     pub fn progress(&self) -> Option<&Progress> {
         match self {
             Self::Installing(progress) => Some(progress),
+            _ => None,
+        }
+    }
+
+    /// The version there is something to do about, for the side rail.
+    pub fn offered(&self) -> Option<&str> {
+        match self {
+            Self::Available(release) => Some(&release.version),
+            Self::Ready(downloaded) => Some(&downloaded.release.version),
             _ => None,
         }
     }
@@ -227,6 +265,13 @@ pub fn release_from(json: &serde_json::Value, current: &str, package: Package) -
                 .flatten()
         })
     };
+    let digest = assets.iter().find_map(|asset| {
+        package
+            .matches(asset["name"].as_str()?)
+            .then(|| asset["digest"].as_str()?.strip_prefix("sha256:"))
+            .flatten()
+            .map(str::to_ascii_lowercase)
+    });
     let installer = url_of(&|name| package.matches(name))?;
     // Only from this project's own releases, whatever the answer says.
     if !installer.starts_with(DOWNLOADS) {
@@ -238,6 +283,7 @@ pub fn release_from(json: &serde_json::Value, current: &str, package: Package) -
         installer,
         checksums: url_of(&|name| name == package.checksums())
             .filter(|url| url.starts_with(DOWNLOADS)),
+        digest,
         package,
     })
 }
@@ -252,6 +298,20 @@ pub fn expected_sum(sums: &str, file: &str) -> Option<String> {
     })
 }
 
+/// The checksum everything published agrees `file` has.
+///
+/// # Errors
+///
+/// The list does not name the file, or GitHub worked out another sum for it.
+pub fn agreed_sum(sums: &str, file: &str, digest: Option<&str>) -> Result<String, String> {
+    let listed =
+        expected_sum(sums, file).ok_or("the release lists no checksum for its download")?;
+    if digest.is_some_and(|digest| digest != listed) {
+        return Err("the release's checksums disagree, so it was not used".into());
+    }
+    Ok(listed)
+}
+
 /// Ask whether a newer Velo is out. Blocking: run off the UI thread.
 ///
 /// # Errors
@@ -261,18 +321,27 @@ pub fn check() -> Result<Option<Release>, String> {
     imp::check()
 }
 
-/// Download, verify and install `release`. Blocking. Answers what to tell
-/// the person once it is done.
+/// Download `release` and check it. Blocking. Closing the gate pauses it: what
+/// has arrived is kept, and the next call carries on from there.
 ///
 /// # Errors
 ///
-/// The download failed, its checksum did not match, or it would not install.
-pub fn install(
+/// The download failed or was paused, or it is not the published file.
+pub fn download(
     release: &Release,
     gate: DownloadGate,
     progress: tokio::sync::watch::Sender<Progress>,
-) -> Result<String, String> {
-    imp::install(release, gate, progress)
+) -> Result<Downloaded, String> {
+    imp::download(release, gate, progress)
+}
+
+/// Install a downloaded release, checking it once more. Blocking.
+///
+/// # Errors
+///
+/// The file changed since it was checked, or it would not install.
+pub fn install(downloaded: &Downloaded) -> Result<Applied, String> {
+    imp::install(downloaded)
 }
 
 /// Whether this build can update itself.
@@ -280,18 +349,30 @@ pub const SUPPORTED: bool = cfg!(any(windows, target_os = "linux"));
 
 #[cfg(any(windows, target_os = "linux"))]
 mod imp {
-    use super::{Package, Release};
-    use std::io::Read as _;
+    use super::{Applied, Downloaded, Package, Release};
+    use std::io::{Read as _, Write as _};
+    use std::path::{Path, PathBuf};
 
     const AGENT: &str = concat!("Velo/", env!("CARGO_PKG_VERSION"), " (in-app updater)");
     /// Larger than any package Velo has shipped, by a wide margin, so a
     /// broken or hostile answer cannot fill the disk.
     const MAX_DOWNLOAD: u64 = 256 * 1024 * 1024;
 
-    fn get(url: &str) -> Result<ureq::http::Response<ureq::Body>, String> {
-        ureq::get(url)
+    type Answer = ureq::http::Response<ureq::Body>;
+
+    fn get(url: &str) -> Result<Answer, String> {
+        get_from(url, 0)
+    }
+
+    /// `url` from byte `start` on.
+    fn get_from(url: &str, start: u64) -> Result<Answer, String> {
+        let mut request = ureq::get(url)
             .header("User-Agent", AGENT)
-            .header("Accept", "application/vnd.github+json")
+            .header("Accept", "application/vnd.github+json");
+        if start > 0 {
+            request = request.header("Range", format!("bytes={start}-"));
+        }
+        request
             .call()
             .map_err(|error| format!("the update server could not be reached ({error})"))
     }
@@ -362,56 +443,151 @@ mod imp {
         ))
     }
 
-    /// Fetch and verify the release's file into Velo's updates folder.
-    fn download(
+    /// The one checksum the release's file must have, from everything that
+    /// states one. No statement, or two that differ, is no checksum.
+    fn published_sum(release: &Release, name: &str) -> Result<String, String> {
+        let url = release
+            .checksums
+            .as_ref()
+            .ok_or("the release publishes no checksum, so it was not downloaded")?;
+        let mut sums = String::new();
+        get(url)?
+            .into_body()
+            .into_reader()
+            .take(64 * 1024)
+            .read_to_string(&mut sums)
+            .map_err(|error| format!("the checksums could not be read ({error})"))?;
+        super::agreed_sum(&sums, name, release.digest.as_deref())
+    }
+
+    /// The SHA-256 of a file, read a piece at a time.
+    pub(super) fn sha256(path: &Path) -> std::io::Result<String> {
+        use sha2::Digest as _;
+        let mut file = std::fs::File::open(path)?;
+        let mut hash = sha2::Sha256::new();
+        let mut buffer = vec![0; 64 * 1024];
+        loop {
+            let count = file.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            hash.update(&buffer[..count]);
+        }
+        Ok(hash
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect())
+    }
+
+    /// Velo's updates folder, holding nothing but this release's file and
+    /// what has arrived of it.
+    fn folder_for(name: &str) -> Result<PathBuf, String> {
+        let folder = velo_ipc::state_dir()
+            .ok_or("Velo's data folder could not be located")?
+            .join("updates");
+        std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+        let part = format!("{name}.part");
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let file = entry.file_name();
+            if file != *name && file != *part && entry.file_type().is_ok_and(|kind| kind.is_file())
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        Ok(folder)
+    }
+
+    pub(super) fn download(
         release: &Release,
         gate: super::DownloadGate,
         progress: tokio::sync::watch::Sender<super::Progress>,
-    ) -> Result<std::path::PathBuf, String> {
-        use sha2::Digest as _;
+    ) -> Result<Downloaded, String> {
         let name = release
             .installer
             .rsplit('/')
             .next()
             .filter(|name| release.package.matches(name))
-            .ok_or("the update's file name was not recognised")?
-            .to_string();
-        let expected = match &release.checksums {
-            Some(url) => {
-                let mut sums = String::new();
-                get(url)?
-                    .into_body()
-                    .into_reader()
-                    .take(64 * 1024)
-                    .read_to_string(&mut sums)
-                    .map_err(|error| format!("the checksums could not be read ({error})"))?;
-                Some(
-                    super::expected_sum(&sums, &name)
-                        .ok_or("the release lists no checksum for its download")?,
-                )
-            }
-            None => None,
+            .ok_or("the update's file name was not recognised")?;
+        let expected = published_sum(release, name)?;
+        let folder = folder_for(name)?;
+        let path = folder.join(name);
+        let done = |path: PathBuf| Downloaded {
+            release: release.clone(),
+            path,
+            sha256: expected.clone(),
         };
-        let folder = velo_ipc::state_dir()
-            .ok_or("Velo's data folder could not be located")?
-            .join("updates");
-        std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-        let path = folder.join(&name);
-        if gate.closed() {
-            return Err("Download cancelled".into());
+        if sha256(&path).is_ok_and(|sum| sum == expected) {
+            return if gate.claim() {
+                Ok(done(path))
+            } else {
+                Err(PAUSED.into())
+            };
         }
-        let response = get(&release.installer)?;
+        let part = folder.join(format!("{name}.part"));
+        fetch(&release.installer, &part, &gate, &progress)?;
+        if !gate.claim() {
+            return Err(PAUSED.into());
+        }
+        progress.send_modify(|p| p.verifying = true);
+        let actual = sha256(&part).map_err(|error| error.to_string())?;
+        if actual != expected {
+            // Nothing of it is worth carrying on from.
+            let _ = std::fs::remove_file(&part);
+            return Err(
+                "the download did not match its published checksum, so it was not used".into(),
+            );
+        }
+        std::fs::rename(&part, &path).map_err(|error| error.to_string())?;
+        Ok(done(path))
+    }
+
+    const PAUSED: &str = "Download paused";
+
+    /// Bring `url` into `part`, after whatever of it is already there.
+    pub(super) fn fetch(
+        url: &str,
+        part: &Path,
+        gate: &super::DownloadGate,
+        progress: &tokio::sync::watch::Sender<super::Progress>,
+    ) -> Result<(), String> {
+        let held = std::fs::metadata(part).map_or(0, |file| file.len());
+        let response = match get_from(url, held) {
+            Ok(response) => response,
+            // The rest of a file that is not the one being continued.
+            Err(_) if held > 0 => {
+                let _ = std::fs::remove_file(part);
+                get(url)?
+            }
+            Err(error) => return Err(error),
+        };
+        // A server that does not do parts sends it all again.
+        let start = if response.status().as_u16() == 206 {
+            held
+        } else {
+            0
+        };
         let total = response
             .headers()
             .get("content-length")
             .and_then(|value| value.to_str().ok()?.parse::<u64>().ok())
-            .filter(|&size| size > 0);
+            .filter(|&size| size > 0)
+            .map(|size| size + start);
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(start > 0)
+            .truncate(start == 0)
+            .open(part)
+            .map_err(|error| error.to_string())?;
         let mut reader = response.into_body().into_reader();
-        let mut bytes = Vec::new();
         let mut buffer = vec![0; 64 * 1024];
-        let start = wacore::time::Instant::now();
-        let mut last = 0;
-        progress.send_modify(|p| p.total = total);
+        let clock = wacore::time::Instant::now();
+        let (mut bytes, mut last) = (start, 0);
+        progress.send_modify(|p| {
+            p.total = total;
+            p.bytes = bytes;
+        });
         while !gate.closed() {
             let count = reader
                 .read(&mut buffer)
@@ -419,56 +595,45 @@ mod imp {
             if count == 0 {
                 break;
             }
-            if (bytes.len() + count) as u64 > MAX_DOWNLOAD {
+            bytes += count as u64;
+            if bytes > MAX_DOWNLOAD {
+                let _ = std::fs::remove_file(part);
                 return Err("the update exceeds the download limit".into());
             }
-            bytes.extend_from_slice(&buffer[..count]);
-            let elapsed = start.elapsed().as_millis() as u64;
+            file.write_all(&buffer[..count])
+                .map_err(|error| format!("the update could not be saved ({error})"))?;
+            let elapsed = clock.elapsed().as_millis() as u64;
             if elapsed.saturating_sub(last) >= 200 {
                 last = elapsed;
                 progress.send_modify(|p| {
-                    p.bytes = bytes.len() as u64;
-                    p.speed = p.bytes * 1000 / elapsed;
+                    p.bytes = bytes;
+                    p.speed = (bytes - start) * 1000 / elapsed;
                 });
             }
         }
-        if !gate.claim() {
-            return Err("Download cancelled".into());
+        file.sync_all().map_err(|error| error.to_string())?;
+        if gate.closed() {
+            return Err(PAUSED.into());
         }
-        if bytes.is_empty() || total.is_some_and(|size| size != bytes.len() as u64) {
+        if bytes == 0 || total.is_some_and(|size| size != bytes) {
             return Err("the update download was incomplete".into());
         }
-        progress.send_modify(|p| {
-            p.bytes = bytes.len() as u64;
-            p.verifying = true;
-        });
-        if let Some(expected) = expected {
-            let actual: String = sha2::Sha256::digest(&bytes)
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
-            if actual != expected {
-                return Err(
-                    "the download did not match its published checksum, so it was not used".into(),
-                );
-            }
-        }
-        std::fs::write(&path, &bytes).map_err(|error| error.to_string())?;
-        Ok(path)
+        progress.send_modify(|p| p.bytes = bytes);
+        Ok(())
     }
 
-    pub(super) fn install(
-        release: &Release,
-        gate: super::DownloadGate,
-        progress: tokio::sync::watch::Sender<super::Progress>,
-    ) -> Result<String, String> {
-        let path = download(release, gate, progress)?;
+    pub(super) fn install(downloaded: &Downloaded) -> Result<Applied, String> {
+        let Downloaded { release, path, .. } = downloaded;
+        if !sha256(path).is_ok_and(|sum| sum == downloaded.sha256) {
+            let _ = std::fs::remove_file(path);
+            return Err("the downloaded update has changed since it was checked, so it was not used. Download it again.".into());
+        }
         match release.package {
             Package::WindowsInstaller => {
-                std::process::Command::new(&path)
+                std::process::Command::new(path)
                     .spawn()
                     .map_err(|error| format!("the installer would not start ({error})"))?;
-                Ok("The installer is open. Click Update there; you stay signed in.".into())
+                Ok(Applied::HandedOver)
             }
             Package::Deb | Package::Rpm | Package::Pacman => {
                 let (tool, args): (&str, &[&str]) = match release.package {
@@ -482,13 +647,10 @@ mod imp {
                 let status = std::process::Command::new("pkexec")
                     .arg(tool)
                     .args(args)
-                    .arg(&path)
+                    .arg(path)
                     .status();
                 match status {
-                    Ok(status) if status.success() => Ok(format!(
-                        "Velo {} is installed. Restart Velo to use it.",
-                        release.version
-                    )),
+                    Ok(status) if status.success() => Ok(Applied::Installed),
                     // Arch desktops typically have no GUI .pkg.tar.zst handler
                     // (xdg-open opens an archive manager instead). Keep the
                     // verified package on disk and give the exact command.
@@ -509,23 +671,23 @@ mod imp {
                     // package to the desktop's own installer instead.
                     _ => {
                         std::process::Command::new("xdg-open")
-                            .arg(&path)
+                            .arg(path)
                             .spawn()
                             .map_err(|error| {
                                 format!("the package could not be opened ({error})")
                             })?;
-                        Ok("The update opened in your software installer. Install it there, then restart Velo.".into())
+                        Ok(Applied::HandedOver)
                     }
                 }
             }
-            Package::LinuxTarball => replace_unpacked(&path, &release.version),
+            Package::LinuxTarball => replace_unpacked(path),
         }
     }
 
     /// Unpack the tarball beside the running copy and move its programs over
     /// the old ones. Replacing a running program's file is safe on Linux: the
     /// old one keeps running until it exits.
-    fn replace_unpacked(archive: &std::path::Path, version: &str) -> Result<String, String> {
+    fn replace_unpacked(archive: &Path) -> Result<Applied, String> {
         let exe = std::env::current_exe().map_err(|error| error.to_string())?;
         let folder = exe.parent().ok_or("Velo's folder could not be found")?;
         let staging = archive.with_extension("unpacked");
@@ -555,9 +717,7 @@ mod imp {
             std::fs::rename(&beside, &target).map_err(|error| error.to_string())?;
         }
         let _ = std::fs::remove_dir_all(&staging);
-        Ok(format!(
-            "Velo {version} is installed. Restart Velo to use it."
-        ))
+        Ok(Applied::Installed)
     }
 }
 
@@ -569,11 +729,15 @@ mod imp {
         Ok(None)
     }
 
-    pub(super) fn install(
+    pub(super) fn download(
         _: &Release,
         _: super::DownloadGate,
         _: tokio::sync::watch::Sender<super::Progress>,
-    ) -> Result<String, String> {
+    ) -> Result<super::Downloaded, String> {
+        Err("updates are installed through your package manager here".into())
+    }
+
+    pub(super) fn install(_: &super::Downloaded) -> Result<super::Applied, String> {
         Err("updates are installed through your package manager here".into())
     }
 }
@@ -597,7 +761,7 @@ mod tests {
         p.speed = 0;
         assert!(!p.label().contains("left"));
         p.verifying = true;
-        assert!(p.label().starts_with("Verifying"));
+        assert!(p.label().starts_with("Checking"));
     }
 
     #[test]
@@ -717,6 +881,97 @@ mod tests {
             Some("ef".repeat(32))
         );
         assert_eq!(expected_sum(&sums, "missing.exe"), None);
+    }
+
+    #[test]
+    fn a_file_without_one_agreed_checksum_is_refused() {
+        let sum = "ab".repeat(32);
+        let list = format!("{sum}  velo.deb\n");
+        assert_eq!(agreed_sum(&list, "velo.deb", None), Ok(sum.clone()));
+        assert_eq!(agreed_sum(&list, "velo.deb", Some(&sum)), Ok(sum));
+        assert!(agreed_sum(&list, "velo.deb", Some(&"cd".repeat(32))).is_err());
+        assert!(agreed_sum(&list, "other.deb", None).is_err());
+        assert!(agreed_sum("", "velo.deb", None).is_err());
+    }
+
+    /// Serves `file` to `requests` connections in turn, honouring a range
+    /// where `parts` says to, and closing the first one after `cut` bytes.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn serve(file: Vec<u8>, requests: usize, parts: bool, cut: usize) -> String {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/velo", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for index in 0..requests {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut asked = Vec::new();
+                let mut byte = [0];
+                while !asked.ends_with(b"\r\n\r\n") {
+                    stream.read_exact(&mut byte).unwrap();
+                    asked.push(byte[0]);
+                }
+                let asked = String::from_utf8(asked).unwrap().to_lowercase();
+                let start = asked
+                    .split("range: bytes=")
+                    .nth(1)
+                    .filter(|_| parts)
+                    .map_or(0, |rest| rest.split('-').next().unwrap().parse().unwrap());
+                let status = if start > 0 {
+                    "206 Partial Content"
+                } else {
+                    "200 OK"
+                };
+                let rest = &file[start..];
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    rest.len()
+                )
+                .unwrap();
+                let end = if index == 0 { cut } else { rest.len() };
+                let _ = stream.write_all(&rest[..end]);
+            }
+        });
+        url
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn a_broken_download_carries_on_and_ends_as_the_same_file() {
+        let file: Vec<u8> = (0..200_000u32).map(|n| (n * 7) as u8).collect();
+        for parts in [true, false] {
+            let folder = tempfile::tempdir().unwrap();
+            let part = folder.path().join("velo.part");
+            let url = serve(file.clone(), 2, parts, 90_000);
+            let (progress, watch) = tokio::sync::watch::channel(Progress::default());
+            let gate = DownloadGate::default();
+            assert!(imp::fetch(&url, &part, &gate, &progress).is_err());
+            let held = std::fs::metadata(&part).unwrap().len();
+            assert!(held > 0 && held <= 90_000, "{held}");
+            imp::fetch(&url, &part, &gate, &progress).unwrap();
+            assert_eq!(std::fs::read(&part).unwrap(), file, "parts: {parts}");
+            assert_eq!(watch.borrow().total, Some(file.len() as u64));
+        }
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn a_file_changed_after_its_check_is_not_installed() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("velo.tar.gz");
+        std::fs::write(&path, b"checked").unwrap();
+        let json = answer(
+            "v9.0.0",
+            "https://github.com/Ruchin-Audichya/velo/releases/download/v9.0.0",
+        );
+        let downloaded = Downloaded {
+            release: release_from(&json, "1.0.0", Package::LinuxTarball).unwrap(),
+            sha256: imp::sha256(&path).unwrap(),
+            path: path.clone(),
+        };
+        std::fs::write(&path, b"swapped").unwrap();
+        assert!(install(&downloaded).unwrap_err().contains("changed"));
+        assert!(!path.exists());
     }
 
     #[cfg(any(windows, target_os = "linux"))]

@@ -164,9 +164,16 @@ impl Element for Svg {
                 // Without an animation, such as with reduced motion, the SVG is
                 // drawn at its starting transformation.
                 let pose = self.transformation.map(|timed| timed.from);
-                let transformation = pose
-                    .map(|pose| pose.into_matrix(center, scale_factor))
-                    .unwrap_or_default();
+                let turned = self
+                    .path
+                    .as_ref()
+                    .is_some_and(|path| crate::fast::mirror::turns(path));
+                let transformation = match (pose, turned) {
+                    (Some(pose), _) => pose.into_matrix(center, scale_factor),
+                    (None, true) => Transformation::scale(size(-1., 1.))
+                        .into_matrix(center, scale_factor),
+                    (None, false) => TransformationMatrix::default(),
+                };
                 // The scene applies an animated sprite's alpha before each present,
                 // on top of the color it is inserted with.
                 let alpha = match animation {

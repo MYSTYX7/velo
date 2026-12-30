@@ -81,7 +81,19 @@ fn members_line(roster: &GroupRoster) -> Option<String> {
 
 /// `n` of something, pluralised.
 fn count_of(thing: &str, n: usize) -> String {
-    if crate::i18n::Language::current() == crate::i18n::Language::Portuguese {
+    use crate::i18n::Language;
+    if !matches!(
+        Language::current(),
+        Language::English | Language::Portuguese
+    ) {
+        // Said without a noun to decline.
+        return if thing == "member" {
+            crate::tr!(members_count, n)
+        } else {
+            format!("+{n}")
+        };
+    }
+    if Language::current() == Language::Portuguese {
         let noun = match (thing, n == 1) {
             ("member", true) => "membro",
             ("member", false) => "membros",
@@ -564,7 +576,7 @@ fn chat_action_items(
     let menu = menu.separator();
     let menu = if state.muted {
         menu.menu(
-            "Unmute notifications",
+            crate::tr!(ResumeNotifications),
             Box::new(MuteChat {
                 jid: jid.clone(),
                 seconds: Some(0),
@@ -572,21 +584,21 @@ fn chat_action_items(
         )
     } else {
         menu.menu(
-            "Mute for 8 hours",
+            crate::tr!(MuteForEightHours),
             Box::new(MuteChat {
                 jid: jid.clone(),
                 seconds: Some(MUTE_EIGHT_HOURS),
             }),
         )
         .menu(
-            "Mute for 1 week",
+            crate::tr!(MuteOneWeek),
             Box::new(MuteChat {
                 jid: jid.clone(),
                 seconds: Some(MUTE_ONE_WEEK),
             }),
         )
         .menu(
-            "Mute always",
+            crate::tr!(MuteAlways),
             Box::new(MuteChat {
                 jid: jid.clone(),
                 seconds: None,
@@ -595,9 +607,9 @@ fn chat_action_items(
     };
     menu.menu(
         if state.pinned {
-            "Unpin chat"
+            crate::tr!(UnpinChat)
         } else {
-            "Pin chat"
+            crate::tr!(PinChat)
         },
         Box::new(PinChat {
             jid: jid.clone(),
@@ -606,9 +618,9 @@ fn chat_action_items(
     )
     .menu(
         if state.archived {
-            "Unarchive chat"
+            crate::tr!(UnarchiveChat)
         } else {
-            "Archive chat"
+            crate::tr!(ArchiveChat)
         },
         Box::new(ArchiveChat {
             jid: jid.clone(),
@@ -616,9 +628,15 @@ fn chat_action_items(
         }),
     )
     .separator()
-    .menu("Close chat", Box::new(CloseChat { jid: jid.clone() }))
-    .menu("Clear chat", Box::new(ClearChat { jid: jid.clone() }))
-    .menu("Delete chat", Box::new(DeleteChat { jid }))
+    .menu(
+        crate::tr!(CloseChat),
+        Box::new(CloseChat { jid: jid.clone() }),
+    )
+    .menu(
+        crate::tr!(ClearChat),
+        Box::new(ClearChat { jid: jid.clone() }),
+    )
+    .menu(crate::tr!(DeleteChat), Box::new(DeleteChat { jid }))
 }
 
 #[cfg(test)]
