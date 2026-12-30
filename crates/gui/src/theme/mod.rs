@@ -398,12 +398,7 @@ fn install_resolved(
     if crate::i18n::Language::current() != settings.language {
         settings.language.activate();
     }
-    let reads_from_the_right = settings.language.right_to_left();
-    // To look at such a window before its language is there.
-    #[cfg(test)]
-    let reads_from_the_right =
-        reads_from_the_right || std::env::var_os("VELO_REVIEW_RIGHT_TO_LEFT").is_some();
-    gpui::set_right_to_left(reads_from_the_right);
+    gpui::set_right_to_left(settings.language.right_to_left());
     crate::platform::locale::apply(settings.language.code());
     // GPUI Kit ships its own translated control strings under regional tags.
     // What it does not have, it shows in English.

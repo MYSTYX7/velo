@@ -121,6 +121,13 @@ macro_rules! sentences {
 // To add a language, add its line here, by its English name, and its file.
 languages! {
     Hindi(hindi, "languages/hindi.rs"), "hi", "हिन्दी";
+    Arabic(arabic, "languages/arabic.rs"), "ar", "العربية";
+    French(french, "languages/french.rs"), "fr", "Français";
+    Italian(italian, "languages/italian.rs"), "it", "Italiano";
+    Spanish(spanish, "languages/spanish.rs"), "es", "Español";
+    German(german, "languages/german.rs"), "de", "Deutsch";
+    Japanese(japanese, "languages/japanese.rs"), "ja", "日本語";
+    Chinese(chinese, "languages/chinese.rs"), "zh", "简体中文";
 }
 
 impl Language {
@@ -282,7 +289,7 @@ mod tests {
     #[test]
     fn language_tags_have_a_deterministic_english_fallback() {
         assert_eq!(Language::default(), Language::English);
-        for tag in ["", "en", "EN-us", "fr", "unsupported"] {
+        for tag in ["", "en", "EN-us", "nl", "unsupported"] {
             assert_eq!(Language::parse(tag), Language::English, "{tag}");
         }
         for tag in ["pt", "pt-BR", "pt-PT", "PT_br"] {
@@ -328,6 +335,6 @@ mod tests {
         assert_eq!(Language::Portuguese.files(0), "0 arquivos");
         assert_eq!(Language::Hindi.to_chat(name), format!("{name} को"));
         // Not translated yet, so in English.
-        assert_eq!(Language::Hindi.on_call_with("Ana"), "On call with Ana");
+        assert_eq!(Language::Hindi.wants_to("Ana"), "Wants to: Ana");
     }
 }

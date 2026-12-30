@@ -67,33 +67,57 @@ impl Language {
     }
 
     pub fn typing(self, summary: &TypingSummary, is_group: bool, compact: bool) -> String {
-        if self == Language::Hindi {
-            let verb = match summary.kind {
-                ComposingKind::Text => "लिख रहे हैं",
-                ComposingKind::Audio => "ऑडियो रिकॉर्ड कर रहे हैं",
-            };
-            if !is_group {
-                return format!("{verb}…");
+        // One writer, several, one recording, several recording.
+        let words = match self {
+            Language::English => {
+                return if compact {
+                    summary.compact_label(is_group)
+                } else {
+                    summary.label()
+                };
             }
-            let mut names = summary.names().collect::<Vec<_>>().join(", ");
-            if summary.overflow() > 0 {
-                names.push_str(&format!(" +{}", summary.overflow()));
-            }
-            return format!("{names} {verb}{}", if compact { "…" } else { "" });
-        }
-        if self != Language::Portuguese {
-            return if compact {
-                summary.compact_label(is_group)
-            } else {
-                summary.label()
-            };
-        }
-        let verb = match (summary.kind, summary.total == 1) {
-            (ComposingKind::Text, true) => "está digitando",
-            (ComposingKind::Text, false) => "estão digitando",
-            (ComposingKind::Audio, true) => "está gravando áudio",
-            (ComposingKind::Audio, false) => "estão gravando áudio",
+            Language::Portuguese => [
+                "está digitando",
+                "estão digitando",
+                "está gravando áudio",
+                "estão gravando áudio",
+            ],
+            Language::Hindi => [
+                "लिख रहे हैं",
+                "लिख रहे हैं",
+                "ऑडियो रिकॉर्ड कर रहे हैं",
+                "ऑडियो रिकॉर्ड कर रहे हैं",
+            ],
+            Language::Arabic => ["يكتب", "يكتبون", "يسجّل صوتًا", "يسجّلون صوتًا"],
+            Language::French => [
+                "est en train d’écrire",
+                "sont en train d’écrire",
+                "enregistre un audio",
+                "enregistrent un audio",
+            ],
+            Language::Italian => [
+                "sta scrivendo",
+                "stanno scrivendo",
+                "sta registrando un audio",
+                "stanno registrando un audio",
+            ],
+            Language::Spanish => [
+                "está escribiendo",
+                "están escribiendo",
+                "está grabando un audio",
+                "están grabando un audio",
+            ],
+            Language::German => [
+                "schreibt",
+                "schreiben",
+                "nimmt Audio auf",
+                "nehmen Audio auf",
+            ],
+            Language::Japanese => ["入力中", "入力中", "録音中", "録音中"],
+            Language::Chinese => ["正在输入", "正在输入", "正在录音", "正在录音"],
         };
+        let recording = matches!(summary.kind, ComposingKind::Audio);
+        let verb = words[usize::from(recording) * 2 + usize::from(summary.total != 1)];
         if !is_group {
             return format!("{verb}…");
         }
@@ -105,8 +129,28 @@ impl Language {
     }
 
     pub fn call_title(self, record: &CallRecord) -> String {
-        if self != Language::Portuguese {
+        if self == Language::English {
             return record.title();
+        }
+        if self != Language::Portuguese {
+            use super::TextKey;
+            let plain = self.text(if record.is_video {
+                TextKey::VideoCall
+            } else {
+                TextKey::VoiceCall
+            });
+            return match (record.outcome, record.is_outgoing, record.is_video) {
+                (CallOutcome::Missed, false, true) => {
+                    self.text(TextKey::MissedVideoCall).to_owned()
+                }
+                (CallOutcome::Missed, false, false) => {
+                    self.text(TextKey::MissedVoiceCall).to_owned()
+                }
+                (CallOutcome::Missed, true, _) => {
+                    format!("{plain} · {}", self.text(TextKey::NoAnswer))
+                }
+                _ => plain.to_owned(),
+            };
         }
         match (record.is_video, record.outcome, record.is_outgoing) {
             (true, CallOutcome::Missed, false) => "Chamada de vídeo perdida",
@@ -128,8 +172,16 @@ impl Language {
     }
 
     pub fn call_detail(self, record: &CallRecord) -> String {
-        if self != Language::Portuguese {
+        if self == Language::English {
             return record.detail();
+        }
+        if self != Language::Portuguese {
+            use super::TextKey;
+            return match record.outcome {
+                CallOutcome::Completed(secs) => format_duration(secs),
+                CallOutcome::Missed => self.text(TextKey::CallBack).to_owned(),
+                CallOutcome::Declined => self.text(TextKey::OutcomeDeclined).to_owned(),
+            };
         }
         let direction = if record.is_outgoing {
             "realizada"
@@ -390,7 +442,7 @@ mod tests {
             Some(QuotedKind::Sticker),
             Some(QuotedKind::Poll),
         ];
-        for language in [Language::English, Language::Portuguese, Language::Hindi] {
+        for &language in Language::ALL {
             for kind in kinds {
                 for preview in ["", " \n", velo_core::DELETED_PLACEHOLDER] {
                     let line = language.quoted_summary(preview, kind);

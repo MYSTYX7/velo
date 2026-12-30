@@ -39,7 +39,7 @@ Hebrew, Persian and Urdu are named in `Language::right_to_left`. Rows, margins
 and icons that point sideways turn by themselves. A waveform, a video's bar and
 a photo being cropped stay as they are, through `gpui::left_to_right`. To look at
 such a window in another language, run the visual review with
-`VELO_REVIEW_RIGHT_TO_LEFT=1`.
+`VELO_REVIEW_LANGUAGE=ar`.
 
 ## How it works
 

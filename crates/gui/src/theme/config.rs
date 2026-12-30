@@ -694,7 +694,7 @@ mod tests {
     #[test]
     fn old_and_unsupported_language_preferences_fall_back_to_english() {
         use crate::i18n::Language;
-        for raw in [r#"{}"#, r#"{"language":"fr","font_size":18}"#] {
+        for raw in [r#"{}"#, r#"{"language":"nl","font_size":18}"#] {
             let settings = resolve(raw);
             assert_eq!(settings.language, Language::English);
             assert!(settings.problems.is_empty());

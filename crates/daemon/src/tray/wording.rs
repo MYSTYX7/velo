@@ -120,7 +120,7 @@ fn language() -> Option<String> {
 }
 
 /// The languages the window has a file for.
-const KNOWN: &[&str] = &["en", "pt", "hi"];
+const KNOWN: &[&str] = &["en", "pt", "hi", "ar", "fr", "it", "es", "de", "ja", "zh"];
 
 fn language_in(settings: &str) -> Option<String> {
     let settings: serde_json::Value = serde_json::from_str(settings).ok()?;

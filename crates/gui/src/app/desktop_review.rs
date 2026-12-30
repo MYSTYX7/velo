@@ -111,6 +111,9 @@ fn review_settings() -> ThemeSettings {
     ThemeSettings {
         preset,
         palette: preset.palette(),
+        language: std::env::var("VELO_REVIEW_LANGUAGE")
+            .map(|code| crate::i18n::Language::parse(&code))
+            .unwrap_or_default(),
         follow_accent: review_accent().is_some(),
         message_scale,
         font_size: std::env::var("VELO_REVIEW_FONT_SIZE").map_or_else(

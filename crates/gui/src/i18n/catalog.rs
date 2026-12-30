@@ -1160,6 +1160,8 @@ catalog! {
     AnsweredElsewhere => ("answered on another device", "atendida em outro aparelho");
     EarlierWord => ("Earlier", "Anteriores");
     FetchCallHistory => ("Fetch call history from your phone", "Buscar o histórico de chamadas no celular");
+    MissedVoiceCall => ("Missed voice call", "Chamada de voz perdida");
+    MissedVideoCall => ("Missed video call", "Chamada de vídeo perdida");
     MissedCalls => ("Missed", "Perdidas");
     LoadingCalls => ("Loading your calls…", "Carregando suas chamadas…");
     NoCallsYet => ("No calls yet. Calls you make and get show up here.", "Nenhuma chamada ainda. As que você faz e recebe aparecem aqui.");
