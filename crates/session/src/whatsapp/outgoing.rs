@@ -238,79 +238,26 @@ pub(super) fn prepare_for_send(file: OutgoingFile) -> Result<(Shape, OutgoingFil
 /// A sticker to react with. One that is ready to send keeps its bytes, so
 /// that the front end, which drew it already, knows it again by its hash.
 pub(super) fn prepare_reaction_sticker(data: Vec<u8>) -> Result<(Shape, OutgoingFile), String> {
-    use image::ImageDecoder as _;
-    let ready = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(&data))
-        .ok()
-        .and_then(|decoder| {
-            let most = if decoder.has_animation() {
-                500_000
-            } else {
-                100_000
-            };
-            (decoder.dimensions() == (512, 512) && data.len() <= most).then_some(Shape {
-                width: Some(512),
-                height: Some(512),
-                ..Default::default()
-            })
-        });
-    let file = OutgoingFile {
+    prepare_sticker_for_send(OutgoingFile {
         data,
         kind: OutgoingMedia::Sticker,
         mime_type: "image/webp".into(),
         file_name: "sticker.webp".into(),
         caption: None,
         mentions: Default::default(),
-    };
-    match ready {
-        Some(shape) => Ok((shape, file)),
-        None => prepare_sticker_for_send(file),
-    }
+    })
 }
 
 fn prepare_sticker_for_send(mut file: OutgoingFile) -> Result<(Shape, OutgoingFile), String> {
-    use image::ImageDecoder as _;
-    let reader = image::ImageReader::new(std::io::Cursor::new(&file.data))
-        .with_guessed_format()
-        .map_err(|error| error.to_string())?;
-    let picture = reader
-        .decode()
-        .map_err(|error| format!("Could not read the sticker image: {error}"))?;
-    let animated = file.mime_type == "image/webp"
-        && image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(&file.data))
-            .is_ok_and(|decoder| decoder.has_animation());
-    if animated {
-        if picture.width() > 512 || picture.height() > 512 || file.data.len() > 500_000 {
-            return Err("Animated stickers must be at most 512 × 512 and 500 KB.".into());
-        }
-    } else {
-        let resized = picture.thumbnail(512, 512).to_rgba8();
-        let mut canvas = image::RgbaImage::new(512, 512);
-        image::imageops::overlay(
-            &mut canvas,
-            &resized,
-            i64::from((512 - resized.width()) / 2),
-            i64::from((512 - resized.height()) / 2),
-        );
-        let mut bytes = std::io::Cursor::new(Vec::new());
-        image::DynamicImage::ImageRgba8(canvas)
-            .write_to(&mut bytes, image::ImageFormat::WebP)
-            .map_err(|error| error.to_string())?;
-        file.data = bytes.into_inner();
-        if file.data.len() > 100_000 {
-            return Err(
-                "This sticker exceeds 100 KB. Choose a simpler image or send it as a photo.".into(),
-            );
-        }
+    if !velo_sticker::ready(&file.data) {
+        file.data = velo_sticker::make(&file.data).map_err(|refusal| refusal.to_string())?;
     }
-    let decoder = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(&file.data))
-        .map_err(|error| error.to_string())?;
-    let (width, height) = decoder.dimensions();
     file.mime_type = "image/webp".into();
     file.file_name = "sticker.webp".into();
     Ok((
         Shape {
-            width: Some(width),
-            height: Some(height),
+            width: Some(velo_sticker::SIDE),
+            height: Some(velo_sticker::SIDE),
             ..Default::default()
         },
         file,

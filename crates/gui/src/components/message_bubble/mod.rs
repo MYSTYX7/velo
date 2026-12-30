@@ -18,6 +18,7 @@ mod quote;
 mod reactions;
 mod sender_device;
 mod system;
+mod transcript;
 
 use crate::retained_image::RetainedImage;
 use crate::theme::liquid_glass::{self, Surface};
@@ -140,6 +141,8 @@ pub struct BubbleProps {
     /// app comes through this struct for that reason.
     pub audio: Option<AudioProgress>,
     pub playback_speed: f32,
+    /// The words of this voice message, when they were asked for.
+    pub transcript: Option<crate::app::transcripts::Transcript>,
     /// Whether this message's media is being fetched right now.
     pub is_downloading: bool,
     /// Exact native file produced by this message's download, if still known.
@@ -330,12 +333,13 @@ pub fn render_message_bubble(
     let menu_entity = entity.clone();
     let saved = props.saved_document_path.is_some();
     let menu_can_copy = can_copy(&message, saved);
-    let menu_builder = message_menu(
+    let menu_builder = menu_for(
         &message,
         &props.chat_jid,
         menu_links.clone(),
         saved,
         props.pinned,
+        props.transcript.is_some(),
     );
 
     #[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
@@ -969,6 +973,7 @@ pub fn render_message_bubble(
                                                 decoded_image: props.decoded_image.clone(),
                                                 audio: props.audio,
                                                 playback_speed: props.playback_speed,
+                                                transcript: props.transcript.clone(),
                                                 listened: audio::played_label(
                                                     message.is_from_me,
                                                     message.status,
@@ -1220,11 +1225,32 @@ fn message_menu(
     saved: bool,
     pinned: bool,
 ) -> crate::app::message_menu::MenuBuilder {
+    menu_for(message, chat_jid, links, saved, pinned, false)
+}
+
+/// The same, for a row that may have the words of its voice message under it,
+/// and for a menu asked for from the keyboard.
+pub(crate) fn menu_for(
+    message: &Arc<ChatMessage>,
+    chat_jid: &SharedString,
+    links: Arc<[SharedString]>,
+    saved: bool,
+    pinned: bool,
+    transcribed: bool,
+) -> crate::app::message_menu::MenuBuilder {
     let message = Arc::clone(message);
     let jid = chat_jid.clone();
     Rc::new(move |window, cx| {
         let selection = gpui_base::TextSelection::selected_text(window, cx);
-        message_commands(&message, &jid, &links, saved, pinned, selection)
+        message_commands(
+            &message,
+            &jid,
+            &links,
+            saved,
+            pinned,
+            transcribed,
+            selection,
+        )
     })
 }
 
@@ -1236,6 +1262,7 @@ fn message_commands(
     links: &[SharedString],
     saved: bool,
     pinned: bool,
+    transcribed: bool,
     selection: String,
 ) -> Vec<MenuEntry> {
     let now_ms = wacore::time::now_millis();
@@ -1353,6 +1380,42 @@ fn message_commands(
     }
     if document {
         entries.extend(files::commands(&id, saved));
+    }
+    // Written down on this computer, so it costs nobody anything to offer.
+    if !hidden && crate::app::transcripts::can_transcribe(message) {
+        entries.push(MenuEntry::new(
+            Command::Transcribe,
+            if transcribed {
+                crate::tr!(HideTranscript)
+            } else {
+                crate::tr!(Transcribe)
+            },
+            ProductIcon::VoiceTyping,
+            crate::app::transcripts::Transcribe {
+                jid: jid.clone(),
+                id: id.clone(),
+                hide: transcribed,
+            },
+        ));
+    }
+    if has_media && crate::app::sticker_maker::can_make(message) {
+        let sticker = message
+            .media
+            .as_ref()
+            .is_some_and(|media| media.media_type == velo_core::MediaType::Sticker);
+        entries.push(MenuEntry::new(
+            Command::MakeSticker,
+            if sticker {
+                crate::tr!(AddToMyStickers)
+            } else {
+                crate::tr!(MakeSticker)
+            },
+            ProductIcon::Sticker,
+            crate::app::sticker_maker::MakeSticker {
+                jid: jid.clone(),
+                id: id.clone(),
+            },
+        ));
     }
     // A channel says how many reacted and not who.
     if !message.reactions.is_empty() && !channel {
@@ -1682,7 +1745,7 @@ mod tests {
     /// The commands of the icon row, then those of the list.
     fn sorted(message: &ChatMessage, jid: &str, saved: bool) -> (Vec<Command>, Vec<Command>) {
         let jid = SharedString::from(jid.to_owned());
-        let entries = message_commands(message, &jid, &[], saved, false, String::new());
+        let entries = message_commands(message, &jid, &[], saved, false, false, String::new());
         let mut all: Vec<Command> = entries.iter().map(|entry| entry.command).collect();
         let sorted = crate::app::message_menu::Sorted::new(entries);
         let quick = sorted.commands(sorted.quick());
@@ -1748,6 +1811,7 @@ mod tests {
                     Info,
                     CopyCaption,
                     Download,
+                    MakeSticker,
                     Reactions,
                     Pin,
                     RemindMe,

@@ -35,6 +35,7 @@ pub(super) struct MediaProps {
     pub decoded_image: Option<RetainedImage>,
     pub audio: Option<super::AudioProgress>,
     pub playback_speed: f32,
+    pub transcript: Option<crate::app::transcripts::Transcript>,
     pub listened: Option<&'static str>,
     pub is_downloading: bool,
     pub is_preparing: bool,
@@ -172,6 +173,7 @@ pub(super) fn render_media_content(
         decoded_image,
         audio,
         playback_speed,
+        transcript,
         listened,
         is_downloading,
         is_preparing,
@@ -460,18 +462,30 @@ pub(super) fn render_media_content(
             picture_corners,
             cx,
         )),
-        MediaType::Audio => el.child(super::audio::render_audio_player(
-            media_content,
-            message_id,
-            listened,
-            is_playing,
-            audio,
-            playback_speed,
-            is_downloading,
-            is_preparing,
-            entity,
-            cx,
-        )),
+        MediaType::Audio => {
+            let words = transcript.map(|transcript| {
+                super::transcript::render(
+                    &transcript,
+                    chat_jid,
+                    message_id.clone(),
+                    entity.clone(),
+                    cx,
+                )
+            });
+            el.child(super::audio::render_audio_player(
+                media_content,
+                message_id,
+                listened,
+                is_playing,
+                audio,
+                playback_speed,
+                is_downloading,
+                is_preparing,
+                entity,
+                cx,
+            ))
+            .children(words)
+        }
         MediaType::Document => {
             // Drawn by [`super::files`] unless it is a sound.
             let name = render_sound_name(&media_content, cx);
@@ -1076,6 +1090,7 @@ mod tests {
                             decoded_image: self.cached.clone(),
                             audio: None,
                             playback_speed: 1.0,
+                            transcript: None,
                             listened: None,
                             is_downloading: self.downloading,
                             is_preparing: false,

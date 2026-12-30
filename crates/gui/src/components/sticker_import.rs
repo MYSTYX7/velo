@@ -6,8 +6,8 @@
 //! pack called "My stickers".
 //!
 //! Every sticker is made into what WhatsApp sends: 512 × 512 WebP, at most
-//! 100 KB (500 KB animated). Anything that cannot be is skipped and counted,
-//! never sent broken.
+//! 100 KB (500 KB animated), by [`velo_sticker`]. Anything that cannot be is
+//! skipped and counted, never sent broken.
 //!
 //! Packs live in Velo's data folder, one folder each, so they survive
 //! updates and are removed with Velo's data.
@@ -19,8 +19,11 @@ use std::path::{Path, PathBuf};
 pub const MAX_IMPORT: usize = 64 * 1024 * 1024;
 /// WhatsApp's own limit on a pack.
 const MAX_STICKERS: usize = 120;
-const STATIC_LIMIT: usize = 100 * 1024;
-const ANIMATED_LIMIT: usize = 500 * 1024;
+/// The largest picture taken out of a pack. A photo is made smaller; a file
+/// beyond this is not one sticker of many.
+const MAX_ENTRY: usize = 8 * 1024 * 1024;
+/// What a phone shows under a sticker as its maker, where the pack has none.
+const PUBLISHER: &str = "Velo";
 
 /// What an import did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,7 +60,7 @@ fn unzip(bytes: &[u8]) -> Result<Vec<Entry>, String> {
     const END: u32 = 0x0605_4b50;
     const CENTRAL: u32 = 0x0201_4b50;
     const LOCAL: u32 = 0x0403_4b50;
-    let not_zip = || "This isn't a sticker pack Velo can read.".to_string();
+    let not_zip = || crate::tr!(StickerPackUnreadable).to_owned();
     // The end record sits in the last 64 KB + 22 bytes.
     let floor = bytes.len().saturating_sub(65_557);
     let end = (floor..bytes.len().saturating_sub(21))
@@ -83,7 +86,7 @@ fn unzip(bytes: &[u8]) -> Result<Vec<Entry>, String> {
             .map(|name| String::from_utf8_lossy(name).into_owned())
             .ok_or_else(not_zip)?;
         at += 46 + name_len + extra_len + comment_len;
-        if name.ends_with('/') || size > ANIMATED_LIMIT * 4 {
+        if name.ends_with('/') || size > MAX_ENTRY {
             continue;
         }
         if u32_at(bytes, local) != Some(LOCAL) {
@@ -106,38 +109,6 @@ fn unzip(bytes: &[u8]) -> Result<Vec<Entry>, String> {
         entries.push(Entry { name, data });
     }
     Ok(entries)
-}
-
-/// A sticker WhatsApp will take, or `None` for one that cannot be made so.
-fn normalise(data: &[u8]) -> Option<Vec<u8>> {
-    use image::ImageDecoder as _;
-    let is_webp = data.get(0..4) == Some(b"RIFF") && data.get(8..12) == Some(b"WEBP");
-    if is_webp
-        && let Ok(decoder) = image::codecs::webp::WebPDecoder::new(Cursor::new(data))
-        && decoder.has_animation()
-    {
-        let (width, height) = decoder.dimensions();
-        return (width == 512 && height == 512 && data.len() <= ANIMATED_LIMIT)
-            .then(|| data.to_vec());
-    }
-    let picture = image::load_from_memory(data).ok()?;
-    if is_webp && picture.width() == 512 && picture.height() == 512 && data.len() <= STATIC_LIMIT {
-        return Some(data.to_vec());
-    }
-    let fitted = picture.thumbnail(512, 512).to_rgba8();
-    let mut canvas = image::RgbaImage::new(512, 512);
-    image::imageops::overlay(
-        &mut canvas,
-        &fitted,
-        i64::from((512 - fitted.width()) / 2),
-        i64::from((512 - fitted.height()) / 2),
-    );
-    let mut out = Cursor::new(Vec::new());
-    image::DynamicImage::ImageRgba8(canvas)
-        .write_to(&mut out, image::ImageFormat::WebP)
-        .ok()?;
-    let out = out.into_inner();
-    (out.len() <= STATIC_LIMIT).then_some(out)
 }
 
 fn is_picture_name(name: &str) -> bool {
@@ -171,6 +142,96 @@ fn slug(title: &str) -> String {
     }
 }
 
+/// The number after the last sticker's in a pack.
+fn next_number(folder: &Path) -> usize {
+    stickers_in(folder)
+        .iter()
+        .filter_map(|path| path.file_stem()?.to_str()?.parse::<usize>().ok())
+        .max()
+        .map_or(0, |last| last + 1)
+}
+
+/// The stickers of a pack, oldest first.
+fn stickers_in(folder: &Path) -> Vec<PathBuf> {
+    let mut stickers: Vec<PathBuf> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|file| file.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "webp"))
+        .collect();
+    stickers.sort();
+    stickers
+}
+
+/// A sticker in one of the person's packs.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Kept {
+    /// What the panel calls it: `user/<pack>/<file>`.
+    pub name: String,
+    /// Whether it was not there before.
+    pub new: bool,
+}
+
+/// Put one finished sticker into the pack called `title`, making the pack if
+/// there is none.
+///
+/// # Errors
+///
+/// The pack is full, or could not be written.
+pub fn keep(root: &Path, title: &str, sticker: Vec<u8>) -> Result<Kept, String> {
+    let title: String = title.trim().chars().take(60).collect();
+    let id = slug(&title);
+    let folder = root.join(&id);
+    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    let named = |file: &str, new| Kept {
+        name: format!("user/{id}/{file}"),
+        new,
+    };
+    let sticker = velo_sticker::with_pack(sticker, &id, &title, PUBLISHER);
+    let here = stickers_in(&folder);
+    if let Some(same) = here
+        .iter()
+        .find(|path| std::fs::read(path).is_ok_and(|bytes| bytes == sticker))
+        .and_then(|path| path.file_name()?.to_str())
+    {
+        return Ok(named(same, false));
+    }
+    if here.len() >= MAX_STICKERS {
+        return Err("that pack is full".into());
+    }
+    let file = format!("{:03}.webp", next_number(&folder));
+    std::fs::write(folder.join(&file), sticker).map_err(|error| error.to_string())?;
+    let about = folder.join("pack.txt");
+    if !about.exists() {
+        std::fs::write(about, format!("{title}\n\n")).map_err(|error| error.to_string())?;
+    }
+    Ok(named(&file, true))
+}
+
+/// Remove one sticker, and its pack with the last of them.
+///
+/// # Errors
+///
+/// It is not in a pack, or would not go.
+pub fn remove_one(root: &Path, name: &str) -> Result<(), String> {
+    let (pack, file) = name
+        .strip_prefix("user/")
+        .and_then(|rest| rest.split_once('/'))
+        .filter(|(pack, file)| {
+            [pack, file].iter().all(|part| {
+                !part.is_empty() && !part.contains(['/', '\\']) && !part.starts_with('.')
+            })
+        })
+        .ok_or("not a sticker in a pack")?;
+    let folder = root.join(pack);
+    std::fs::remove_file(folder.join(file)).map_err(|error| error.to_string())?;
+    if stickers_in(&folder).is_empty() {
+        return remove(root, pack);
+    }
+    Ok(())
+}
+
 /// Import `bytes`, named `file_name`, into `root`.
 ///
 /// # Errors
@@ -179,7 +240,7 @@ fn slug(title: &str) -> String {
 /// be written.
 pub fn import(root: &Path, file_name: &str, bytes: &[u8]) -> Result<Imported, String> {
     if bytes.len() > MAX_IMPORT {
-        return Err("That file is too large to be a sticker pack.".into());
+        return Err(crate::tr!(StickerPackTooLarge).to_owned());
     }
     let is_zip = bytes.starts_with(b"PK\x03\x04");
     let (title, author, pictures): (String, String, Vec<Entry>) = if is_zip {
@@ -212,7 +273,7 @@ pub fn import(root: &Path, file_name: &str, bytes: &[u8]) -> Result<Imported, St
         (title, author, pictures)
     } else if image::guess_format(bytes).is_ok() {
         (
-            "My stickers".to_string(),
+            crate::tr!(MyStickers).to_string(),
             String::new(),
             vec![Entry {
                 name: file_name.to_string(),
@@ -220,29 +281,34 @@ pub fn import(root: &Path, file_name: &str, bytes: &[u8]) -> Result<Imported, St
             }],
         )
     } else {
-        return Err("Choose a .wastickers or .zip sticker pack, or a picture.".into());
+        return Err(crate::tr!(StickerPackChoose).to_owned());
     };
-    let folder = root.join(slug(&title));
+    let slug = slug(&title);
+    let maker = if author.is_empty() {
+        PUBLISHER
+    } else {
+        author.as_str()
+    };
+    let folder = root.join(&slug);
     std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-    let mut next = std::fs::read_dir(&folder)
-        .map(|entries| entries.flatten().count())
-        .unwrap_or(0);
+    let mut next = next_number(&folder);
     let mut added = 0;
     let mut skipped = 0;
     for picture in pictures.into_iter().take(MAX_STICKERS) {
-        match normalise(&picture.data) {
-            Some(sticker) => {
+        match velo_sticker::make(&picture.data) {
+            Ok(sticker) => {
+                let sticker = velo_sticker::with_pack(sticker, &slug, &title, maker);
                 let path = folder.join(format!("{next:03}.webp"));
                 next += 1;
                 std::fs::write(&path, sticker).map_err(|error| error.to_string())?;
                 added += 1;
             }
-            None => skipped += 1,
+            Err(_) => skipped += 1,
         }
     }
     if added == 0 {
         let _ = std::fs::remove_dir(&folder);
-        return Err("None of the stickers in that file could be used.".into());
+        return Err(crate::tr!(StickerPackNoneUsable).to_owned());
     }
     std::fs::write(folder.join("pack.txt"), format!("{title}\n{author}\n"))
         .map_err(|error| error.to_string())?;
@@ -275,13 +341,7 @@ pub fn list(root: &Path) -> Vec<UserPack> {
                 .ok()
                 .and_then(|text| text.lines().next().map(str::to_string))
                 .unwrap_or_else(|| id.clone());
-            let mut stickers: Vec<PathBuf> = std::fs::read_dir(entry.path())
-                .ok()?
-                .flatten()
-                .map(|file| file.path())
-                .filter(|path| path.extension().is_some_and(|ext| ext == "webp"))
-                .collect();
-            stickers.sort();
+            let stickers = stickers_in(&entry.path());
             (!stickers.is_empty()).then_some(UserPack {
                 id,
                 title,
@@ -383,7 +443,7 @@ mod tests {
             let data = std::fs::read(sticker).unwrap();
             let picture = image::load_from_memory(&data).unwrap();
             assert_eq!((picture.width(), picture.height()), (512, 512));
-            assert!(data.len() <= STATIC_LIMIT);
+            assert!(velo_sticker::ready(&data));
         }
         remove(&root, "office-cats").unwrap();
         assert!(list(&root).is_empty());
@@ -398,6 +458,42 @@ mod tests {
         let packs = list(&root);
         assert_eq!(packs[0].title, "My stickers");
         assert_eq!(packs[0].stickers.len(), 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_made_sticker_is_kept_once_and_removed_with_its_pack() {
+        let root = scratch("keep");
+        let sticker = |shade| {
+            velo_sticker::encode(&image::RgbaImage::from_pixel(
+                512,
+                512,
+                image::Rgba([shade, 0, 0, 255]),
+            ))
+            .unwrap()
+        };
+        let first = keep(&root, " Trip ", sticker(1)).unwrap();
+        assert_eq!(first.name, "user/trip/000.webp");
+        assert!(first.new);
+        let again = keep(&root, "Trip", sticker(1)).unwrap();
+        assert_eq!(
+            (again.name.as_str(), again.new),
+            ("user/trip/000.webp", false)
+        );
+        let second = keep(&root, "Trip", sticker(2)).unwrap();
+        assert_eq!(second.name, "user/trip/001.webp");
+        remove_one(&root, &first.name).unwrap();
+        // The number of a removed one is not given out again while a later
+        // one is there, so a favourite never points at another sticker.
+        assert_eq!(
+            keep(&root, "Trip", sticker(3)).unwrap().name,
+            "user/trip/002.webp"
+        );
+        assert!(remove_one(&root, "user/../trip/001.webp").is_err());
+        assert!(remove_one(&root, "hinglish-01").is_err());
+        remove_one(&root, "user/trip/001.webp").unwrap();
+        remove_one(&root, "user/trip/002.webp").unwrap();
+        assert!(list(&root).is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -45,6 +45,9 @@ impl AutoDownload {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Labs {
+    /// Favourites among the stickers of packs, by name. Those in chats are
+    /// starred messages, which the phone knows as well.
+    pub favourite_stickers: Vec<String>,
     /// The master switch.
     pub enabled: bool,
     /// Ghost mode: read chats without sending blue ticks.

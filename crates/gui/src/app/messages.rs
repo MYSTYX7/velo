@@ -638,6 +638,7 @@ mod tests {
                         files: Vec::new(),
                         audio: None,
                         playback_speed: 1.0,
+                        transcript: None,
                         is_downloading: false,
                         is_preparing: false,
                         saved_document_path: None,

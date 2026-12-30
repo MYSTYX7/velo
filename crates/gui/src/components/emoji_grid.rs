@@ -115,7 +115,90 @@ struct History {
     recent: Vec<(usize, u32)>,
     cached: Option<(String, Rc<Vec<usize>>)>,
 }
-thread_local! {static HISTORY:RefCell<History>=RefCell::default();}
+thread_local! {static HISTORY:RefCell<History>=RefCell::new(saved::read());}
+
+/// The recent ones and the skin tone, kept between runs. Emoji and counts, and
+/// nothing of where they were used.
+mod saved {
+    use super::{History, glyph_at, glyph_index};
+
+    #[derive(Default, serde::Serialize, serde::Deserialize)]
+    #[serde(default)]
+    struct Saved {
+        tone: usize,
+        recent: Vec<(String, u32)>,
+    }
+
+    fn file() -> Option<std::path::PathBuf> {
+        // A test has no business in the person's own folder.
+        if cfg!(test) {
+            return None;
+        }
+        velo_ipc::data_dir().map(|dir| dir.join("emoji.json"))
+    }
+
+    pub(super) fn read() -> History {
+        let saved: Saved = file()
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        restored(saved)
+    }
+
+    fn restored(saved: Saved) -> History {
+        History {
+            tone: if saved.tone < super::TONES.len() {
+                saved.tone
+            } else {
+                0
+            },
+            recent: saved
+                .recent
+                .into_iter()
+                .filter_map(|(glyph, count)| Some((glyph_index(&glyph)?, count)))
+                .take(128)
+                .collect(),
+            cached: None,
+        }
+    }
+
+    pub(super) fn write(history: &History) {
+        let Some(path) = file() else { return };
+        if let Err(error) = std::fs::write(&path, as_json(history)) {
+            log::warn!("The recent emoji were not kept: {error}");
+        }
+    }
+
+    fn as_json(history: &History) -> Vec<u8> {
+        let recent = history
+            .recent
+            .iter()
+            .filter_map(|(index, count)| Some((glyph_at(*index)?.to_owned(), *count)))
+            .collect();
+        serde_json::to_vec(&Saved {
+            tone: history.tone,
+            recent,
+        })
+        .unwrap_or_default()
+    }
+
+    #[test]
+    fn recent_emoji_come_back_and_strange_ones_do_not() {
+        let at = glyph_index("🍕").unwrap();
+        let history = History {
+            tone: 2,
+            recent: vec![(at, 4)],
+            cached: None,
+        };
+        let back = restored(serde_json::from_slice(&as_json(&history)).unwrap());
+        assert_eq!((back.tone, back.recent), (2, vec![(at, 4)]));
+        let odd = restored(Saved {
+            tone: 99,
+            recent: vec![("hello".into(), 1)],
+        });
+        assert_eq!((odd.tone, odd.recent.len()), (0, 0));
+    }
+}
 
 pub(crate) fn record(glyph: &str) {
     if let Some(index) = catalog().iter().position(|item| item.emoji == glyph) {
@@ -128,6 +211,7 @@ pub(crate) fn record(glyph: &str) {
             h.recent.insert(0, (index, count.saturating_add(1)));
             h.recent.truncate(128);
             h.cached = None;
+            saved::write(h);
         });
     }
 }
@@ -479,7 +563,10 @@ struct Cursor {
 // Only one search box can have keyboard focus. Never retain the input entity.
 thread_local! {static CURSOR:RefCell<Cursor>=RefCell::default();}
 pub(crate) fn clear_session() {
-    HISTORY.with_borrow_mut(|h| *h = History::default());
+    HISTORY.with_borrow_mut(|h| {
+        *h = History::default();
+        saved::write(h);
+    });
     reset_cursor();
 }
 
@@ -543,6 +630,10 @@ fn step(key: &str, current: Option<usize>, len: usize, columns: usize) -> Option
     }
 }
 
+fn shelf_icon(icon: impl Into<gpui_component::Icon>, metrics: Metrics) -> gpui::AnyElement {
+    icon.into().size(metrics.scaled(16.)).into_any_element()
+}
+
 // A partial final row keeps the same column centers as a full one.
 fn column(button: impl IntoElement, columns: usize) -> impl IntoElement {
     div()
@@ -568,7 +659,7 @@ pub(crate) fn grid<
     let query = query.trim();
     let ids = results(query);
     let select = Rc::new(select);
-    let cell = metrics.touch_target() * 1.15;
+    let cell = metrics.scaled(44.);
     let columns = columns_of(id);
     let (marked, handle) = CURSOR.with_borrow_mut(|cursor| {
         if !matches!(&cursor.key,Some((id,s)) if *id==search.entity_id() && s==query) {
@@ -645,9 +736,9 @@ pub(crate) fn grid<
                         .on_click(move |_, window, cx| close(window, cx)),
                 ),
         );
-    for row in GROUPS.chunks(columns) {
+    {
         let mut bar = div().flex().w_full();
-        for &(label, name, _) in row {
+        for &(label, name, _) in &GROUPS {
             let value = if name == "All" {
                 String::new()
             } else {
@@ -660,10 +751,13 @@ pub(crate) fn grid<
                     .small()
                     .rounded_full()
                     .tooltip(name)
-                    .child(if label.is_ascii() {
-                        label.into_any_element()
-                    } else {
-                        super::emoji_art::symbol(label, metrics.text_title())
+                    .p_0()
+                    .size(metrics.scaled(28.))
+                    .child(match name {
+                        "All" => shelf_icon(super::ProductIcon::Grid, metrics),
+                        "Recent" => shelf_icon(super::ProductIcon::Clock, metrics),
+                        "Frequent" => shelf_icon(gpui_component::IconName::Star, metrics),
+                        _ => super::emoji_art::symbol(label, metrics.scaled(17.)),
                     })
                     .when(query == value, |b| b.bg(cx.theme().secondary))
                     .on_click(move |_, window, cx| {
@@ -673,7 +767,7 @@ pub(crate) fn grid<
                         });
                         window.focus(&input.read(cx).focus_handle(cx), cx);
                     }),
-                columns,
+                GROUPS.len(),
             ));
         }
         panel = panel.child(bar);
@@ -702,6 +796,7 @@ pub(crate) fn grid<
                     HISTORY.with_borrow_mut(|h| {
                         h.tone = index;
                         h.cached = None;
+                        saved::write(h);
                     });
                     reset_cursor();
                     window.focus(&field.read(cx).focus_handle(cx), cx);
@@ -775,7 +870,7 @@ pub(crate) fn grid<
         },
     )
     .track_scroll(&handle)
-    .h(cell * 4.)
+    .h(cell * 5.)
     .w_full();
     // Fade only when changing shelves or tone. Normal typing is immediate.
     let shelf = if query.starts_with('#') { query } else { "" };

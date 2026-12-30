@@ -405,6 +405,8 @@ pub fn shortcuts(metrics: Metrics, cx: &App) -> AnyElement {
                 (crate::tr!(KeyContactInfo), vec![ctrl, shift, "I"]),
                 (crate::tr!(KeySharedFiles), vec![ctrl, shift, "D"]),
                 (crate::tr!(QuickDocument), vec![ctrl, "O"]),
+                (crate::tr!(KeyMessageMenu), vec![shift, "F10"]),
+                (crate::tr!(KeyMenuNextMessage), vec!["Page ↑", "Page ↓"]),
             ],
         ))
         .child(table(

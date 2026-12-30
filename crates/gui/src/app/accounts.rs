@@ -831,7 +831,9 @@ impl WhatsAppApp {
         self.close_command_palette(cx);
         self.close_poll_composer(cx);
         self.close_camera_capture(cx);
+        self.close_sticker_maker(cx);
         self.close_sticker_hub(cx);
+        self.forget_transcripts();
         self.close_schedule_picker(cx);
         self.close_scheduled_list(cx);
         self.cancel_chat_confirmation(cx);

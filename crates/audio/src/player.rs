@@ -586,6 +586,36 @@ mod cpal_output {
             .map_err(|e| PlayerError::StreamError(e.to_string()))
     }
 
+    /// The sound of a file as the speech engine hears it: 16 kHz, one channel.
+    ///
+    /// # Errors
+    ///
+    /// The file holds no sound that can be read.
+    pub fn speech_samples(data: Vec<u8>) -> Result<Vec<i16>, PlayerError> {
+        const RATE: u32 = 16_000;
+        let (mono, rate) = if is_ogg_opus(&data) {
+            (decode_ogg(&data)?, 48_000)
+        } else {
+            let audio = crate::file_decode::decode(data)?;
+            let mono = if audio.channels == 2 {
+                audio
+                    .samples
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|[left, right]| (left + right) * 0.5)
+                    .collect()
+            } else {
+                audio.samples
+            };
+            (mono, audio.rate)
+        };
+        Ok(resample_audio(&mono, rate, RATE, 1)
+            .into_iter()
+            .map(|sample| (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16)
+            .collect())
+    }
+
     fn is_ogg_opus(data: &[u8]) -> bool {
         data.starts_with(b"OggS")
             && data.get(26).is_some_and(|&segments| {
@@ -867,6 +897,26 @@ mod cpal_output {
         }
 
         #[test]
+        fn a_voice_note_is_read_as_the_speech_engine_hears_it() {
+            let tone: Vec<f32> = (0..16_000).map(|n| (n as f32 * 0.17).sin() * 0.5).collect();
+            let note = crate::RecordedAudio {
+                samples: tone,
+                sample_rate: 16_000,
+                duration_secs: 1,
+            }
+            .prepare();
+            let sound = crate::encode_to_opus_ogg(&note).unwrap();
+            let heard = speech_samples(sound).unwrap();
+            assert!(
+                (15_000..=17_000).contains(&heard.len()),
+                "{} samples for a second",
+                heard.len()
+            );
+            assert!(heard.iter().any(|sample| sample.unsigned_abs() > 8_000));
+            assert!(speech_samples(b"nothing".to_vec()).is_err());
+        }
+
+        #[test]
         fn the_volume_reaches_what_is_sent_to_the_speaker() {
             let audio = [0.5, -0.5, 0.25];
             let mut out = [9.0f32; 4];
@@ -1004,7 +1054,7 @@ mod cpal_output {
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub use cpal_output::{AudioPlayer, PreparedAudio, PreparedTrack};
+pub use cpal_output::{AudioPlayer, PreparedAudio, PreparedTrack, speech_samples};
 
 #[derive(Debug)]
 pub enum PlayerError {

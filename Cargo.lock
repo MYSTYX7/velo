@@ -4870,6 +4870,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "libwebp-sys"
+version = "0.9.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54cd30df7c7165ce74a456e4ca9732c603e8dc5e60784558c1c6dc047f876733"
+dependencies = [
+ "cc",
+ "glob",
+]
+
+[[package]]
 name = "linebender_resource_handle"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9141,7 +9151,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
@@ -10195,6 +10205,7 @@ dependencies = [
  "velo-logging",
  "velo-platform",
  "velo-speech",
+ "velo-sticker",
  "velo-video",
  "wacore",
  "wacore-binary",
@@ -10318,6 +10329,7 @@ dependencies = [
  "velo-chat-store",
  "velo-core",
  "velo-platform",
+ "velo-sticker",
  "velo-video",
  "velo-wire",
  "wacore",
@@ -10360,6 +10372,15 @@ dependencies = [
  "ureq",
  "velo-audio",
  "wacore",
+]
+
+[[package]]
+name = "velo-sticker"
+version = "1.8.1"
+dependencies = [
+ "image",
+ "serde_json",
+ "webp",
 ]
 
 [[package]]
@@ -10969,6 +10990,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "webp"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c071456adef4aca59bf6a583c46b90ff5eb0b4f758fc347cea81290288f37ce1"
+dependencies = [
+ "libwebp-sys",
+]
+
+[[package]]
 name = "webpki-roots"
 version = "1.0.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11344,7 +11374,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

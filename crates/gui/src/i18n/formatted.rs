@@ -103,4 +103,11 @@ formatted_catalog! {
     update_ready(version) => ("Velo {version} is ready to install.", "O Velo {version} está pronto para instalar.");
     update_installed(version) => ("Velo {version} is installed. Close and open Velo to use it.", "O Velo {version} está instalado. Feche e abra o Velo para usá-lo.");
     update_not_installed(error) => ("The update was not installed: {error}", "A atualização não foi instalada: {error}");
+    transcript_needs_model(size) => ("Velo can write this down here, without sending it anywhere. It needs one download first, {size} MB.", "O Velo pode transcrever aqui, sem enviar nada a ninguém. Antes, é preciso um download único de {size} MB.");
+    sticker_kept(pack) => ("Added to “{pack}”.", "Adicionada a “{pack}”.");
+    sticker_already_kept(pack) => ("Already in “{pack}”.", "Já está em “{pack}”.");
+    sticker_link_failed(error) => ("The link could not be opened: {error}", "Não foi possível abrir o link: {error}");
+    sticker_count(count) => ("Stickers: {count}", "Figurinhas: {count}");
+    stickers_added(added, title) => ("Added to “{title}”: {added}", "Adicionadas a “{title}”: {added}");
+    stickers_added_some(added, title, skipped) => ("Added to “{title}”: {added}. Could not be used: {skipped}", "Adicionadas a “{title}”: {added}. Não puderam ser usadas: {skipped}");
 }

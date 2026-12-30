@@ -18,6 +18,7 @@ members = [
     "crates/session",
     "crates/setup",
     "crates/speech",
+    "crates/sticker",
     "crates/video",
     "crates/wire",
 ]
@@ -101,6 +102,7 @@ velo-plugin-abi = { path = "crates/plugin-abi" }
 velo-plugin-host = { path = "crates/plugin-host" }
 velo-session = { path = "crates/session" }
 velo-speech = { path = "crates/speech" }
+velo-sticker = { path = "crates/sticker" }
 velo-video = { path = "crates/video" }
 velo-wire = { path = "crates/wire" }
 portable-atomic = { version = "1.15.0", default-features = false, features = ["fallback"] }

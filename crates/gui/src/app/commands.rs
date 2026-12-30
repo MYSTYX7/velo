@@ -492,6 +492,7 @@ impl WhatsAppApp {
             || self.close_command_palette(cx)
             || self.close_poll_composer(cx)
             || self.close_camera_capture(cx)
+            || self.close_sticker_maker(cx)
             || self.close_sticker_hub(cx)
             || self.close_schedule_picker(cx)
             || self.close_scheduled_list(cx)
@@ -513,6 +514,11 @@ impl WhatsAppApp {
             if !self.clear_settings_search(window, cx) {
                 self.close_settings(cx);
             }
+            return;
+        }
+        if let Some(input) = self.input_area.clone()
+            && input.update(cx, |view, cx| view.close_picker(window, cx))
+        {
             return;
         }
         if self.contact_info_open

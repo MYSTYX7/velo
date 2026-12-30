@@ -200,6 +200,12 @@ pub fn dialog_title(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
+/// A quiet button on a dialog's card. An outline alone is drawn in the card's
+/// own colour there and cannot be seen.
+pub fn quiet_choice(button: Button, cx: &App) -> Button {
+    button.outline().bg(cx.theme().background)
+}
+
 /// The row of buttons that ends a dialog.
 pub fn dialog_actions(cx: &App) -> Div {
     let metrics = cx.product().metrics;

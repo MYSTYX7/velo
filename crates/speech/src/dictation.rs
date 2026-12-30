@@ -98,6 +98,36 @@ impl Drop for Dictation {
     }
 }
 
+/// Write down a sound that is already whole: 16 kHz mono samples. The words so
+/// far arrive as [`Event::Text`]. Dropping the answer stops it.
+///
+/// # Errors
+///
+/// The engine could not be started.
+pub fn transcribe(
+    voice: &Path,
+    language: Option<&str>,
+    samples: Vec<i16>,
+) -> Result<Helper, String> {
+    /// One second, so that stopping is noticed.
+    const BLOCK: usize = 16_000;
+
+    let program = std::env::current_exe().map_err(|error| error.to_string())?;
+    let (helper, mut speech) = Helper::start(&program, voice, language)?;
+    std::thread::Builder::new()
+        .name("velo-transcribe".to_string())
+        .spawn(move || {
+            for block in samples.chunks(BLOCK) {
+                if speech.write(block).is_err() {
+                    return;
+                }
+            }
+            let _ = speech.finish();
+        })
+        .map_err(|error| error.to_string())?;
+    Ok(helper)
+}
+
 /// The engine's process, ended when this is dropped.
 pub struct Helper {
     /// Taken when it is dropped.

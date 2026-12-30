@@ -2451,6 +2451,43 @@ fn synthetic_desktop() {
                     }
                 });
             }
+            if let Ok(tab) = std::env::var("VELO_REVIEW_PICKER") {
+                app.update(cx, |app, cx| {
+                    let media = app.picker_media();
+                    if let Some(input) = app.input_area.clone() {
+                        input.update(cx, |view, cx| {
+                            view.set_recent_media(media, cx);
+                            view.review_picker(&tab, cx);
+                        });
+                    }
+                });
+            }
+            if let Ok(path) = std::env::var("VELO_REVIEW_MAKER") {
+                let bytes = std::fs::read(path).expect("a picture to make a sticker of");
+                app.update(cx, |app, cx| app.open_sticker_maker(Arc::new(bytes), cx));
+            }
+            if let Ok(which) = std::env::var("VELO_REVIEW_TRANSCRIPT") {
+                app.update(cx, |app, cx| {
+                    if let Some(chat) = app.find_chat_mut("fixture0@example.invalid") {
+                        for at in [2, 5] {
+                            if let Some(message) = chat.messages.get_mut(at) {
+                                let mut note = velo_core::MediaContent::document(
+                                    "audio/ogg; codecs=opus".into(),
+                                    None,
+                                );
+                                note.media_type = velo_core::MediaType::Audio;
+                                note.duration_secs = Some(9);
+                                note.waveform = Some(Arc::new(
+                                    (0..64_u32).map(|n| (n * 37 % 90 + 8) as u8).collect(),
+                                ));
+                                message.content = String::new();
+                                message.media = Some(note);
+                            }
+                        }
+                    }
+                    app.review_transcripts(&which, cx);
+                });
+            }
             if let Ok(mood) = std::env::var("VELO_REVIEW_EMOJI") {
                 app.update(cx, |app, cx| {
                     let id = app
@@ -3185,6 +3222,7 @@ impl Render for PhotoSheet {
                             files: Vec::new(),
                             audio: None,
                             playback_speed: 1.0,
+                            transcript: None,
                             is_downloading: false,
                             is_preparing: false,
                             saved_document_path: None,

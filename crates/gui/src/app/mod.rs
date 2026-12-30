@@ -26,6 +26,7 @@ mod events;
 mod file_tile_tests;
 pub(crate) mod file_tiles;
 pub(crate) mod forward;
+pub(crate) mod transcripts;
 mod transfer_meter;
 mod uploads;
 mod waiting_files;
@@ -72,6 +73,7 @@ mod search;
 pub(crate) mod settings;
 mod status;
 pub(crate) mod sticker_hub;
+pub(crate) mod sticker_maker;
 pub(crate) mod thread_replies;
 mod timeline_ctl;
 mod updating;
@@ -373,6 +375,12 @@ actions!(
         ToggleContactInfo,
         /// Show or hide the open chat's shared files.
         ToggleSharedFiles,
+        /// Open the menu of the newest message in view.
+        OpenMessageMenu,
+        /// From a message's menu, go to the message above it.
+        MenuOfMessageAbove,
+        /// From a message's menu, go to the message below it.
+        MenuOfMessageBelow,
         /// Open the document chooser for the visible conversation.
         AttachDocument,
         /// Open or close the search for messages in the open conversation.
@@ -797,6 +805,11 @@ pub fn init_app_bindings(cx: &mut gpui::App) {
         window_binding("secondary-shift-i", ToggleContactInfo, cx),
         window_binding("secondary-shift-d", ToggleSharedFiles, cx),
         window_binding("secondary-o", AttachDocument, cx),
+        // The two keys every desktop opens a context menu with.
+        KeyBinding::new("shift-f10", OpenMessageMenu, None),
+        KeyBinding::new("menu", OpenMessageMenu, None),
+        KeyBinding::new("pageup", MenuOfMessageAbove, Some("MessageMenu")),
+        KeyBinding::new("pagedown", MenuOfMessageBelow, Some("MessageMenu")),
         // Scoped to the call so Enter and Escape keep their composer meaning
         // while nothing is ringing.
         KeyBinding::new("enter", AcceptCall, Some(CALL_CONTEXT)),
@@ -1374,6 +1387,8 @@ pub struct WhatsAppApp {
     camera_capture: Option<camera_capture::CameraCapture>,
     /// The Sticker Hub, while it is open.
     sticker_hub: Option<sticker_hub::StickerHub>,
+    sticker_maker: Option<sticker_maker::StickerMaker>,
+    transcripts: transcripts::Transcripts,
     /// Choosing when to send a message.
     schedule_picker: Option<scheduling::SchedulePicker>,
     /// The scheduled messages of one chat, while their list is open.
@@ -2230,6 +2245,8 @@ impl WhatsAppApp {
             photo_quality: Default::default(),
             camera_capture: None,
             sticker_hub: None,
+            sticker_maker: None,
+            transcripts: Default::default(),
             schedule_picker: None,
             scheduled_list: None,
             scheduled: Vec::new(),
@@ -4869,6 +4886,9 @@ impl WhatsAppApp {
             InputAreaEvent::CreatePoll => self.open_poll_composer(window, cx),
             InputAreaEvent::ShareContact => self.open_contact_share(window, cx),
             InputAreaEvent::TakePhoto => self.open_camera_capture(cx),
+            InputAreaEvent::CreateSticker => self.choose_sticker_picture(cx),
+            InputAreaEvent::FavouriteSticker(which) => self.favourite_sticker(which, cx),
+            InputAreaEvent::RemoveSticker(name) => self.remove_sticker(name, cx),
             InputAreaEvent::ImportStickers => self.open_sticker_hub(window, cx),
             InputAreaEvent::ScheduleText(text) => {
                 self.open_schedule_picker(text.clone(), window, cx)
@@ -6447,6 +6467,29 @@ impl Render for WhatsAppApp {
                     app.toggle_starred(&star.jid, &star.id, cx);
                 }),
             )
+            .on_action(
+                cx.listener(|app, note: &transcripts::Transcribe, _window, cx| {
+                    if note.hide {
+                        app.hide_transcript(&note.jid, &note.id, cx);
+                    } else {
+                        app.transcribe(&note.jid, &note.id, cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|app, make: &sticker_maker::MakeSticker, window, cx| {
+                    app.make_sticker_of(&make.jid, &make.id, window, cx);
+                }),
+            )
+            .on_action(cx.listener(|app, _: &OpenMessageMenu, window, cx| {
+                app.open_message_menu_by_key(0, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &MenuOfMessageAbove, window, cx| {
+                app.open_message_menu_by_key(-1, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &MenuOfMessageBelow, window, cx| {
+                app.open_message_menu_by_key(1, window, cx);
+            }))
             .on_action(cx.listener(|app, download: &DownloadMessage, _window, cx| {
                 app.download_media(&download.id, cx);
             }))
@@ -6597,6 +6640,18 @@ impl Render for WhatsAppApp {
                     scheduling::render_scheduled_list(
                         list,
                         &self.scheduled,
+                        cx.entity().clone(),
+                        &self.message_delete_focus,
+                        cx,
+                    )
+                    .into_any_element()
+                })
+            })
+            .or_else(|| {
+                self.sticker_maker.as_ref().map(|maker| {
+                    sticker_maker::render_sticker_maker(
+                        maker,
+                        self.selected_chat.is_some() && self.can_send(),
                         cx.entity().clone(),
                         &self.message_delete_focus,
                         cx,
