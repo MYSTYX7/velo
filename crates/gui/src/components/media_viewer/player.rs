@@ -12,7 +12,6 @@ use gpui::{
     Window, canvas, div, img, prelude::FluentBuilder as _, px, relative, size,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::spinner::Spinner;
 use gpui_component::{Icon, IconName, Sizable as _};
 
 use crate::app::{PlayerBar, ViewerVideoProps, WhatsAppApp};
@@ -181,7 +180,7 @@ fn overlay(
                 .py(metrics.space_sm())
                 .map(|pill| match video.progress {
                     Some(progress) => pill.child(progress),
-                    None => pill.child(Spinner::new().small().color(ink)),
+                    None => pill.child(parts::spinner("video-spinner", ink, cx)),
                 })
                 .child(crate::tr!(LoadingVideo))
                 .into_any_element(),

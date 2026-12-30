@@ -401,7 +401,7 @@ pub(super) fn render_sticker_maker(
         let app = app.clone();
         move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
             cx.stop_propagation();
-            app.update(cx, |app, cx| run(app, cx));
+            app.update(cx, run);
         }
     };
     let choice = |id: &'static str, label: &'static str, cut: Option<Outline>| {

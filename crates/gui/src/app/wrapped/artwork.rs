@@ -220,7 +220,7 @@ fn calendar(stats: &Wrapped) -> Card {
             y,
             13,
             PAPER,
-            &crate::utils::month(first.month0(), true),
+            crate::utils::month(first.month0(), true),
         );
         for day in 0..31 {
             let Some(date) = first.with_day(day + 1) else {

@@ -6,7 +6,7 @@
 
 use gpui::{App, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _};
 use gpui_component::ActiveTheme as _;
-use gpui_component::{Icon, IconName, Sizable, spinner::Spinner};
+use gpui_component::{Icon, IconName};
 
 use super::welcome;
 use crate::components::parts;
@@ -82,12 +82,7 @@ fn render_progress(current: Step, cx: &App) -> impl IntoElement + use<> {
                         .child(current.title()),
                 )
                 .when(crate::motion::continuous(crate::motion::level()), |el| {
-                    el.child(
-                        Spinner::new()
-                            .small()
-                            .icon(IconName::Loader)
-                            .color(cx.theme().primary),
-                    )
+                    el.child(parts::spinner("connecting", cx.theme().primary, cx))
                 }),
         )
         .child(

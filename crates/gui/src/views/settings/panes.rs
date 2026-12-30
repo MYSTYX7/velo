@@ -727,7 +727,7 @@ fn notifications(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> Any
             sounds,
             metrics,
         ))
-        .children(check.map(|check| check))
+        .children(check)
         .into_any_element()
 }
 

@@ -121,8 +121,9 @@ pub fn note(trouble: Trouble) {
 #[cfg(not(target_family = "wasm"))]
 mod imp {
     use super::{Kept, Trouble};
+    use portable_atomic::AtomicI64;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Mutex, PoisonError};
 
     static ON: AtomicBool = AtomicBool::new(false);

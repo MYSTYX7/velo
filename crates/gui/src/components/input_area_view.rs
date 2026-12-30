@@ -1751,7 +1751,7 @@ mod tests {
                             cx.notify();
                         })
                         .unwrap();
-                    let started = std::time::Instant::now();
+                    let started = wacore::time::Instant::now();
                     cx.update_window(*window, |_, window, cx| window.draw(cx).clear(cx))
                         .unwrap();
                     started.elapsed().as_secs_f64() * 1000.
@@ -1765,7 +1765,7 @@ mod tests {
                 times.sort_by(f64::total_cmp);
                 let mut typed: Vec<f64> = (0..20)
                     .map(|_| {
-                        let started = std::time::Instant::now();
+                        let started = wacore::time::Instant::now();
                         cx.update_window(*window, |_, window, cx| {
                             window.dispatch_keystroke(Keystroke::parse("a").unwrap(), cx);
                             window.draw(cx).clear(cx);

@@ -14,7 +14,7 @@ use super::panes::{group, label, on_card, setting_card, stack};
 use super::tile;
 use crate::app::{SettingsSection, WhatsAppApp};
 use crate::components::ProductIcon;
-use crate::theme::Metrics;
+use crate::theme::{ActiveProductTheme as _, Metrics};
 
 pub const SUPPORT: &str = "https://justathanks.com/roozinoddy";
 pub const REPOSITORY: &str = "https://github.com/Ruchin-Audichya/velo";
@@ -45,10 +45,10 @@ fn way(
     title: &'static str,
     hint: Option<&'static str>,
     web: bool,
-    metrics: Metrics,
     cx: &App,
     go: impl Fn(&mut App) + 'static,
 ) -> AnyElement {
+    let metrics = cx.product().metrics;
     let muted = cx.theme().muted_foreground;
     let mark = if web {
         Icon::from(ProductIcon::LinkOut)
@@ -213,16 +213,9 @@ pub fn render(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> AnyEle
         );
 
     let link = |id, icon, title: &'static str, hint: &'static str, url: &'static str| {
-        way(
-            id,
-            Some(icon),
-            title,
-            Some(hint),
-            true,
-            metrics,
-            cx,
-            move |cx| cx.open_url(url),
-        )
+        way(id, Some(icon), title, Some(hint), true, cx, move |cx| {
+            cx.open_url(url)
+        })
     };
     let involved = setting_card(
         vec![
@@ -267,7 +260,7 @@ pub fn render(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> AnyEle
     );
 
     let credit = |id, name: &'static str, what: &'static str, url: &'static str| {
-        way(id, None, name, Some(what), true, metrics, cx, move |cx| {
+        way(id, None, name, Some(what), true, cx, move |cx| {
             cx.open_url(url)
         })
     };
@@ -350,9 +343,7 @@ pub fn render(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> AnyEle
         cx,
     );
     let plain = |id, title: &'static str, url: &'static str| {
-        way(id, None, title, None, true, metrics, cx, move |cx| {
-            cx.open_url(url)
-        })
+        way(id, None, title, None, true, cx, move |cx| cx.open_url(url))
     };
     let legal = setting_card(
         vec![
@@ -363,7 +354,6 @@ pub fn render(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> AnyEle
                 "MIT",
                 Some(crate::tr!(LicenceMit)),
                 true,
-                metrics,
                 cx,
                 |cx| cx.open_url(LICENCE),
             ),
@@ -374,7 +364,6 @@ pub fn render(entity: Entity<WhatsAppApp>, metrics: Metrics, cx: &App) -> AnyEle
                 crate::tr!(SettingsTroubleshooting),
                 Some(crate::tr!(TroubleshootingHint)),
                 false,
-                metrics,
                 cx,
                 move |cx| {
                     entity.update(cx, |app, cx| {

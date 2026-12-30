@@ -14,7 +14,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, img, prelude::FluentBuilder as _,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::spinner::Spinner;
 use gpui_component::{Disableable as _, FocusTrapElement as _, Icon, IconName, Sizable as _};
 
 use crate::app::{
@@ -680,11 +679,11 @@ fn render_frame(
                         .py(metrics.space_sm())
                         .rounded_full()
                         .bg(parts::scrim(cx).opacity(0.7))
-                        .child(
-                            Spinner::new()
-                                .small()
-                                .color(parts::on_scrim(cx).opacity(0.8)),
-                        )
+                        .child(parts::spinner(
+                            "full-quality",
+                            parts::on_scrim(cx).opacity(0.8),
+                            cx,
+                        ))
                         .child(
                             div()
                                 .text_size(metrics.text_small())
@@ -704,11 +703,11 @@ fn render_frame(
             .flex_col()
             .items_center()
             .gap(metrics.space_lg())
-            .child(
-                Spinner::new()
-                    .small()
-                    .color(parts::on_scrim(cx).opacity(0.6)),
-            )
+            .child(parts::spinner(
+                "viewer-spinner",
+                parts::on_scrim(cx).opacity(0.6),
+                cx,
+            ))
             .child(
                 div()
                     .text_size(metrics.text_secondary())
