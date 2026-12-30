@@ -913,6 +913,8 @@ catalog! {
     UpdatesElsewhere => ("Updates come from where you installed Velo.", "As atualizações vêm de onde você instalou o Velo.");
     MakerLine => ("Made by Ruchin Audichya, together with the Velo community.", "Feito por Ruchin Audichya, com a comunidade do Velo.");
     SupportVelo => ("Support Velo", "Apoiar o Velo");
+    BuyACoffee => ("Buy me a coffee", "Me pague um café");
+    SayThanks => ("Say thanks with card or UPI", "Agradecer com cartão ou UPI");
     SupportStory => ("Velo is independently maintained by Ruchin Audichya and made possible by its community. If Velo makes your everyday conversations better, consider supporting its continued development.", "O Velo é mantido de forma independente por Ruchin Audichya e existe graças à sua comunidade. Se o Velo melhora suas conversas do dia a dia, considere apoiar o desenvolvimento.");
     SupportFree => ("Every feature stays free for everyone.", "Todos os recursos continuam gratuitos para todos.");
     GetInvolved => ("Help and community", "Ajuda e comunidade");

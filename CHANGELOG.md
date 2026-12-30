@@ -5,7 +5,7 @@ Every release, newest first. The full notes, with downloads, are on the
 
 ## 2.0.0 · The Engine Update · not released yet
 
-Faster underneath. More refined everywhere. Velo goes straight from 1.8.1 to 2.0.
+Faster underneath. More refined everywhere. Velo goes from 1.8 to 2.0.
 
 ### New
 
@@ -17,6 +17,7 @@ Faster underneath. More refined everywhere. Velo goes straight from 1.8.1 to 2.0
 - Make stickers from your own pictures: whole, rounded or a circle, moved and zoomed as you like. (#139)
 - Four message chimes made for Velo, with a volume and a preview. Groups have a lower one.
 - On a Mac, the menu bar shows Velo's logo instead of a coloured dot. Thanks to @SVz for asking. (#136)
+- Settings → About has a Buy me a coffee button beside the other ways to support Velo. Every feature stays free.
 - A problem report you can switch on. It counts things like lost connections and messages that did not send. It never holds messages, names, numbers or files, it stays on your computer, and Velo never sends it.
 - Updates can be looked for and downloaded by themselves. Each one is checked first, and installs only when you say so. You can pause a download.
 - Answer a group's message in private, from its menu. The quote says which group it is from. Thanks to @wachi35676. (#149)
@@ -48,7 +49,14 @@ Faster underneath. More refined everywhere. Velo goes straight from 1.8.1 to 2.0
 - Velo is built on GPUI Kit 1.2.0 and GPUI Fast 0.1.25. Thanks to @EggFine. (#135)
 - The WhatsApp library is now whatsapp-rust 0.9.0, by João Lucas de Oliveira Lopes and contributors. It brings fixes for reconnecting, syncing and sending. An existing message store opens with it, tested on one made by 1.8.1.
 - The list of third-party licences now covers the Linux and Mac packages too, not only Windows.
+- The building guide has the right command and paths. Thanks to @drdixit, whose first change to Velo this is. (#159)
 - Update the window and the background service together. The IPC protocol is now version 71.
+
+## [1.8.2](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.8.2) · 30 December 2026 UTC
+
+- It snows in Velo from 5 December to 5 January. Snow falls behind your messages for twenty seconds when you open Velo, and settles on the message box. On Windows it falls on the taskbar too, and you can click straight through it. Click the snowflake at the top for more, or switch it off in Settings → Appearance. It stays away during calls, in full screen apps, in battery saver and with reduced motion.
+- One item that could not be saved no longer stops everything after it. It could leave Velo unable to send any message, with "writer queue full". Velo now gives up that one item, keeps the rest and carries on. (#143)
+- While a large sync is running, your own messages have room of their own and still go out. (#143)
 
 ## [1.8.1](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.8.1) · 29 December 2026 UTC
 

@@ -7,7 +7,7 @@ use gpui::{
     Styled, div, prelude::FluentBuilder as _,
 };
 use gpui_component::ActiveTheme as _;
-use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _};
 
 use super::panes::{group, label, on_card, setting_card, stack};
@@ -16,6 +16,8 @@ use crate::app::{SettingsSection, WhatsAppApp};
 use crate::components::ProductIcon;
 use crate::theme::{ActiveProductTheme as _, Metrics};
 
+/// Where the maker takes support: with a card, and with a card or UPI.
+pub const COFFEE: &str = "https://buymeacoffee.com/ruchinaudik";
 pub const SUPPORT: &str = "https://justathanks.com/roozinoddy";
 pub const REPOSITORY: &str = "https://github.com/Ruchin-Audichya/velo";
 const MAKER: &str = "https://github.com/Ruchin-Audichya";
@@ -153,8 +155,27 @@ pub fn support(metrics: Metrics, cx: &App) -> impl IntoElement + use<> {
                             .items_center()
                             .gap(metrics.space_lg())
                             .child(
+                                // In the colours the page behind it is known by, so in
+                                // no theme's.
+                                Button::new("buy-a-coffee")
+                                    .custom(
+                                        ButtonCustomVariant::new(cx)
+                                            .color(gpui::rgb(0xffdd00).into())
+                                            .hover(gpui::rgb(0xffe640).into())
+                                            .active(gpui::rgb(0xf2d000).into())
+                                            .foreground(gpui::rgb(0x0d0c22).into()),
+                                    )
+                                    // The variant alone is only a tint of it.
+                                    .bg(gpui::rgb(0xffdd00))
+                                    .label(crate::tr!(BuyACoffee))
+                                    .icon(Icon::from(ProductIcon::Coffee))
+                                    .small()
+                                    .cursor_pointer()
+                                    .on_click(|_, _, cx| cx.open_url(COFFEE)),
+                            )
+                            .child(
                                 on_card(Button::new("support-velo"), cx)
-                                    .label(crate::tr!(SupportVelo))
+                                    .label(crate::tr!(SayThanks))
                                     .icon(Icon::from(ProductIcon::Heart))
                                     .small()
                                     .cursor_pointer()

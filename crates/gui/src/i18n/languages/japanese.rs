@@ -647,6 +647,8 @@ translation! {
     UpdatesElsewhere => "アップデートは Velo を入手した場所から届きます。";
     MakerLine => "Ruchin Audichya と Velo コミュニティが作っています。";
     SupportVelo => "Velo を支援";
+    BuyACoffee => "コーヒーをおごる";
+    SayThanks => "カードまたはUPIで感謝を伝える";
     SupportStory => "Velo は Ruchin Audichya が独自に開発し、コミュニティに支えられています。Velo で毎日の会話が快適になったら、開発の継続を支援していただけるとうれしいです。";
     SupportFree => "すべての機能は、これからも誰でも無料で使えます。";
     GetInvolved => "ヘルプとコミュニティ";

@@ -831,6 +831,8 @@ translation! {
     UpdatesElsewhere => "अपडेट वहीं से आते हैं जहाँ से आपने Velo इंस्टॉल किया था।";
     MakerLine => "Ruchin Audichya और Velo समुदाय ने मिलकर बनाया।";
     SupportVelo => "Velo को सहयोग दें";
+    BuyACoffee => "मुझे एक कॉफ़ी पिलाएँ";
+    SayThanks => "कार्ड या UPI से शुक्रिया कहें";
     SupportStory => "Velo को Ruchin Audichya स्वतंत्र रूप से चलाते हैं और यह अपने समुदाय के दम पर बना है। अगर Velo आपकी रोज़ की बातचीत बेहतर बनाता है, तो इसके आगे के विकास में सहयोग देने पर विचार करें।";
     SupportFree => "हर सुविधा सबके लिए मुफ़्त रहेगी।";
     GetInvolved => "मदद और समुदाय";

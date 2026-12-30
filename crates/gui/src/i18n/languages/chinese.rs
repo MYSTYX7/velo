@@ -647,6 +647,8 @@ translation! {
     UpdatesElsewhere => "更新来自你安装 Velo 的渠道。";
     MakerLine => "由 Ruchin Audichya 与 Velo 社区共同制作。";
     SupportVelo => "支持 Velo";
+    BuyACoffee => "请我喝杯咖啡";
+    SayThanks => "用银行卡或 UPI 表示感谢";
     SupportStory => "Velo 由 Ruchin Audichya 独立维护，并得到社区的支持。如果 Velo 让你的日常对话更美好，欢迎支持它的持续开发。";
     SupportFree => "所有功能对每个人始终免费。";
     GetInvolved => "帮助与社区";

@@ -96,6 +96,7 @@ pub enum ProductIcon {
     DeviceApple,
     DeviceComputer,
     Heart,
+    Coffee,
     Snowflake,
     Keyboard,
     Globe,
@@ -112,7 +113,7 @@ pub enum ProductIcon {
 
 impl ProductIcon {
     /// Every icon, so a test can prove each one actually loads.
-    pub const ALL: [Self; 79] = [
+    pub const ALL: [Self; 80] = [
         Self::Phone,
         Self::PhoneOff,
         Self::Video,
@@ -180,6 +181,7 @@ impl ProductIcon {
         Self::DeviceApple,
         Self::DeviceComputer,
         Self::Heart,
+        Self::Coffee,
         Self::Snowflake,
         Self::Keyboard,
         Self::Globe,
@@ -264,6 +266,7 @@ impl ProductIcon {
             Self::DeviceApple => "icons/device-apple.svg",
             Self::DeviceComputer => "icons/device-computer.svg",
             Self::Heart => "icons/heart.svg",
+            Self::Coffee => "icons/coffee.svg",
             Self::Snowflake => "icons/snowflake.svg",
             Self::Keyboard => "icons/keyboard.svg",
             Self::Globe => "icons/globe.svg",

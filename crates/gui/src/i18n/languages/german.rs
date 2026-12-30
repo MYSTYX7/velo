@@ -647,6 +647,8 @@ translation! {
     UpdatesElsewhere => "Updates kommen von dort, wo du Velo installiert hast.";
     MakerLine => "Von Ruchin Audichya, zusammen mit der Velo-Community.";
     SupportVelo => "Velo unterstützen";
+    BuyACoffee => "Spendier mir einen Kaffee";
+    SayThanks => "Danke sagen mit Karte oder UPI";
     SupportStory => "Velo wird unabhängig von Ruchin Audichya gepflegt und von der Community ermöglicht. Wenn Velo deine täglichen Gespräche besser macht, unterstütze gern die weitere Entwicklung.";
     SupportFree => "Jede Funktion bleibt für alle kostenlos.";
     GetInvolved => "Hilfe und Community";

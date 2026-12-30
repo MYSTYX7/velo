@@ -647,6 +647,8 @@ translation! {
     UpdatesElsewhere => "تأتي التحديثات من المكان الذي ثبّتّ منه Velo.";
     MakerLine => "من صنع Ruchin Audichya مع مجتمع Velo.";
     SupportVelo => "ادعم Velo";
+    BuyACoffee => "اشترِ لي قهوة";
+    SayThanks => "اشكرني ببطاقة أو UPI";
     SupportStory => "يعتني Ruchin Audichya بتطبيق Velo بشكل مستقل، ومجتمعه يجعله ممكنًا. إن كان Velo يحسّن محادثاتك اليومية ففكّر في دعم تطويره.";
     SupportFree => "تبقى كل ميزة مجانية للجميع.";
     GetInvolved => "المساعدة والمجتمع";

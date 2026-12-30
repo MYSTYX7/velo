@@ -153,7 +153,11 @@ fn entries() -> Vec<(S, &'static str, &'static str)> {
         (S::Labs, tr!(LabsQuiet), "do not disturb night dnd schedule"),
         (S::Labs, tr!(LabsPlugins), "add-ons extensions"),
         (S::About, tr!(ReportABug), "problem issue help feedback"),
-        (S::About, tr!(SupportVelo), "donate sponsor thanks funding"),
+        (
+            S::About,
+            tr!(SupportVelo),
+            "donate sponsor thanks funding buy me a coffee upi",
+        ),
         (
             S::About,
             tr!(ContributorsTitle),
