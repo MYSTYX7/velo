@@ -10375,7 +10375,7 @@ dependencies = [
 
 [[package]]
 name = "velo-audio"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -10403,7 +10403,7 @@ dependencies = [
 
 [[package]]
 name = "velo-chat-store"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "buffa",
  "chrono",
@@ -10430,7 +10430,7 @@ dependencies = [
 
 [[package]]
 name = "velo-cli"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -10442,7 +10442,7 @@ dependencies = [
 
 [[package]]
 name = "velo-core"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -10458,7 +10458,7 @@ dependencies = [
 
 [[package]]
 name = "velo-daemon"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -10510,7 +10510,7 @@ dependencies = [
 
 [[package]]
 name = "velo-gui"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -10573,7 +10573,7 @@ dependencies = [
 
 [[package]]
 name = "velo-ipc"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "futures-channel",
  "futures-lite",
@@ -10595,7 +10595,7 @@ dependencies = [
 
 [[package]]
 name = "velo-logging"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "env_logger",
  "log",
@@ -10606,7 +10606,7 @@ dependencies = [
 
 [[package]]
 name = "velo-platform"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "futures-channel",
  "futures-lite",
@@ -10623,21 +10623,21 @@ dependencies = [
 
 [[package]]
 name = "velo-plugin"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "velo-plugin-abi",
 ]
 
 [[package]]
 name = "velo-plugin-abi"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "velo-plugin-abi",
 ]
 
 [[package]]
 name = "velo-plugin-host"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -10658,7 +10658,7 @@ dependencies = [
 
 [[package]]
 name = "velo-session"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -10697,7 +10697,7 @@ dependencies = [
 
 [[package]]
 name = "velo-setup"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "embed-resource",
  "flate2",
@@ -10714,7 +10714,7 @@ dependencies = [
 
 [[package]]
 name = "velo-speech"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "async-channel",
  "log",
@@ -10730,7 +10730,7 @@ dependencies = [
 
 [[package]]
 name = "velo-video"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -10755,7 +10755,7 @@ dependencies = [
 
 [[package]]
 name = "velo-wire"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "serde",
  "serde_json",

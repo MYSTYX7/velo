@@ -3,6 +3,12 @@
 Every release, newest first. The full notes, with downloads, are on the
 [releases page](https://github.com/Ruchin-Audichya/velo/releases).
 
+## [1.8.2](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.8.2) · 30 December 2026 UTC
+
+- It snows in Velo from 5 December to 5 January. Snow falls behind your messages for twenty seconds when you open Velo, and settles on the message box. On Windows it falls on the taskbar too, and you can click straight through it. Click the snowflake at the top for more, or switch it off in Settings → Appearance. It stays away during calls, in full screen apps, in battery saver and with reduced motion.
+- One item that could not be saved no longer stops everything after it. It could leave Velo unable to send any message, with "writer queue full". Velo now gives up that one item, keeps the rest and carries on. (#143)
+- While a large sync is running, your own messages have room of their own and still go out. (#143)
+
 ## [1.8.1](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.8.1) · 29 December 2026 UTC
 
 - New features that few real accounts have tried are in Settings → Velo Labs, under "New in 1.8.1". They are off until you turn on Labs and the feature:
