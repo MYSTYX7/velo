@@ -29,6 +29,12 @@
         "description": "Indian bank account. Please email me for details."
       },
       {
+        "guid": "buy-me-a-coffee",
+        "type": "payment-provider",
+        "address": "https://buymeacoffee.com/ruchinaudik",
+        "description": "Card, once or monthly, for people who want to support Velo in small amounts."
+      },
+      {
         "guid": "just-a-thanks",
         "type": "payment-provider",
         "address": "https://justathanks.com/roozinoddy",
