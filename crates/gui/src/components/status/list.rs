@@ -17,9 +17,9 @@ use gpui_component::{VirtualListScrollHandle, v_virtual_list};
 use std::{cell::RefCell, rc::Rc};
 
 use crate::app::WhatsAppApp;
+use crate::components::EmptyState;
 use crate::components::parts;
 use crate::components::status::status_ring;
-use crate::components::{EmptyState, ProductIcon};
 use crate::responsive::ResponsiveLayout;
 use crate::theme::{Metrics, material};
 use crate::utils::format_status_time;
@@ -409,7 +409,7 @@ fn render_recent(
                 .justify_center()
                 .child(
                     EmptyState::new(crate::tr!(NoStatusUpdates))
-                        .icon(ProductIcon::CircleDashed)
+                        .artwork(crate::components::Artwork::Status)
                         .description(crate::tr!(UpdatesFromYourContactsShowUpHereFor24Hours)),
                 )
                 .into_any_element(),

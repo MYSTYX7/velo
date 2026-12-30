@@ -21,7 +21,7 @@ use gpui_component::{Disableable as _, Icon, IconName, Sizable as _};
 use crate::app::WhatsAppApp;
 use crate::components::media_viewer::CAPTION_LINES;
 use crate::components::parts;
-use crate::components::{Avatar, EmptyState, ProductIcon};
+use crate::components::{Avatar, EmptyState};
 use crate::responsive::ResponsiveLayout;
 use crate::theme::{Metrics, material};
 use crate::utils::format_status_time;
@@ -81,7 +81,7 @@ pub fn render_status_view(
             .p(metrics.space_xxxl())
             .child(
                 EmptyState::new(crate::tr!(Status))
-                    .icon(ProductIcon::CircleDashed)
+                    .artwork(crate::components::Artwork::Status)
                     .description(crate::tr!(PickSomeoneOnTheLeftToSeeWhatTheyPosted)),
             );
     };

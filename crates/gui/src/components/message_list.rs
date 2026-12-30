@@ -158,7 +158,7 @@ pub fn render_message_list(
             .relative()
             .child({
                 let empty = EmptyState::new(crate::tr!(NoMessagesYet))
-                    .icon(ProductIcon::MessageSquare)
+                    .artwork(super::Artwork::Talk)
                     .description(crate::tr!(SaySomethingToStartThisConversation));
                 if liquid_glass::active(cx) {
                     liquid_glass::glass_panel(

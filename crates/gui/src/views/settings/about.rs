@@ -4,7 +4,7 @@
 use crate::theme::liquid_glass::LiquidSurface as _;
 use gpui::{
     AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement,
-    Styled, div,
+    Styled, div, prelude::FluentBuilder as _,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -96,6 +96,7 @@ fn way(
                                 .w_full()
                                 .whitespace_normal()
                                 .text_left()
+                                .when(gpui::right_to_left(), |hint| hint.text_right())
                                 .text_size(metrics.text_small())
                                 .text_color(muted)
                                 .child(hint)
@@ -124,7 +125,7 @@ pub fn support(metrics: Metrics, cx: &App) -> impl IntoElement + use<> {
             .p(metrics.space_xl())
             .rounded(metrics.radius_lg())
             .glass_card(cx.theme().secondary, cx)
-            .child(tile(Icon::from(ProductIcon::Heart), tint, metrics))
+            .child(crate::components::Artwork::Support.render(metrics.scaled(64.), tint))
             .child(
                 div()
                     .flex_1()

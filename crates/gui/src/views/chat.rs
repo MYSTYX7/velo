@@ -915,8 +915,7 @@ fn render_chat_area(
                         })
                         .child(
                             EmptyState::new(crate::tr!(PickAConversation))
-                                .icon(ProductIcon::VeloMark)
-                                .brand()
+                                .artwork(crate::components::Artwork::Engine)
                                 .description(crate::tr!(
                                     ChooseAChatOnTheLeftOrSearchForOneByNameOrMessage
                                 ))

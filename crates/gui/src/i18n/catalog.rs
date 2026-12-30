@@ -242,11 +242,12 @@ catalog! {
     QuickDocument => ("Attach a document", "Anexar documento");
     QuickPalette => ("Command palette", "Paleta de comandos");
     NewsTitle => ("What’s new in Velo", "Novidades do Velo");
-    NewsDocument => ("Calls keep their sound on a weak connection, and say so when it breaks up.", "As chamadas mantêm o som em conexões fracas e avisam quando ele falha.");
-    NewsSave => ("Video calls show a bigger picture and a mirror of you. Click your picture to swap the two.", "As chamadas de vídeo mostram uma imagem maior e você como em um espelho. Clique na sua imagem para trocar as duas.");
-    NewsGroup => ("Answer a group’s message in private, from the message’s menu.", "Responda em particular a uma mensagem do grupo, pelo menu da mensagem.");
-    NewsTheme => ("Forward by picking pictures of your chats, with an optional note.", "Encaminhe escolhendo as fotos das conversas, com um recado se quiser.");
-    NewsChat => ("New messages can wait as cards while you are in another chat. Turn it on in Settings, Velo Labs.", "Novas mensagens podem esperar em cartões enquanto você está em outra conversa. Ative nas Configurações, em Velo Labs.");
+    NewsSettings => ("Settings are now a place of their own, with a search that finds every switch.", "As configurações ganharam um espaço próprio, com uma busca que encontra cada opção.");
+    NewsMenu => ("A new message menu: react, reply, forward and pin from one tidy card.", "Um novo menu de mensagens: reaja, responda, encaminhe e fixe em um só cartão.");
+    NewsStickers => ("Find emoji, GIFs and stickers by mood, and make stickers from your own pictures.", "Encontre emojis, GIFs e figurinhas pelo humor e crie figurinhas com as suas fotos.");
+    NewsVoice => ("Read a voice message as text. It is written out on this computer, never sent away.", "Leia uma mensagem de voz como texto. Ela é transcrita neste computador e nunca sai dele.");
+    NewsCalls => ("Calls keep their sound on a weak connection, and video calls show a bigger picture.", "As chamadas mantêm o som em conexões fracas, e as de vídeo mostram uma imagem maior.");
+    NewsLanguages => ("Velo speaks ten languages, follows your computer’s, and reads from the right in Arabic.", "O Velo fala dez idiomas, segue o do seu computador e é lido da direita para a esquerda em árabe.");
     NewsContinue => ("Continue", "Continuar");
     KeepInVelo => ("Download to Velo", "Baixar no Velo");
     SaveToDownloads => ("Download", "Baixar");

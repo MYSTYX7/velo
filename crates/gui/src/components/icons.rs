@@ -308,6 +308,10 @@ mod tests {
     fn every_embedded_asset_is_reachable_from_the_enum() {
         let known: Vec<&str> = ProductIcon::ALL.iter().map(|i| i.path()).collect();
         for path in CustomIcons::iter() {
+            // The drawings are named, and checked, in artwork.rs.
+            if path.starts_with("icons/art/") {
+                continue;
+            }
             assert!(
                 known.contains(&path.as_ref()),
                 "{path} is embedded but no ProductIcon names it"

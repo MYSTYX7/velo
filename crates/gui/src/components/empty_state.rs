@@ -16,7 +16,7 @@ use gpui_component::ActiveTheme as _;
 use gpui_component::Icon;
 use gpui_component::button::Button;
 
-use crate::components::parts;
+use crate::components::{Artwork, parts};
 use crate::theme::ActiveProductTheme as _;
 
 type OnAction = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -32,14 +32,12 @@ pub struct EmptyState {
     title: SharedString,
     description: Option<SharedString>,
     icon: Option<Icon>,
+    artwork: Option<Artwork>,
     action: Option<(SharedString, OnAction)>,
     shortcuts: Vec<Shortcut>,
     /// Tightened for a sidebar or a small pane, where the full breathing room
     /// would push the text out of view.
     compact: bool,
-    /// Tint the icon in the brand colour and let it rise in: for the one
-    /// screen that is Velo's front page rather than a gap in a list.
-    brand: bool,
 }
 
 impl EmptyState {
@@ -48,16 +46,16 @@ impl EmptyState {
             title: title.into(),
             description: None,
             icon: None,
+            artwork: None,
             action: None,
             shortcuts: Vec::new(),
             compact: false,
-            brand: false,
         }
     }
 
-    /// See [`EmptyState::brand`](Self).
-    pub fn brand(mut self) -> Self {
-        self.brand = true;
+    /// One of Velo's drawings in place of an icon, for a whole pane.
+    pub fn artwork(mut self, artwork: Artwork) -> Self {
+        self.artwork = Some(artwork);
         self
     }
 
@@ -120,34 +118,25 @@ impl RenderOnce for EmptyState {
             } else {
                 metrics.space_xl()
             })
+            .children(self.artwork.map(|artwork| {
+                crate::motion::rise_in(
+                    div().child(artwork.render(icon_frame * 1.5, cx.theme().primary)),
+                    "empty-state-mark",
+                    metrics.space_lg(),
+                )
+            }))
             .children(self.icon.map(|icon| {
                 // The glyph is a fraction of its frame rather than a token of
                 // its own, because the frame here is the one thing that is
                 // not fixed: a compact empty state wears the header's avatar
                 // size and a full one the call card's.
-                if self.brand {
-                    crate::motion::rise_in(
-                        parts::hero_icon(
-                            icon,
-                            icon_frame * 1.25,
-                            icon_frame * 0.62,
-                            cx.theme().primary,
-                            cx,
-                        ),
-                        "empty-state-mark",
-                        metrics.space_lg(),
-                    )
-                    .into_any_element()
-                } else {
-                    parts::hero_icon(
-                        icon,
-                        icon_frame,
-                        icon_frame * 0.42,
-                        cx.theme().muted_foreground,
-                        cx,
-                    )
-                    .into_any_element()
-                }
+                parts::hero_icon(
+                    icon,
+                    icon_frame,
+                    icon_frame * 0.42,
+                    cx.theme().muted_foreground,
+                    cx,
+                )
             }))
             .child(
                 div()

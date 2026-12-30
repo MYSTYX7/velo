@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 150" fill="none" stroke="black" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M70 112C44 96 40 66 62 58C72 54 82 60 86 68" stroke-width="2" stroke-opacity=".35"/>
+  <path d="M170 112C196 96 200 66 178 58C168 54 158 60 154 68" stroke-width="2" stroke-opacity=".35"/>
+  <path d="M120 116C92 98 78 82 78 64C78 50 88 41 100 41C109 41 116 46 120 54C124 46 131 41 140 41C152 41 162 50 162 64C162 82 148 98 120 116Z" fill="black" fill-opacity=".14" stroke-width="2.4"/>
+  <path d="M94 74H107L113 62L124 88L131 74H146" stroke-width="4"/>
+</svg>

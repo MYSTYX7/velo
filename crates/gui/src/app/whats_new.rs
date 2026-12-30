@@ -112,13 +112,14 @@ impl WhatsAppApp {
 }
 
 /// What this release brought, each beside its picture.
-pub(crate) fn items() -> [(ProductIcon, &'static str); 5] {
+pub(crate) fn items() -> [(ProductIcon, &'static str); 6] {
     [
-        (ProductIcon::Phone, crate::tr!(NewsDocument)),
-        (ProductIcon::Video, crate::tr!(NewsSave)),
-        (ProductIcon::Reply, crate::tr!(NewsGroup)),
-        (ProductIcon::Forward, crate::tr!(NewsTheme)),
-        (ProductIcon::MessageSquare, crate::tr!(NewsChat)),
+        (ProductIcon::Sliders, crate::tr!(NewsSettings)),
+        (ProductIcon::Messages, crate::tr!(NewsMenu)),
+        (ProductIcon::Sticker, crate::tr!(NewsStickers)),
+        (ProductIcon::VoiceTyping, crate::tr!(NewsVoice)),
+        (ProductIcon::Video, crate::tr!(NewsCalls)),
+        (ProductIcon::Globe, crate::tr!(NewsLanguages)),
     ]
 }
 
@@ -155,20 +156,7 @@ pub(super) fn render(
                 .items_center()
                 .gap(m.space_sm())
                 .relative()
-                .child(
-                    div()
-                        .size(m.scaled(62.))
-                        .rounded_full()
-                        .bg(t.primary.opacity(0.13))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            Icon::from(ProductIcon::VeloMark)
-                                .size(m.scaled(42.))
-                                .text_color(t.primary),
-                        ),
-                )
+                .child(crate::components::Artwork::Engine.render(m.scaled(112.), t.primary))
                 .child(
                     div().absolute().top_0().right_0().child(
                         parts::icon_button(

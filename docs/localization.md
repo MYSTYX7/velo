@@ -34,21 +34,26 @@ your language wants them. If a sentence sounds odd translated word by word,
 write what a person would say. To improve a language that is already here, edit
 its file and send the change: a single better sentence is welcome.
 
-Languages written from right to left can be translated too, but the window
-itself is not mirrored yet.
+Languages written from right to left are laid out from the right: Arabic,
+Hebrew, Persian and Urdu are named in `Language::right_to_left`. Rows, margins
+and icons that point sideways turn by themselves. A waveform, a video's bar and
+a photo being cropped stay as they are, through `gpui::left_to_right`. To look at
+such a window in another language, run the visual review with
+`VELO_REVIEW_RIGHT_TO_LEFT=1`.
 
 ## How it works
 
-English is the default, independently of the operating system or browser language.
-Settings → Appearance → Language lists every language. The choice applies
+Until somebody chooses, Velo speaks the computer's language when it has it, and
+English when it does not. People who used an older Velo keep the language they had.
+Settings → Language & accessibility lists every language. The choice applies
 immediately. Save persists it, Revert restores the language that was active when
 Settings opened, and Reload reads the saved choice again.
 
 The existing `theme.json` preferences document stores the language's code, such
-as `"language": "en"`. Desktop uses the configuration directory already shown in
-Settings. Web uses the existing `velo.theme` localStorage document. No second
-file, storage key, daemon request or migration is needed. Old documents and
-unsupported language tags use English. Portuguese regional tags also resolve to
+as `"language": "en"`, or `"auto"` to follow the computer. Desktop uses the
+configuration directory already shown in Settings. Web uses the existing `velo.theme` localStorage document. No second
+file, storage key, daemon request or migration is needed. Old documents
+follow the computer, and unsupported language tags use English. Portuguese regional tags also resolve to
 Portuguese. Storage failures use the existing visible Save error reporting.
 
 ## Translation code
