@@ -20,14 +20,14 @@
 <p align="center">
   <a href="#install"><b>Download</b></a> ·
   <a href="#what-you-can-do">Features</a> ·
-  <a href="#new-in-181">New in 1.8.1</a> ·
+  <a href="#new-in-20">New in 2.0</a> ·
   <a href="#privacy-and-limitations">Privacy</a> ·
   <a href="#build-from-source">Build</a> ·
   <a href="#community">Contribute</a> ·
   <a href="https://discord.gg/BaYD2g4WCP">Discord</a>
 </p>
 
-![A chat in Velo with a photo waiting at the message box, ready to crop, turn and caption](assets/readme/velo-181-photo.png)
+![A chat in Velo with the new message menu open over a message](assets/readme/velo-20-menu.png)
 
 > **Velo is an unofficial linked device.** WhatsApp and Meta do not endorse it, and using a third-party client can put your account at risk. [Read this first](#privacy-and-limitations).
 
@@ -38,46 +38,54 @@
 | <img src="assets/readme/chat.svg" width="26" alt=""> **Chat** | Reply with a double-click, react with any emoji, mention people, edit, pin and star. Forward several messages to up to five chats. |
 | <img src="assets/readme/search.svg" width="26" alt=""> **Find** | Press Ctrl+K to search chats and messages. The index is on your computer. |
 | <img src="assets/readme/photo.svg" width="26" alt=""> **Share** | Crop, turn and caption pictures before they go. Files show their first page, photos sent together become an album, and videos open large. |
-| <img src="assets/readme/mic.svg" width="26" alt=""> **Speak** | Record voice notes, or dictate and edit the text before you send it. Speech is turned into text on your computer. [How it works](docs/voice-typing.md) |
+| <img src="assets/readme/mic.svg" width="26" alt=""> **Speak** | Record voice notes, read the ones you get as text, or dictate your own. Speech is turned into text on your computer. [How it works](docs/voice-typing.md) |
 | <img src="assets/readme/call.svg" width="26" alt=""> **Call** | Voice and video calls, in beta. |
 | <img src="assets/readme/poll.svg" width="26" alt=""> **Plan** | Create polls and vote, set reminders, and schedule messages while Velo is running. |
-| <img src="assets/readme/theme.svg" width="26" alt=""> **Make it yours** | 29 themes, doodle wallpapers, text size and reduced motion. In English, हिन्दी and Português. |
+| <img src="assets/readme/theme.svg" width="26" alt=""> **Make it yours** | 29 themes, doodle wallpapers, four chimes, text size and reduced motion. In ten languages, with Arabic read from the right. |
 | <img src="assets/readme/labs.svg" width="26" alt=""> **Experiment** | Velo Labs holds features that are off until you want them, such as Ghost mode, hidden chats and quiet hours. |
 
 [See what works on each platform](docs/capabilities.md) · [Everything added since 1.2](docs/features.md)
 
-## New in 1.8.1
+## New in 2.0
+
+**Velo 2.0 is the Engine Update: faster underneath, more refined everywhere.**
 
 | | |
 | :---: | :---: |
-| ![Files in a chat, one showing its first page](assets/readme/velo-181-files.png) | ![Replies to a community announcement in their own panel](assets/readme/velo-181-replies.png) |
-| **Files look like files.** The first page, side by side. | **Replies stay with their announcement.** One click opens them. |
-| ![Group chat with reactions and the two small icons beside a message](assets/readme/velo-181-group.png) | ![Velo Labs settings with the New in 1.8.1 switches turned on](assets/readme/velo-181-labs.png) |
-| **React or reply in one move.** Two small icons wait beside each message. | **Try the newest features first.** Turn them on in Velo Labs. |
+| ![Settings with a list of pages, a search field and the theme gallery](assets/readme/velo-20-settings.png) | ![Two voice messages with their words written out below](assets/readme/velo-20-voice.png) |
+| **Settings you can search.** Every switch has a place. | **Read a voice message.** Written out on your computer, never sent away. |
+| ![The emoji, sticker and GIF panel open beside a chat](assets/readme/velo-20-emoji.png) | ![Velo in Arabic, with the whole window laid out from the right](assets/readme/velo-20-arabic.png) |
+| **Emoji, GIFs and stickers together.** Search by mood, or make a sticker from your own picture. | **Your language.** Velo follows your computer, and Arabic reads from the right. |
 
-- Scrolling is smoother in long chats, and Velo opens where you left it.
-- One unreadable old message no longer stops the rest from being saved.
-- On Linux, notifications arrive with the window closed.
+- One item that cannot be saved no longer stops new messages from being saved and sent.
+- Calls keep their sound on a weak connection, and Velo says so when the sound has trouble.
+- Video calls show a bigger picture. Click your own to swap the two.
+- Updates can download by themselves. They install only when you say so.
 
-**In Velo Labs, off until you turn them on:** several accounts, sticker reactions, replies to announcements and to a status, blocking, earlier votes in polls, and Windows notifications you can answer. Few real accounts have used these yet, so please [tell us how they go](https://github.com/Ruchin-Audichya/velo/issues/new/choose).
+The seven new languages are drafts. The main screens are translated, rarer texts are still in English, and each one needs a native speaker. [Correct a sentence](docs/localization.md), no programming needed.
 
-[Release notes](https://github.com/Ruchin-Audichya/velo/releases/tag/v1.8.1) · [Full changelog](CHANGELOG.md)
+**In Velo Labs, off until you turn them on:** several accounts, sticker reactions, replies to announcements and to a status, blocking, earlier votes in polls, message cards inside Velo, and Windows notifications you can answer. Few real accounts have used these yet, so please [tell us how they go](https://github.com/Ruchin-Audichya/velo/issues/new/choose).
 
-<sub>The pictures show the real app with made-up chats. In the Labs picture the switches are turned on.</sub>
+[Full changelog](CHANGELOG.md)
+
+<sub>The pictures show the real app with made-up chats.</sub>
 
 ## Install
 
-Choose your **1.8.1** package and compare its SHA-256 with the [published checksums](https://github.com/Ruchin-Audichya/velo/releases/download/v1.8.1/SHA256SUMS.txt).
+Get Velo from the **[latest release](https://github.com/Ruchin-Audichya/velo/releases/latest)** and compare the file's SHA-256 with the `SHA256SUMS.txt` beside it.
 
-| Platform | Stable downloads |
+| Your computer | The file to take |
 | --- | --- |
-| Windows 10 and 11 · x64 | [Setup](https://github.com/Ruchin-Audichya/velo/releases/download/v1.8.1/Velo-Setup-1.8.1-x64.exe) · [Portable ZIP](https://github.com/Ruchin-Audichya/velo/releases/download/v1.8.1/Velo-1.8.1-x64-portable.zip) |
-| Linux · x86-64 | [Ubuntu / Debian](https://github.com/Ruchin-Audichya/velo/releases/download/v1.8.1/velo_1.8.1_amd64.deb) · [Fedora](https://github.com/Ruchin-Audichya/velo/releases/download/v1.8.1/velo-1.8.1-1.x86_64.rpm) · [Arch](https://github.com/Ruchin-Audichya/velo/releases/download/v1.8.1/velo-1.8.1-1-x86_64.pkg.tar.zst) · [Portable tarball](https://github.com/Ruchin-Audichya/velo/releases/download/v1.8.1/velo-1.8.1-linux-x86_64.tar.gz) |
-| macOS 12+ · Apple Silicon | [Disk image](https://github.com/Ruchin-Audichya/velo/releases/download/v1.8.1/Velo-1.8.1-macos-arm64.dmg) · [App ZIP](https://github.com/Ruchin-Audichya/velo/releases/download/v1.8.1/Velo-1.8.1-macos-arm64.zip) |
+| Windows 10 and 11 · x64 | `Velo-Setup-…-x64.exe`, or `Velo-…-x64-portable.zip` to run it without installing |
+| Ubuntu 22.04 / 24.04, Debian 12 · x86-64 | `velo_…_amd64.deb` |
+| Fedora · x86-64 | `velo-….x86_64.rpm` |
+| Arch Linux · x86-64 | `velo-…-x86_64.pkg.tar.zst` |
+| Any other Linux · x86-64 | `velo-…-linux-x86_64.tar.gz` |
+| macOS 12 and later · Apple Silicon | `Velo-…-macos-arm64.dmg` |
 
 **First launch.** Install or extract the package and open Velo. On your phone, open WhatsApp → Linked devices → Link a device. Scan the QR code on your own computer and allow time for history to sync.
 
-**Upgrading.** Supported Windows and Linux installations check GitHub for updates. Select **Update** or check manually in Settings → Advanced. On Mac, replace Velo.app in Applications. For portable builds, quit Velo from the tray and replace the whole package together. The window and background service must match.
+**Upgrading.** Supported Windows and Linux installations check GitHub for updates. Select **Update** or check yourself in Settings → Updates. On Mac, replace Velo.app in Applications. For portable builds, quit Velo from the tray and replace the whole package together. The window and background service must match.
 
 Windows downloads are unsigned. Mac builds are signed ad hoc and lack notarization. Follow your device’s software policy. [Troubleshooting and permissions](docs/desktop-support.md)
 
@@ -86,13 +94,13 @@ Windows downloads are unsigned. Mac builds are signed ad hoc and lack notarizati
 
 ```bash
 # Ubuntu 22.04 / 24.04 or Debian 12, from the download directory
-sudo apt install ./velo_1.8.1_amd64.deb
+sudo apt install ./velo_*_amd64.deb
 
 # Fedora
-sudo dnf install ./velo-1.8.1-1.x86_64.rpm
+sudo dnf install ./velo-*.x86_64.rpm
 
 # Arch Linux
-sudo pacman -U ./velo-1.8.1-1-x86_64.pkg.tar.zst
+sudo pacman -U ./velo-*-x86_64.pkg.tar.zst
 ```
 
 For the tarball, extract the archive and run `./velo` from its directory. Run `./install-desktop.sh` to add a desktop entry.
@@ -114,7 +122,7 @@ To uninstall, use Windows Settings → Apps, move Velo.app to the Trash, or remo
 | Toggle the sidebar | Ctrl+B |
 | Reply to a message | Double-click beside it |
 
-Would you use Velo in your own language? [Add a translation](docs/localization.md).
+All of them are in Settings → Keyboard shortcuts.
 
 ## Performance
 
@@ -126,7 +134,7 @@ Would you use Velo in your own language? [Add a translation](docs/localization.m
 | Velo 1.8.1, in the background after an hour and a half | **226 MB** |
 | Velo 1.8.0, window just opened | **168 MB** |
 
-Even after an hour and a half, that is under a third of WhatsApp Desktop. And I’m not done: making Velo lighter still is next.
+Even after an hour and a half, that is under a third of WhatsApp Desktop. These figures are for 1.8. Velo 2.0 has not been measured on that laptop yet.
 
 Median of ten samples each, 29 December 2026. Everyday use, not a controlled test, so yours will vary. Voice typing was not in use: its model loads while you speak and leaves memory when you stop. [How I measured it, the limits and more tests](docs/benchmarks.md)
 
@@ -134,12 +142,13 @@ Median of ten samples each, 29 December 2026. Everyday use, not a controlled tes
 
 - **Review before sending.** Check the selected chats before forwarding. Send only to people who expect your messages and respect requests to stop.
 - **Protect your device.** The background service stores your linked session and chat history on this computer. Review linked devices on your phone and unlink computers you no longer use.
-- **Choose how previews work.** When you type a link, Velo may contact that site to generate a preview. Turn this off in Settings → Privacy. For received links, larger preview pictures come from WhatsApp’s media servers.
-- **Voice typing runs locally.** The first use requires a model download. Update checks also contact GitHub.
+- **Choose how previews work.** When you type a link, Velo may contact that site to generate a preview. Turn this off in Settings → Privacy & security. For received links, larger preview pictures come from WhatsApp’s media servers.
+- **Speech stays local.** Voice typing and reading voice messages work on your computer. The first use asks before it downloads a model. Update checks contact GitHub.
+- **No tracking.** Velo sends no statistics. The problem report in Settings is off by default and stays on your computer until you share it yourself.
 
 ### Known limitations
 
-- Version 1.8.1 was tested with automated tests and made-up chats, not on a real WhatsApp account.
+- Version 2.0 was tested with automated tests and made-up chats, not on a real WhatsApp account.
 - New replies under a community announcement do not notify you yet. Replies that an older version left out may not come back.
 - You can watch and save a status, but not post one.
 - Linked-device history can be incomplete, including older poll votes. Check your phone before assuming a message has been lost.
@@ -159,7 +168,6 @@ Read the [platform prerequisites](docs/building.md) first. Native builds use Rus
 ```sh
 git clone https://github.com/Ruchin-Audichya/velo.git
 cd velo
-git switch --detach v1.8.1
 cargo build --release --locked --bin velo --bin velod --bin velo-cli
 ```
 
@@ -177,7 +185,7 @@ The chart groups current [GitHub stargazers](https://github.com/Ruchin-Audichya/
 
 ### Contributors
 
-Thanks to [@wachi35676](https://github.com/wachi35676) for much of 1.8 and 1.8.1: several accounts, file previews, smooth scrolling, poll results and the group chat details. [Yug Dabgar](https://github.com/yugdabgar21) brought multi-chat forwarding, update progress and Velo Wrapped. [Rupesh](https://github.com/ok-rupesh) made double-click replies and media controls part of everyday chat.
+Thanks to [@wachi35676](https://github.com/wachi35676) for much of 1.8 and 2.0: several accounts, file previews, smooth scrolling, poll results, private replies and calls that keep their sound. [Yug Dabgar](https://github.com/yugdabgar21) brought multi-chat forwarding, update progress and Velo Wrapped. [Rupesh](https://github.com/ok-rupesh) made double-click replies and media controls part of everyday chat. [@EggFine](https://github.com/EggFine) moved Velo to GPUI Kit 1.2.0, and [@MYSTYX7](https://github.com/MYSTYX7) found why some first syncs got stuck.
 
 <details>
 <summary>More contributions and project history</summary>
@@ -221,7 +229,7 @@ If Velo helps you stay in touch, you can sponsor the work behind it. Sponsorship
 
 ## Credits
 
-Velo grew from **[oxidezap/client](https://github.com/oxidezap/client)** by João Lucas de Oliveira Lopes and contributors, and stands on **[whatsapp-rust](https://github.com/oxidezap/whatsapp-rust)**, **[GPUI](https://github.com/zed-industries/zed)** and **[gpui-kit](https://github.com/longbridge/gpui-kit)**. Velo adds the redesign, the logo, the features above, the installers. Velo uses the [MIT license](LICENSE). Dependencies have their own [third-party notices](THIRD-PARTY-NOTICES.txt).
+Velo grew from **[oxidezap/client](https://github.com/oxidezap/client)** by João Lucas de Oliveira Lopes and contributors, and stands on **[whatsapp-rust](https://github.com/oxidezap/whatsapp-rust)**, **[GPUI](https://github.com/zed-industries/zed)** and **[gpui-kit](https://github.com/longbridge/gpui-kit)**. Velo adds the redesign, the logo, the features above and the installers. The window is drawn with [GPUI Fast](https://github.com/longbridge/gpui-fast). Velo uses the [MIT license](LICENSE). Dependencies have their own [third-party notices](THIRD-PARTY-NOTICES.txt).
 
 ---
 

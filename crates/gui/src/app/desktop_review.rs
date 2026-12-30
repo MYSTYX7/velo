@@ -2486,6 +2486,7 @@ fn synthetic_desktop() {
                                     None,
                                 );
                                 note.media_type = velo_core::MediaType::Audio;
+                                note.data = Arc::new(vec![0]);
                                 note.duration_secs = Some(9);
                                 note.waveform = Some(Arc::new(
                                     (0..64_u32).map(|n| (n * 37 % 90 + 8) as u8).collect(),
