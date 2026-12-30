@@ -9,6 +9,7 @@ use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, Icon, IconName, Selectable as _, Sizable as _};
 
+use super::panes::{setting_card, setting_row};
 use crate::app::quick_reactions::QuickReactionEditor;
 use crate::app::{SettingsState, WhatsAppApp};
 use crate::theme::config::{MAX_FONT_SIZE, MIN_FONT_SIZE};
@@ -48,6 +49,8 @@ pub fn render(
         .flex_col()
         .gap(metrics.space_xxl())
         .max_w(metrics.reading_width())
+        // First, for the month it is there: whoever minds it finds it at once.
+        .children(crate::winter::season().then(|| render_winter(entity.clone(), metrics, cx)))
         .child(render_language(settings, entity.clone(), metrics, cx))
         .child(render_presets(settings, entity.clone(), metrics, cx))
         .when(
@@ -84,6 +87,58 @@ pub fn render(
             cx,
         ))
         .child(render_theme_file(settings, entity, metrics, cx))
+}
+
+/// The snow's switches, while there is snow.
+fn render_winter(
+    entity: Entity<WhatsAppApp>,
+    metrics: Metrics,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let labs = crate::labs::current();
+    let choice = |id, title, hint, on: bool, set: fn(&mut crate::labs::Labs, bool)| {
+        let entity = entity.clone();
+        setting_row(
+            title,
+            Some(hint),
+            gpui_component::switch::Switch::new(id)
+                .checked(on)
+                .accessibility_label(title)
+                .cursor_pointer()
+                .on_click(move |on, _, cx| {
+                    let on = *on;
+                    entity.update(cx, |app, cx| {
+                        app.change_labs(move |labs| set(labs, on), cx);
+                        // Switched on, it shows at once what it does.
+                        crate::winter::hush();
+                        crate::winter::snow(cx);
+                    });
+                }),
+            metrics,
+            cx,
+        )
+    };
+    let mut rows = vec![choice(
+        "winter-snow",
+        crate::tr!(WinterSnow),
+        crate::tr!(WinterSnowHint),
+        !labs.no_snow,
+        |labs, on| labs.no_snow = !on,
+    )];
+    if cfg!(windows) && !labs.no_snow {
+        rows.push(choice(
+            "winter-taskbar",
+            crate::tr!(WinterTaskbar),
+            crate::tr!(WinterTaskbarHint),
+            !labs.no_taskbar_snow,
+            |labs, on| labs.no_taskbar_snow = !on,
+        ));
+    }
+    group(
+        label(crate::tr!(Winter), metrics, cx),
+        setting_card(rows, metrics, cx),
+        metrics,
+    )
 }
 
 /// The presets, each showing what it actually looks like.

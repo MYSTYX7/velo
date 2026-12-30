@@ -34,6 +34,7 @@ mod updates;
 mod utils;
 mod video;
 mod views;
+mod winter;
 
 use gpui::{
     App, AppContext, Bounds, Pixels, SharedString, Size, WindowBounds, WindowOptions, px, size,

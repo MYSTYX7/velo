@@ -10,13 +10,23 @@
 //!
 //! Not drawn on the web, where the browser owns the frame.
 
-use gpui::{App, IntoElement, ParentElement, Styled, div};
-use gpui_component::{ActiveTheme as _, Icon, TitleBar, h_flex};
+use gpui::{
+    App, Entity, InteractiveElement as _, IntoElement, ParentElement, Styled, div,
+    prelude::FluentBuilder as _,
+};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _, TitleBar, h_flex};
+
+use crate::app::WhatsAppApp;
 
 use crate::components::{ProductIcon, parts};
 use crate::theme::{ActiveProductTheme as _, material};
 
-pub fn render_window_bar(cx: &App) -> impl IntoElement + use<> {
+pub fn render_window_bar(
+    chats: bool,
+    app: Entity<WhatsAppApp>,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let metrics = cx.product().metrics;
     TitleBar::new()
         // The panels' colour, so the strip is part of them rather than a
@@ -43,6 +53,35 @@ pub fn render_window_bar(cx: &App) -> impl IntoElement + use<> {
                         .text_size(metrics.text_small())
                         .text_color(parts::subtle(cx))
                         .child("Velo"),
-                ),
+                )
+                .when(chats && crate::winter::on(), |bar| {
+                    bar.child(
+                        // The strip moves the window; this is not part of that.
+                        div().occlude().child(
+                            Button::new("let-it-snow")
+                                .ghost()
+                                .xsmall()
+                                .icon(
+                                    Icon::from(ProductIcon::Snowflake)
+                                        .text_color(parts::subtle(cx)),
+                                )
+                                .tooltip(crate::tr!(LetItSnow))
+                                .accessibility_label(crate::tr!(LetItSnow))
+                                .cursor_pointer()
+                                .on_click(move |_, _, cx| {
+                                    crate::winter::snow(cx);
+                                    app.update(cx, |_, cx| cx.notify());
+                                }),
+                        ),
+                    )
+                })
+                .when(crate::winter::new_year(), |bar| {
+                    bar.child(
+                        div()
+                            .text_size(metrics.text_small())
+                            .text_color(cx.theme().primary)
+                            .child(crate::tr!(HappyNewYear)),
+                    )
+                }),
         )
 }

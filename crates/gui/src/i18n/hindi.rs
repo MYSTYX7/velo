@@ -1,6 +1,13 @@
 // Hindi (हिन्दी). A string not listed here falls back to English, so a new
 // message never shows up blank: translate it here when there is time.
 hindi_catalog! {
+    Winter => "सर्दी";
+    WinterSnow => "बर्फ़ गिरने दें";
+    WinterSnowHint => "5 दिसंबर से 5 जनवरी तक। Velo खोलने पर और ऊपर बने बर्फ़ के फाहे पर क्लिक करने पर, आपके संदेशों के पीछे थोड़ी देर बर्फ़ गिरती है।";
+    WinterTaskbar => "टास्कबार पर भी बर्फ़";
+    WinterTaskbarHint => "आप इसके आर-पार क्लिक कर सकते हैं। फ़ुल स्क्रीन ऐप, कॉल और बैटरी सेवर में यह नहीं दिखती।";
+    LetItSnow => "बर्फ़ गिरने दें";
+    HappyNewYear => "नया साल मुबारक";
     Accounts => "खाते";
     AllAccounts => "सभी खाते";
     AddAccount => "खाता जोड़ें";

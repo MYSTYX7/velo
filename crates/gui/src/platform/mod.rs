@@ -56,6 +56,7 @@ pub mod prefs;
 pub mod reduced_motion;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod right_to_left;
+pub mod snow;
 pub mod startup;
 pub mod taskbar;
 pub mod window_identity;

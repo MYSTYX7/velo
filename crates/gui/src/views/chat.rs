@@ -901,7 +901,7 @@ fn render_chat_area(
             // is also the one that does not clip what it centres: an empty
             // state is short, but not shorter than a pane on a handheld.
             None => el.child(crate::motion::fade_in(
-                div().size_full().child(
+                div().relative().size_full().child(
                     super::centered_view("empty-conversation", metrics.space_xxxl())
                         .surface(if liquid_glass::active(cx) {
                             cx.theme().background.opacity(0.85)
@@ -926,7 +926,9 @@ fn render_chat_area(
                                 .shortcut("↑ ↓", crate::tr!(MoveBetweenChats)),
                         )
                         .child(render_start_actions(metrics)),
-                ),
+                )
+                .child(crate::winter::layer("snow-start", cx))
+                .child(crate::winter::drift("snow-drift", cx)),
                 "empty-conversation-in",
             )),
             Some(chat) => {
@@ -1030,6 +1032,7 @@ fn render_chat_area(
                         .flex_col()
                         .when_some(message_cache.as_ref(), |el, cache| {
                             el.child(render_chat_backdrop(cache.items.is_empty() && !awaiting, cx))
+                                .child(crate::winter::layer("snow-chat", cx))
                         })
                         .children(message_cache.map(|cache| {
                             // Keep row state scoped to this chat, but paint the cached
@@ -1177,7 +1180,13 @@ fn render_chat_area(
                                                     .mx(metrics.space_md())
                                                     .mb(metrics.space_sm())
                                                     .mt(-box_overlap)
+                                                    .relative()
                                                     .child(input)
+                                                    .child(crate::winter::cap(
+                                                        "snow-box",
+                                                        metrics.composer_radius(),
+                                                        cx,
+                                                    ))
                                                     .into_any_element()
                                             } else {
                                                 input.into_any_element()

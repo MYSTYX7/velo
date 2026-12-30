@@ -100,6 +100,12 @@ pub struct Labs {
     /// Privacy preference: never ask a site about a link being written.
     /// Not an experiment either. Off is the default, as in WhatsApp.
     pub no_link_previews: bool,
+    /// No snow from December to January. See [`crate::winter`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_snow: bool,
+    /// Snow in the window only, and none on the Windows taskbar.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_taskbar_snow: bool,
     /// Show what each message was sent from, beside its time.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub show_sender_device: bool,

@@ -91,11 +91,12 @@ pub enum ProductIcon {
     DeviceAndroid,
     DeviceApple,
     DeviceComputer,
+    Snowflake,
 }
 
 impl ProductIcon {
     /// Every icon, so a test can prove each one actually loads.
-    pub const ALL: [Self; 62] = [
+    pub const ALL: [Self; 63] = [
         Self::Phone,
         Self::PhoneOff,
         Self::Video,
@@ -158,6 +159,7 @@ impl ProductIcon {
         Self::DeviceAndroid,
         Self::DeviceApple,
         Self::DeviceComputer,
+        Self::Snowflake,
     ];
 
     /// Path inside the embedded asset bundle.
@@ -225,6 +227,7 @@ impl ProductIcon {
             Self::DeviceAndroid => "icons/device-android.svg",
             Self::DeviceApple => "icons/device-apple.svg",
             Self::DeviceComputer => "icons/device-computer.svg",
+            Self::Snowflake => "icons/snowflake.svg",
         }
     }
 }

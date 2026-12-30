@@ -3399,6 +3399,11 @@ impl WhatsAppApp {
             }
             if focused {
                 app.resume_visible_read(cx);
+                if let Some(at) = app.unfocused_at
+                    && !app.call_state(cx).stage().is_some()
+                {
+                    crate::winter::welcome_back(at.elapsed(), cx);
+                }
                 app.refresh_after_away();
             } else {
                 app.presence.forget_availability();
@@ -4937,6 +4942,9 @@ impl WhatsAppApp {
                     // message that followed.
                     let quoted = self.reply_to.take().map(QuotedMessage::from);
                     let preview = preview.as_deref().cloned();
+                    if crate::winter::asked_for(text) && !self.call_state(cx).stage().is_some() {
+                        crate::winter::snow(cx);
+                    }
                     self.send_quoted(text, quoted, mentions.clone(), display, preview, cx);
                 }
             }
@@ -6532,6 +6540,11 @@ impl Render for WhatsAppApp {
             self.app_state,
             AppState::Connected | AppState::Offline | AppState::OfflineLoggedOut { .. }
         );
+        if self.call_state(cx).stage().is_some() {
+            crate::winter::hush();
+        } else if connected {
+            crate::winter::greet(cx);
+        }
         if connected && self.pending_invite_link.is_some() && self.client.is_some() {
             self.open_queued_invite_link(window, cx);
         }
@@ -6770,7 +6783,11 @@ impl Render for WhatsAppApp {
                     )
                 });
         #[cfg(not(target_family = "wasm"))]
-        let window_bar = Some(crate::components::render_window_bar(cx));
+        let window_bar = Some(crate::components::render_window_bar(
+            connected,
+            cx.entity(),
+            cx,
+        ));
         #[cfg(target_family = "wasm")]
         let window_bar: Option<gpui::Empty> = None;
         // Keep a single cover crop in window coordinates. The cached body,

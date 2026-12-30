@@ -775,6 +775,8 @@ pub fn render(
                                             voice_speed: l.voice_speed,
                                             auto_download: l.auto_download,
                                             no_link_previews: l.no_link_previews,
+                                            no_snow: l.no_snow,
+                                            no_taskbar_snow: l.no_taskbar_snow,
                                             ..Labs::default()
                                         }
                                     },
