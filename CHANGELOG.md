@@ -3,7 +3,7 @@
 Every release, newest first. The full notes, with downloads, are on the
 [releases page](https://github.com/Ruchin-Audichya/velo/releases).
 
-## 2.0.0 · The Engine Update · not released yet
+## [2.0.0](https://github.com/Ruchin-Audichya/velo/releases/tag/v2.0.0) · The Engine Update · 1 January 2027
 
 Faster underneath. More refined everywhere. Velo goes from 1.8 to 2.0.
 
