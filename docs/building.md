@@ -50,7 +50,7 @@ cargo xtask help    # what there is to run; from the repository root
 # Running it: the window and the daemon, and the window looks for the daemon
 # beside itself. `--bin velo-cli` is the scriptable front end onto the same
 # daemon; see docs/cli.md.
-cargo build --release --bin Velo --bin velod && ./target/release/velo
+cargo build --release --bin velo --bin velod && ./target/release/velo
 
 # A plugin. Its own workspace, its own target, and the file's name is its id.
 # `examples/template` is the same command; `cargo test` in either directory
@@ -105,9 +105,9 @@ cargo run --bin velod -- --web
 WEB_PROFILE=debug cargo xtask web build
 
 # And the same again with its source *lines*, which is what a browser needs to
-# say `crates/gui/src/app.rs:412` rather than a function name. Three things
-# make that work and the task does all three: `[profile.web-dwarf]` keeps the
-# DWARF, the build skips wasm-opt — which moves the code the line table
+# name a line of `crates/gui/src/app/mod.rs` rather than a function. Three
+# things make that work and the task does all three: `[profile.web-dwarf]`
+# keeps the DWARF, the build skips wasm-opt — which moves the code the line table
 # describes, and rewrites the table only for the transformations it knows how
 # to follow — and `cargo xtask web map` projects `.debug_line` into a source
 # map beside the module, pointing the module at it with a `sourceMappingURL`
