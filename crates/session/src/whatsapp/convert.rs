@@ -234,7 +234,7 @@ fn store_status(status: velo_chat_store::MessageStatus) -> MessageStatus {
 /// and those are exact.
 pub(super) fn quote_context(quoted: &velo_core::QuotedMessage) -> wa::ContextInfo {
     use velo_core::QuotedKind;
-    use whatsapp_rust::buffa::MessageField;
+    use whatsapp_rust::waproto::protobuf::MessageField;
 
     let caption = (!quoted.preview.is_empty()).then(|| quoted.preview.clone());
     // The body's *kind*, not a sentence about it. Rebuilding every quote as
@@ -326,7 +326,7 @@ pub(super) fn account_event(client: &Arc<Client>) -> UiEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use whatsapp_rust::buffa::MessageField;
+    use whatsapp_rust::waproto::protobuf::MessageField;
 
     #[test]
     fn an_answer_to_a_status_says_where_the_original_is() {
@@ -716,7 +716,7 @@ mod tests {
 #[cfg(test)]
 mod business_tests {
     use super::*;
-    use whatsapp_rust::buffa::MessageField;
+    use whatsapp_rust::waproto::protobuf::MessageField;
     #[test]
     fn older_template_rows_without_denormalized_text_reload_from_the_proto() {
         let mut body = wa::message::interactive_message::Body::default();

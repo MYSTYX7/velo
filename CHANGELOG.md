@@ -44,6 +44,7 @@ Faster underneath. More refined everywhere. Velo goes straight from 1.8.1 to 2.0
 ### Underneath
 
 - Velo is built on GPUI Kit 1.2.0 and GPUI Fast 0.1.25. Thanks to @EggFine. (#135)
+- The WhatsApp library is now whatsapp-rust 0.9.0, by João Lucas de Oliveira Lopes and contributors. It brings fixes for reconnecting, syncing and sending. An existing message store opens with it, tested on one made by 1.8.1.
 - The list of third-party licences now covers the Linux and Mac packages too, not only Windows.
 - Update the window and the background service together. The IPC protocol is now version 71.
 

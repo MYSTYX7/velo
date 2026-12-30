@@ -30,11 +30,9 @@ use std::sync::Mutex;
 use log::warn;
 use velo_chat_store::ChatStore;
 use velo_core::fallback_chat_name;
-// The library's own error type, named through the library: `anyhow` is a
-// direct dependency of this crate on the browser target only.
-use whatsapp_rust::anyhow::Result;
 use whatsapp_rust::client::Client;
 use whatsapp_rust::lid_pn_cache::LidPnEntry;
+use whatsapp_rust::store::error::Result;
 use whatsapp_rust::wacore_binary::jid::{Jid, JidExt};
 
 use crate::exec::MaybeSend;
@@ -711,8 +709,8 @@ mod tests {
         ) -> impl Future<Output = Result<Option<LidPnEntry>>> + MaybeSend {
             self.reads.fetch_add(1, Ordering::Relaxed);
             let answer = if self.failing.load(Ordering::Relaxed) {
-                Err(whatsapp_rust::anyhow::Error::msg(
-                    "the mapping store is busy",
+                Err(whatsapp_rust::store::error::StoreError::Database(
+                    Box::from("the mapping store is busy"),
                 ))
             } else {
                 Ok(self.entry.clone())

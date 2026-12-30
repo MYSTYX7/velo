@@ -37,3 +37,11 @@ const DB_FILE: &str = "whatsapp.db";
 /// lookup code for one would be permanent dead weight.
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
 const DATA_DIR: &str = "velo";
+
+/// Velo used two of the library's migration versions. This has to be put right
+/// before the library opens the file. If it cannot be, opening says why.
+fn free_library_versions(database_path: &str) {
+    if let Err(error) = velo_chat_store::free_library_versions(database_path) {
+        log::warn!("could not look at the migration ledger: {error}");
+    }
+}

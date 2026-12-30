@@ -16,10 +16,10 @@ use std::sync::Arc;
 use velo_chat_store::{ChatEntry, StoreChange};
 use velo_core::{Chat, ChatMessage, MessageStatus, fallback_chat_name};
 use whatsapp_rust::PresencePolicy;
-use whatsapp_rust::buffa::MessageField;
 use whatsapp_rust::wacore::proto_helpers::MessageBuilderExt;
 use whatsapp_rust::wacore::types::events::{Event, ServerAck};
 use whatsapp_rust::wacore_binary::Jid;
+use whatsapp_rust::waproto::protobuf::MessageField;
 use whatsapp_rust::waproto::whatsapp as wa;
 
 /// The removal matcher stands or falls on computing the same index MAC the
@@ -719,7 +719,7 @@ async fn a_page_of_an_unread_chat_comes_back_unread() {
 /// book that names its sender.
 #[tokio::test]
 async fn a_hydrated_mention_names_the_contact_not_the_digits() {
-    use whatsapp_rust::waproto::buffa;
+    use whatsapp_rust::waproto;
     use whatsapp_rust::waproto::whatsapp::message;
 
     const MENTIONED: &str = "559900000002@s.whatsapp.net";
@@ -739,10 +739,10 @@ async fn a_hydrated_mention_names_the_contact_not_the_digits() {
     .await;
     let mention = {
         let mut constructed: wa::Message = Default::default();
-        constructed.extended_text_message = buffa::MessageField::some({
+        constructed.extended_text_message = waproto::protobuf::MessageField::some({
             let mut constructed: message::ExtendedTextMessage = Default::default();
             constructed.text = Some("oi @559900000002, vem".to_string());
-            constructed.context_info = buffa::MessageField::some({
+            constructed.context_info = waproto::protobuf::MessageField::some({
                 let mut constructed: wa::ContextInfo = Default::default();
                 constructed.mentioned_jid = vec![MENTIONED.to_string()];
                 constructed
@@ -862,17 +862,17 @@ async fn a_tag_covers_the_whole_name_live_and_reloaded() {
 /// them; it reads the way an unnamed bubble does.
 #[tokio::test]
 async fn a_mention_of_a_stranger_hides_the_internal_digits() {
-    use whatsapp_rust::waproto::buffa;
+    use whatsapp_rust::waproto;
     use whatsapp_rust::waproto::whatsapp::message;
 
     const STRANGER: &str = "111222333444556@lid";
     let (chat_store, client) = test_session("mention-stranger").await;
     let mention = {
         let mut constructed: wa::Message = Default::default();
-        constructed.extended_text_message = buffa::MessageField::some({
+        constructed.extended_text_message = waproto::protobuf::MessageField::some({
             let mut constructed: message::ExtendedTextMessage = Default::default();
             constructed.text = Some("oi @111222333444556".to_string());
-            constructed.context_info = buffa::MessageField::some({
+            constructed.context_info = waproto::protobuf::MessageField::some({
                 let mut constructed: wa::ContextInfo = Default::default();
                 constructed.mentioned_jid = vec![STRANGER.to_string()];
                 constructed
@@ -916,7 +916,7 @@ async fn a_mention_of_a_stranger_hides_the_internal_digits() {
 /// rewrite the body just got — on the hydrated page.
 #[tokio::test]
 async fn a_hydrated_quote_names_the_mentioned_contact() {
-    use whatsapp_rust::waproto::buffa;
+    use whatsapp_rust::waproto;
     use whatsapp_rust::waproto::whatsapp::message;
 
     const MENTIONED: &str = "559900000002@s.whatsapp.net";
@@ -936,19 +936,19 @@ async fn a_hydrated_quote_names_the_mentioned_contact() {
     .await;
     let reply = {
         let mut constructed: wa::Message = Default::default();
-        constructed.extended_text_message = buffa::MessageField::some({
+        constructed.extended_text_message = waproto::protobuf::MessageField::some({
             let mut constructed: message::ExtendedTextMessage = Default::default();
             constructed.text = Some("olha isso".to_string());
-            constructed.context_info = buffa::MessageField::some({
+            constructed.context_info = waproto::protobuf::MessageField::some({
                 let mut constructed: wa::ContextInfo = Default::default();
                 constructed.stanza_id = Some("MSG-ORIG".to_string());
                 constructed.participant = Some(MENTIONED.to_string());
-                constructed.quoted_message = buffa::MessageField::some({
+                constructed.quoted_message = waproto::protobuf::MessageField::some({
                     let mut constructed: wa::Message = Default::default();
-                    constructed.extended_text_message = buffa::MessageField::some({
+                    constructed.extended_text_message = waproto::protobuf::MessageField::some({
                         let mut constructed: message::ExtendedTextMessage = Default::default();
                         constructed.text = Some("oi @559900000002, vem".to_string());
-                        constructed.context_info = buffa::MessageField::some({
+                        constructed.context_info = waproto::protobuf::MessageField::some({
                             let mut constructed: wa::ContextInfo = Default::default();
                             constructed.mentioned_jid = vec![MENTIONED.to_string()];
                             constructed
@@ -1001,7 +1001,7 @@ async fn a_hydrated_quote_names_the_mentioned_contact() {
 /// before publishing, not only when reloaded.
 #[tokio::test]
 async fn a_live_quote_names_the_mentioned_contact() {
-    use whatsapp_rust::waproto::buffa;
+    use whatsapp_rust::waproto;
     use whatsapp_rust::waproto::whatsapp::message;
 
     const MENTIONED: &str = "559900000002@s.whatsapp.net";
@@ -1020,19 +1020,19 @@ async fn a_live_quote_names_the_mentioned_contact() {
     .await;
     let reply = {
         let mut constructed: wa::Message = Default::default();
-        constructed.extended_text_message = buffa::MessageField::some({
+        constructed.extended_text_message = waproto::protobuf::MessageField::some({
             let mut constructed: message::ExtendedTextMessage = Default::default();
             constructed.text = Some("olha isso".to_string());
-            constructed.context_info = buffa::MessageField::some({
+            constructed.context_info = waproto::protobuf::MessageField::some({
                 let mut constructed: wa::ContextInfo = Default::default();
                 constructed.stanza_id = Some("MSG-ORIG".to_string());
                 constructed.participant = Some(MENTIONED.to_string());
-                constructed.quoted_message = buffa::MessageField::some({
+                constructed.quoted_message = waproto::protobuf::MessageField::some({
                     let mut constructed: wa::Message = Default::default();
-                    constructed.extended_text_message = buffa::MessageField::some({
+                    constructed.extended_text_message = waproto::protobuf::MessageField::some({
                         let mut constructed: message::ExtendedTextMessage = Default::default();
                         constructed.text = Some("oi @559900000002, vem".to_string());
-                        constructed.context_info = buffa::MessageField::some({
+                        constructed.context_info = waproto::protobuf::MessageField::some({
                             let mut constructed: wa::ContextInfo = Default::default();
                             constructed.mentioned_jid = vec![MENTIONED.to_string()];
                             constructed
@@ -1088,17 +1088,17 @@ async fn a_live_quote_names_the_mentioned_contact() {
 /// same rather than falling back to digits the label just hid.
 #[tokio::test]
 async fn a_live_self_mention_uses_the_sender_push_name() {
-    use whatsapp_rust::waproto::buffa;
+    use whatsapp_rust::waproto;
     use whatsapp_rust::waproto::whatsapp::message;
 
     const SELF: &str = "559900000003@s.whatsapp.net";
     let (chat_store, client) = test_session("mention-self").await;
     let mention_self = {
         let mut constructed: wa::Message = Default::default();
-        constructed.extended_text_message = buffa::MessageField::some({
+        constructed.extended_text_message = waproto::protobuf::MessageField::some({
             let mut constructed: message::ExtendedTextMessage = Default::default();
             constructed.text = Some("oi @559900000003, sou eu".to_string());
-            constructed.context_info = buffa::MessageField::some({
+            constructed.context_info = waproto::protobuf::MessageField::some({
                 let mut constructed: wa::ContextInfo = Default::default();
                 constructed.mentioned_jid = vec![SELF.to_string()];
                 constructed
@@ -1272,7 +1272,7 @@ async fn live_message_carries_store_notification_decision() {
 /// produce a new alert, including when they contain a mention.
 #[tokio::test]
 async fn direct_group_mention_respects_mute_and_archive() {
-    use whatsapp_rust::waproto::buffa;
+    use whatsapp_rust::waproto;
     use whatsapp_rust::waproto::whatsapp::message;
 
     const OWN: &str = "559900000001@s.whatsapp.net";
@@ -1332,10 +1332,10 @@ async fn direct_group_mention_respects_mute_and_archive() {
 
     let mention = {
         let mut constructed: wa::Message = Default::default();
-        constructed.extended_text_message = buffa::MessageField::some({
+        constructed.extended_text_message = waproto::protobuf::MessageField::some({
             let mut constructed: message::ExtendedTextMessage = Default::default();
             constructed.text = Some("oi @559900000001".to_string());
-            constructed.context_info = buffa::MessageField::some({
+            constructed.context_info = waproto::protobuf::MessageField::some({
                 let mut constructed: wa::ContextInfo = Default::default();
                 constructed.mentioned_jid = vec![OWN.to_string()];
                 constructed
@@ -1673,21 +1673,21 @@ fn events_are_keyed_by_what_they_are_about() {
 /// up by exact string.
 #[tokio::test]
 async fn a_quoted_author_is_filed_where_their_bubbles_are() {
-    use whatsapp_rust::waproto::buffa;
+    use whatsapp_rust::waproto;
     use whatsapp_rust::waproto::whatsapp::message;
 
     let (chat_store, client) = test_session("quoted-author").await;
     let reply = {
         let mut constructed: wa::Message = Default::default();
-        constructed.extended_text_message = buffa::MessageField::some({
+        constructed.extended_text_message = waproto::protobuf::MessageField::some({
             let mut constructed: message::ExtendedTextMessage = Default::default();
             constructed.text = Some("e o áudio?".to_string());
-            constructed.context_info = buffa::MessageField::some({
+            constructed.context_info = waproto::protobuf::MessageField::some({
                 let mut constructed: wa::ContextInfo = Default::default();
                 constructed.stanza_id = Some("ORIGINAL".to_string());
                 // As a sending device spells itself.
                 constructed.participant = Some(TEST_PEER.replace('@', ":12@"));
-                constructed.quoted_message = buffa::MessageField::some({
+                constructed.quoted_message = waproto::protobuf::MessageField::some({
                     let mut constructed: wa::Message = Default::default();
                     constructed.conversation = Some("ping".to_string());
                     constructed
@@ -1721,7 +1721,7 @@ async fn a_quoted_author_is_filed_where_their_bubbles_are() {
 /// the address book, read fine.
 #[tokio::test]
 async fn a_quoted_author_is_named_from_the_book_their_bubbles_are() {
-    use whatsapp_rust::waproto::buffa;
+    use whatsapp_rust::waproto;
     use whatsapp_rust::waproto::whatsapp::message;
 
     let (chat_store, client) = test_session("quoted-author-name").await;
@@ -1747,15 +1747,15 @@ async fn a_quoted_author_is_named_from_the_book_their_bubbles_are() {
     // that group has.
     let reply = {
         let mut constructed: wa::Message = Default::default();
-        constructed.extended_text_message = buffa::MessageField::some({
+        constructed.extended_text_message = waproto::protobuf::MessageField::some({
             let mut constructed: message::ExtendedTextMessage = Default::default();
             constructed.text = Some("e o áudio?".to_string());
-            constructed.context_info = buffa::MessageField::some({
+            constructed.context_info = waproto::protobuf::MessageField::some({
                 let mut constructed: wa::ContextInfo = Default::default();
                 constructed.stanza_id = Some("MSG-ORIGINAL".to_string());
                 // As a sending device spells itself.
                 constructed.participant = Some(TEST_AUTHOR.replace('@', ":12@"));
-                constructed.quoted_message = buffa::MessageField::some({
+                constructed.quoted_message = waproto::protobuf::MessageField::some({
                     let mut constructed: wa::Message = Default::default();
                     constructed.conversation = Some("ping".to_string());
                     constructed
@@ -3741,7 +3741,7 @@ async fn offline_replays_keep_phone_read_flags_without_alerting() {
 
 #[tokio::test]
 async fn live_and_reloaded_shared_contacts_show_the_same_details() {
-    use whatsapp_rust::waproto::buffa::MessageField;
+    use whatsapp_rust::waproto::protobuf::MessageField;
     let (store, client) = test_session("shared-contact-details").await;
     let proto = {
         let mut constructed: wa::Message = Default::default();
@@ -4576,7 +4576,7 @@ fn a_sent_link_preview_is_the_one_every_client_reads() {
 /// and never as a message.
 #[tokio::test]
 async fn a_live_sticker_reaction_is_not_a_message() {
-    use whatsapp_rust::waproto::buffa::MessageField;
+    use whatsapp_rust::waproto::protobuf::MessageField;
 
     let (chat_store, client) = test_session("sticker-reaction").await;
     let mut sticker: wa::message::StickerMessage = Default::default();

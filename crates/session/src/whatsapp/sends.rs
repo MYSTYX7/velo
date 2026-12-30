@@ -61,13 +61,15 @@ impl WhatsAppClient {
                 }
                 {
                     let mut constructed: wa::Message = Default::default();
-                    constructed.extended_text_message = whatsapp_rust::buffa::MessageField::some({
-                        let mut constructed: wa::message::ExtendedTextMessage = Default::default();
-                        constructed.text = Some(text.clone());
-                        constructed.context_info =
-                            whatsapp_rust::buffa::MessageField::some(context);
-                        constructed
-                    });
+                    constructed.extended_text_message =
+                        whatsapp_rust::waproto::protobuf::MessageField::some({
+                            let mut constructed: wa::message::ExtendedTextMessage =
+                                Default::default();
+                            constructed.text = Some(text.clone());
+                            constructed.context_info =
+                                whatsapp_rust::waproto::protobuf::MessageField::some(context);
+                            constructed
+                        });
                     constructed
                 }
             } else {
@@ -128,12 +130,13 @@ impl WhatsAppClient {
             };
             let message = {
                 let mut constructed: wa::Message = Default::default();
-                constructed.contact_message = whatsapp_rust::buffa::MessageField::some({
-                    let mut card: wa::message::ContactMessage = Default::default();
-                    card.display_name = Some(name.to_string());
-                    card.vcard = Some(contact_vcard(name, &digits));
-                    card
-                });
+                constructed.contact_message =
+                    whatsapp_rust::waproto::protobuf::MessageField::some({
+                        let mut card: wa::message::ContactMessage = Default::default();
+                        card.display_name = Some(name.to_string());
+                        card.vcard = Some(contact_vcard(name, &digits));
+                        card
+                    });
                 constructed
             };
             let Some(live) = session.lock().await.clone() else {
@@ -344,7 +347,7 @@ impl WhatsAppClient {
             };
             let message = {
                 let mut constructed: wa::Message = Default::default();
-                constructed.audio_message = whatsapp_rust::buffa::MessageField::some({
+                constructed.audio_message = whatsapp_rust::waproto::protobuf::MessageField::some({
                     let mut constructed: wa::message::AudioMessage = Default::default();
                     constructed.url = Some(upload.url);
                     constructed.direct_path = Some(upload.direct_path);
@@ -418,17 +421,18 @@ impl WhatsAppClient {
             };
             let message = {
                 let mut constructed: wa::Message = Default::default();
-                constructed.sticker_message = whatsapp_rust::buffa::MessageField::some({
-                    let mut constructed: wa::message::StickerMessage = Default::default();
-                    constructed.url = Some(upload.url);
-                    constructed.direct_path = Some(upload.direct_path);
-                    constructed.media_key = Some(upload.media_key.to_vec());
-                    constructed.file_sha256 = Some(upload.file_sha256.to_vec());
-                    constructed.file_enc_sha256 = Some(upload.file_enc_sha256.to_vec());
-                    constructed.file_length = Some(upload.file_length);
-                    constructed.mimetype = Some("image/webp".to_string());
-                    constructed
-                });
+                constructed.sticker_message =
+                    whatsapp_rust::waproto::protobuf::MessageField::some({
+                        let mut constructed: wa::message::StickerMessage = Default::default();
+                        constructed.url = Some(upload.url);
+                        constructed.direct_path = Some(upload.direct_path);
+                        constructed.media_key = Some(upload.media_key.to_vec());
+                        constructed.file_sha256 = Some(upload.file_sha256.to_vec());
+                        constructed.file_enc_sha256 = Some(upload.file_enc_sha256.to_vec());
+                        constructed.file_length = Some(upload.file_length);
+                        constructed.mimetype = Some("image/webp".to_string());
+                        constructed
+                    });
                 constructed
             };
             let msg_id = client.generate_message_id();

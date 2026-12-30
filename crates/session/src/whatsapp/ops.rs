@@ -423,13 +423,14 @@ impl WhatsAppClient {
             };
             let message = {
                 let mut constructed: wa::Message = Default::default();
-                constructed.location_message = whatsapp_rust::buffa::MessageField::some({
-                    let mut constructed: wa::message::LocationMessage = Default::default();
-                    constructed.degrees_latitude = Some(latitude);
-                    constructed.degrees_longitude = Some(longitude);
-                    constructed.name = name;
-                    constructed
-                });
+                constructed.location_message =
+                    whatsapp_rust::waproto::protobuf::MessageField::some({
+                        let mut constructed: wa::message::LocationMessage = Default::default();
+                        constructed.degrees_latitude = Some(latitude);
+                        constructed.degrees_longitude = Some(longitude);
+                        constructed.name = name;
+                        constructed
+                    });
                 constructed
             };
             let client = &live.client;

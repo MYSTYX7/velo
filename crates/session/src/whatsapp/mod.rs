@@ -3066,13 +3066,14 @@ impl WhatsAppClient {
                         if mentions.everyone {
                             context.non_jid_mentions = Some(1);
                         }
-                        extended.context_info = whatsapp_rust::buffa::MessageField::some(context);
+                        extended.context_info =
+                            whatsapp_rust::waproto::protobuf::MessageField::some(context);
                     }
                     if let Some(preview) = preview {
                         convert::attach_link_preview(&mut extended, preview);
                     }
                     message.extended_text_message =
-                        whatsapp_rust::buffa::MessageField::some(extended);
+                        whatsapp_rust::waproto::protobuf::MessageField::some(extended);
                 } else {
                     message.conversation = Some(content.clone());
                 }
@@ -3298,18 +3299,21 @@ impl WhatsAppClient {
                 let message = match &quoted {
                     Some(quoted) => {
                         let mut constructed: wa::Message = Default::default();
-                        constructed.audio_message = whatsapp_rust::buffa::MessageField::some({
-                            let mut constructed: wa::message::AudioMessage = audio_message;
-                            constructed.context_info =
-                                whatsapp_rust::buffa::MessageField::some(quote_context(quoted));
-                            constructed
-                        });
+                        constructed.audio_message =
+                            whatsapp_rust::waproto::protobuf::MessageField::some({
+                                let mut constructed: wa::message::AudioMessage = audio_message;
+                                constructed.context_info =
+                                    whatsapp_rust::waproto::protobuf::MessageField::some(
+                                        quote_context(quoted),
+                                    );
+                                constructed
+                            });
                         constructed
                     }
                     None => {
                         let mut constructed: wa::Message = Default::default();
                         constructed.audio_message =
-                            whatsapp_rust::buffa::MessageField::some(audio_message);
+                            whatsapp_rust::waproto::protobuf::MessageField::some(audio_message);
                         constructed
                     }
                 };

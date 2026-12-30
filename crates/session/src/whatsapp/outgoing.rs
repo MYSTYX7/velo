@@ -38,9 +38,9 @@
 
 use log::{debug, info, warn};
 use velo_core::{OutgoingMedia, QuotedMessage};
-use whatsapp_rust::buffa::MessageField;
 use whatsapp_rust::upload::UploadResponse;
 use whatsapp_rust::wacore::download::MediaType as DownloadMediaType;
+use whatsapp_rust::waproto::protobuf::MessageField;
 use whatsapp_rust::waproto::whatsapp as wa;
 
 use super::convert::quote_context;

@@ -64,7 +64,6 @@ gpui_platform = { package = "gpui-fast-platform", version = "=0.1.25" }
 # deliberately avoids.
 anyhow = "1.0.104"
 async-trait = "0.1.92"
-buffa = { version = "0.9.2", default-features = false, features = ["json"] }
 # `wasmbind` reads the clock from the browser's `Date` instead of
 # `SystemTime`, which on `wasm32-unknown-unknown` is the std function that
 # panics with "time not implemented on this platform" — and `Utc::now()` is
@@ -443,8 +442,6 @@ opt-level = "z"
 # appstate or history sync — is bounded by the network and the store, not by
 # this.
 [profile.release.package.waproto]
-opt-level = "z"
-[profile.release.package.buffa]
 opt-level = "z"
 
 # The client above the wire format, for the same reason and one notch less

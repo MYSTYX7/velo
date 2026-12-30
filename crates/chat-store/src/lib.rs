@@ -39,6 +39,7 @@ mod error;
 mod file_index;
 #[cfg(feature = "search")]
 mod fts;
+mod ledger;
 mod lid;
 mod materialize;
 mod point_lookup;
@@ -54,6 +55,7 @@ pub use contacts_text::shared_contacts_text;
 pub use error::{ChatStoreError, Result, db_err};
 #[cfg(feature = "search")]
 pub use file_index::FileHit;
+pub use ledger::free_library_versions;
 pub use materialize::{
     is_control_only, message_kind, normalized_message, poll_creation_message,
     sticker_reaction_target, supported_poll_creation_message, thread_reply_parent,

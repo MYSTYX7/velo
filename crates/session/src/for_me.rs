@@ -110,7 +110,7 @@ pub(crate) async fn groups_waiting(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use whatsapp_rust::waproto::buffa;
+    use whatsapp_rust::waproto;
     use whatsapp_rust::waproto::whatsapp::message;
 
     const OWN_PN: &str = "559900000001@s.whatsapp.net";
@@ -134,9 +134,9 @@ mod tests {
     fn text(context: wa::ContextInfo) -> wa::Message {
         let mut body = message::ExtendedTextMessage::default();
         body.text = Some("hello @559900000001".to_string());
-        body.context_info = buffa::MessageField::some(context);
+        body.context_info = waproto::protobuf::MessageField::some(context);
         let mut message = wa::Message::default();
-        message.extended_text_message = buffa::MessageField::some(body);
+        message.extended_text_message = waproto::protobuf::MessageField::some(body);
         message
     }
 
@@ -198,15 +198,15 @@ mod tests {
     fn a_caption_and_a_disappearing_message_count_like_plain_text() {
         let mut image = message::ImageMessage::default();
         image.caption = Some("look @123456789".to_string());
-        image.context_info = buffa::MessageField::some(context(&[OWN_LID], None));
+        image.context_info = waproto::protobuf::MessageField::some(context(&[OWN_LID], None));
         let mut photo = wa::Message::default();
-        photo.image_message = buffa::MessageField::some(image);
+        photo.image_message = waproto::protobuf::MessageField::some(image);
         assert_eq!(for_me(&photo, &own()), Some(ForMe::Mention));
 
         let mut wrapper = message::FutureProofMessage::default();
-        wrapper.message = buffa::MessageField::some(text(context(&[], Some(OWN_PN))));
+        wrapper.message = waproto::protobuf::MessageField::some(text(context(&[], Some(OWN_PN))));
         let mut wrapped = wa::Message::default();
-        wrapped.ephemeral_message = buffa::MessageField::some(wrapper);
+        wrapped.ephemeral_message = waproto::protobuf::MessageField::some(wrapper);
         assert_eq!(for_me(&wrapped, &own()), Some(ForMe::Reply));
     }
 }
