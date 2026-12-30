@@ -636,6 +636,40 @@ fn mcp_serve_forwards_account_flag_over_environment() {
     );
 }
 
+#[cfg(unix)]
+#[allow(clippy::disallowed_methods)]
+fn accept_with_timeout(
+    listener: &std::os::unix::net::UnixListener,
+    timeout: std::time::Duration,
+) -> Result<std::os::unix::net::UnixStream, String> {
+    listener
+        .set_nonblocking(true)
+        .map_err(|err| format!("set listener nonblocking: {err}"))?;
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream
+                    .set_nonblocking(false)
+                    .map_err(|err| format!("set stream blocking: {err}"))?;
+                stream
+                    .set_read_timeout(Some(timeout))
+                    .map_err(|err| format!("set stream read timeout: {err}"))?;
+                return Ok(stream);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                if std::time::Instant::now() >= deadline {
+                    return Err(format!(
+                        "timed out after {timeout:?} waiting for child CLI to connect"
+                    ));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(err) => return Err(format!("accept failed: {err}")),
+        }
+    }
+}
+
 /// `mcp --serve` forwards `--read-only` and `--local-account` into the child
 /// CLI's daemon handshake.
 #[cfg(unix)]
@@ -653,7 +687,8 @@ fn mcp_serve_forwards_read_only_and_local_account_to_daemon() {
     let recorder = std::sync::Arc::clone(&seen_hello);
 
     let server = std::thread::spawn(move || {
-        let (stream, _) = listener.accept().expect("accept");
+        let stream =
+            accept_with_timeout(&listener, std::time::Duration::from_secs(5)).expect("accept");
         let mut reader = BufReader::new(stream.try_clone().expect("clone"));
         let mut writer = stream;
         let mut line = String::new();
@@ -688,8 +723,9 @@ fn mcp_serve_forwards_read_only_and_local_account_to_daemon() {
     ]);
     let reply = call_mcp_status(&mut command);
 
+    let server_res = server.join();
     let _ = std::fs::remove_dir_all(&dir);
-    server.join().expect("server thread");
+    server_res.expect("server thread");
 
     assert_eq!(reply["result"]["isError"], serde_json::json!(false));
     let hello = seen_hello
