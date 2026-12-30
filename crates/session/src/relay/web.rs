@@ -69,7 +69,8 @@ use whatsapp_rust::wacore::voip::rtp::{
     RTP_PAYLOAD_TYPE_H264, is_whatsapp_opus_rtp_payload, parse_whatsapp_media_frame_info,
 };
 use whatsapp_rust::wacore::voip::transport::{
-    RelayDisconnectReason, RelayTransport, RelayTransportEvent, RelayTransportFactory,
+    RelayDisconnectReason, RelayResult, RelayTransport, RelayTransportError, RelayTransportEvent,
+    RelayTransportFactory,
 };
 
 use super::synthetic_answer;
@@ -126,14 +127,21 @@ const OUTBOUND_HARD_CEILING: u32 = 8 * OUTBOUND_CEILING;
 /// The platform's answer to "how does media reach the relay".
 pub struct BrowserRelay;
 
+/// A failure here, as the library takes them.
+fn refused(error: anyhow::Error) -> RelayTransportError {
+    RelayTransportError::from_boxed(error.into())
+}
+
 #[async_trait(?Send)]
 impl whatsapp_rust::wacore::voip::RelayTransportProvider for BrowserRelay {
     async fn factory(
         &self,
         relay: &RelayEndpointParams,
-    ) -> Result<std::sync::Arc<dyn RelayTransportFactory>> {
+    ) -> RelayResult<std::sync::Arc<dyn RelayTransportFactory>> {
         if !has_peer_connection() {
-            bail!("this browser has no RTCPeerConnection, so it cannot carry a call's media");
+            return Err(refused(anyhow!(
+                "this browser has no RTCPeerConnection, so it cannot carry a call's media"
+            )));
         }
         Ok(std::sync::Arc::new(BrowserRelayFactory {
             params: relay.clone(),
@@ -166,18 +174,18 @@ struct BrowserRelayFactory {
 impl RelayTransportFactory for BrowserRelayFactory {
     async fn connect(
         &self,
-    ) -> Result<(
+    ) -> RelayResult<(
         std::sync::Arc<dyn RelayTransport>,
         async_channel::Receiver<RelayTransportEvent>,
     )> {
         let dial = connect_peer_connection(&self.params);
         match crate::exec::with_timeout(dial, CONNECT_TIMEOUT).await {
-            Some(result) => result,
-            None => Err(anyhow!(
+            Some(result) => result.map_err(refused),
+            None => Err(refused(anyhow!(
                 "relay connect timed out after {CONNECT_TIMEOUT:?} (DTLS/SCTP did not complete) \
                  for {}",
                 self.params.addr
-            )),
+            ))),
         }
     }
 }
@@ -749,7 +757,7 @@ impl BrowserRelayChannel {
 
 #[async_trait(?Send)]
 impl RelayTransport for BrowserRelayChannel {
-    async fn send(&self, data: Bytes) -> Result<()> {
+    async fn send(&self, data: Bytes) -> RelayResult<()> {
         // `send` copies into the channel's own buffer and returns: it is not
         // backpressure, and a channel configured
         // `maxRetransmits: 0` still queues locally when SCTP cannot get the
@@ -815,10 +823,10 @@ impl RelayTransport for BrowserRelayChannel {
                 _ => 4,
             };
             self.note_send(&data, buffered, SendOutcome::NotOpen(index));
-            return Err(anyhow!(
+            return Err(refused(anyhow!(
                 "the relay channel is not open ({:?}); this packet was not sent",
                 state
-            ));
+            )));
         }
         // Copied out of linear memory, not viewed into it — the same rule
         // `net/web.rs` states for the socket, and for the same reason. This
@@ -845,7 +853,7 @@ impl RelayTransport for BrowserRelayChannel {
                     describe(e),
                 );
             })
-            .map_err(|e| anyhow!("relay channel send failed: {}", describe(&e)))?;
+            .map_err(|e| refused(anyhow!("relay channel send failed: {}", describe(&e))))?;
         if matches!(classify_relay_packet(&data), RelayPacketKind::Rtp) {
             self.inbound.outbound_types.note(&data);
         }
