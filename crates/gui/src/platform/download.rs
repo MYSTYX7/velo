@@ -120,7 +120,7 @@ mod imp {
 
     /// Write into this week's folder of the download cache.
     pub(super) fn save(file_name: &str, data: &[u8]) -> Result<super::DownloadOutcome, String> {
-        let root = cache_root().ok_or("Velo's data folder could not be located.")?;
+        let root = cache_root().ok_or(crate::tr!(DataFolderMissing))?;
         let today = velo_core::clock::now_utc()
             .with_timezone(&chrono::Local)
             .date_naive();

@@ -7,7 +7,7 @@ use gpui::{AnyElement, SharedString};
 use gpui_component::ActiveTheme as _;
 use gpui_component::FocusTrapElement as _;
 use gpui_component::button::ButtonVariants as _;
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState};
 use velo_core::AccountId;
 
 mod window;
@@ -135,12 +135,7 @@ impl WhatsAppApp {
         {
             return;
         }
-        self.open_picker(
-            Purpose::NewChat,
-            "Search a name, or type a number with its country code",
-            window,
-            cx,
-        );
+        self.open_picker(Purpose::NewChat, crate::tr!(SearchNameOrNumber), window, cx);
         self.load_picker_contacts(cx);
     }
 
@@ -155,7 +150,12 @@ impl WhatsAppApp {
         let Some(to) = self.selected_chat.clone() else {
             return;
         };
-        self.open_picker(Purpose::ShareContact { to }, "Search a contact", window, cx);
+        self.open_picker(
+            Purpose::ShareContact { to },
+            crate::tr!(SearchContact),
+            window,
+            cx,
+        );
         self.load_picker_contacts(cx);
     }
 
@@ -167,9 +167,7 @@ impl WhatsAppApp {
             .filter(|user| !user.is_empty() && user.bytes().all(|b| b.is_ascii_digit()))
         else {
             self.notify_user(
-                format!(
-                    "{name}'s phone number isn't known to Velo, so their card can't be shared."
-                ),
+                crate::tr!(contact_number_unknown, name),
                 notices::Tone::Problem,
                 cx,
             );
@@ -179,7 +177,7 @@ impl WhatsAppApp {
             return;
         };
         client.send_contact(to, name.clone(), number.to_string());
-        self.notify_user(format!("Shared {name}'s contact."), notices::Tone::Info, cx);
+        self.notify_user(crate::tr!(contact_shared, name), notices::Tone::Info, cx);
         cx.notify();
     }
 
@@ -222,10 +220,9 @@ impl WhatsAppApp {
         };
         let typed = picker.input.read(cx).value().to_string();
         let prefill = phone_jid(&typed).map(|_| typed.trim().to_owned());
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(crate::tr!(Name)));
         let number = cx.new(|cx| {
-            let state = InputState::new(window, cx)
-                .placeholder("Phone number with country code, e.g. +91 98765 43210");
+            let state = InputState::new(window, cx).placeholder(crate::tr!(PhoneNumberExample));
             match prefill {
                 Some(value) => state.default_value(value),
                 None => state,
@@ -275,9 +272,9 @@ impl WhatsAppApp {
         let name = form.name.read(cx).value().trim().to_string();
         let number = form.number.read(cx).value().to_string();
         let error = if name.is_empty() {
-            Some("Enter a name.")
+            Some(crate::tr!(EnterName))
         } else if phone_jid(&number).is_none() {
-            Some("Enter the number with its country code, like +91 98765 43210.")
+            Some(crate::tr!(EnterNumber))
         } else {
             None
         };
@@ -290,7 +287,7 @@ impl WhatsAppApp {
             return;
         };
         let Some(client) = self.client.as_ref() else {
-            form.error = Some("Velo is not connected yet. Try again in a moment.".into());
+            form.error = Some(crate::tr!(NotConnectedYet).into());
             cx.notify();
             return;
         };
@@ -315,11 +312,7 @@ impl WhatsAppApp {
                             .is_some_and(|form| form.id == form_id)
                 });
                 if saved {
-                    app.notify_user(
-                        format!("Saved {name} to your contacts"),
-                        notices::Tone::Info,
-                        cx,
-                    );
+                    app.notify_user(crate::tr!(contact_saved, name), notices::Tone::Info, cx);
                     return;
                 }
                 if still_open
@@ -330,8 +323,8 @@ impl WhatsAppApp {
                 {
                     form.saving = false;
                     form.error = Some(match &result {
-                        Ok(Err(failure)) => format!("Couldn't save this contact. {failure}"),
-                        _ => "Velo lost its connection before the contact was saved.".into(),
+                        Ok(Err(failure)) => crate::tr!(contact_not_saved, failure),
+                        _ => crate::tr!(LostBeforeContactSaved).into(),
                     });
                 }
                 cx.notify();
@@ -620,11 +613,7 @@ impl WhatsAppApp {
             .map(|to| Some((to.clone(), self.sending_session(to.account)?)))
             .collect();
         let Some(targets) = sessions else {
-            self.notify_user(
-                "Velo is not connected yet. Try again in a moment.",
-                notices::Tone::Problem,
-                cx,
-            );
+            self.notify_user(crate::tr!(NotConnectedYet), notices::Tone::Problem, cx);
             return;
         };
         let forwarding = self.forwarding.clone();
@@ -632,7 +621,7 @@ impl WhatsAppApp {
         let ids = message_ids.clone();
         let destination = match recipients.as_slice() {
             [to] => self.forward_name(to),
-            several => format!("{} chats", several.len()),
+            several => crate::tr!(several_chats, several.len()),
         };
         let shown = self.account_selection.active;
         let note = note.read(cx).value().trim().to_owned();
@@ -652,7 +641,7 @@ impl WhatsAppApp {
                     let error = match answer.await {
                         Ok(Ok(())) => continue,
                         Ok(Err(error)) => error,
-                        Err(_) => "Connection lost.".into(),
+                        Err(_) => crate::tr!(ConnectionLostShort).into(),
                     };
                     failed += 1;
                     complete = false;
@@ -678,13 +667,13 @@ impl WhatsAppApp {
                 if let Some(error) = first_error {
                     let total = ids.len() * targets.len();
                     app.notify_user(
-                        format!("{failed} of {total} forwards failed. {error}"),
+                        crate::tr!(forwards_failed, failed, total, error),
                         notices::Tone::Problem,
                         cx,
                     );
                 } else {
                     app.notify_user(
-                        format!("Forwarded to {destination}"),
+                        crate::tr!(forwarded_to, destination),
                         notices::Tone::Info,
                         cx,
                     );
@@ -792,7 +781,7 @@ impl WhatsAppApp {
         if let Some(jid) = new_number {
             row_choices.insert(0, Some(PickerChoice::Chat(jid.clone())));
             let entity = entity.clone();
-            let label = format!("Message +{}", jid.split('@').next().unwrap_or_default());
+            let label = crate::tr!(message_number, jid.split('@').next().unwrap_or_default());
             let target = jid.clone();
             rows.insert(
                 0,
@@ -968,7 +957,7 @@ impl WhatsAppApp {
                         div()
                             .text_size(metrics.text_body())
                             .text_color(theme.foreground)
-                            .child("New contact"),
+                            .child(crate::tr!(NewContact)),
                     )
                     .into_any_element(),
             );
@@ -976,23 +965,23 @@ impl WhatsAppApp {
             // included) first, then contacts. With no search: contacts,
             // A to Z, the way the phone lists them.
             if trimmed.is_empty() && have_contacts {
-                list.push(section("Contacts on WhatsApp"));
+                list.push(section(crate::tr!(ContactsOnWhatsApp)));
                 list_choices.push(None);
                 list.extend(contact_rows);
                 list_choices.extend(contact_choices);
             } else {
                 if !rows.is_empty() {
                     list.push(section(if trimmed.is_empty() {
-                        "Recent chats"
+                        crate::tr!(RecentChats)
                     } else {
-                        "Chats"
+                        crate::tr!(Chats)
                     }));
                     list_choices.push(None);
                     list.extend(rows);
                     list_choices.append(&mut row_choices);
                 }
                 if have_contacts {
-                    list.push(section("Contacts"));
+                    list.push(section(crate::tr!(Contacts)));
                     list_choices.push(None);
                     list.extend(contact_rows);
                     list_choices.extend(contact_choices);
@@ -1001,7 +990,7 @@ impl WhatsAppApp {
             // Said rather than left blank: an empty list while contacts load
             // reads as "you have none", and a failure as nothing at all.
             if picker.contacts_loading {
-                list.push(section("Loading contacts…"));
+                list.push(section(crate::tr!(LoadingContacts)));
                 list_choices.push(None);
             } else if let Some(error) = picker.contacts_error.as_ref() {
                 list.push(
@@ -1010,7 +999,7 @@ impl WhatsAppApp {
                         .pt(metrics.space_md())
                         .text_size(metrics.text_small())
                         .text_color(theme.danger)
-                        .child(format!("Contacts could not be loaded: {error}"))
+                        .child(crate::tr!(contacts_not_loaded, error))
                         .into_any_element(),
                 );
                 list_choices.push(None);
@@ -1048,9 +1037,9 @@ impl WhatsAppApp {
         let empty = rows.is_empty();
         let title = match &picker.purpose {
             Purpose::Forward { .. } => crate::tr!(ForwardTo),
-            Purpose::NewChat if picker.new_contact.is_some() => "New contact",
-            Purpose::NewChat => "New chat",
-            Purpose::ShareContact { .. } => "Share contact",
+            Purpose::NewChat if picker.new_contact.is_some() => crate::tr!(NewContact),
+            Purpose::NewChat => crate::tr!(StartNewConversation),
+            Purpose::ShareContact { .. } => crate::tr!(ShareContact),
         };
         // The New contact form, drawn in place of the search and the list.
         let form = picker.new_contact.as_ref().map(|form| {
@@ -1075,13 +1064,13 @@ impl WhatsAppApp {
                         .overflow_y_scroll()
                         .gap(metrics.space_md())
                         .px(metrics.space_xl())
-                        .child(Input::new(&form.name).w_full())
-                        .child(Input::new(&form.number).w_full())
+                        .child(crate::components::text_field(&form.name).w_full())
+                        .child(crate::components::text_field(&form.number).w_full())
                         .child(
                             div()
                                 .text_size(metrics.text_small())
                                 .text_color(theme.muted_foreground)
-                                .child("Saved to your phone's contacts through WhatsApp, like adding them on the phone."),
+                                .child(crate::tr!(ContactSavedHint)),
                         )
                         .children(form.error.clone().map(|error| {
                             div()
@@ -1101,7 +1090,7 @@ impl WhatsAppApp {
                         .pb(metrics.space_xl())
                         .child(
                             gpui_component::button::Button::new("new-contact-back")
-                                .label("Back")
+                                .label(crate::tr!(Back))
                                 .ghost()
                                 .on_click(move |_, _, cx| {
                                     back.update(cx, |app, cx| app.close_new_contact_form(cx));
@@ -1110,7 +1099,11 @@ impl WhatsAppApp {
                         .child({
                             use gpui_component::Disableable as _;
                             gpui_component::button::Button::new("new-contact-save")
-                                .label(if form.saving { "Saving…" } else { "Save" })
+                                .label(if form.saving {
+                                    crate::tr!(Saving)
+                                } else {
+                                    crate::tr!(Save)
+                                })
                                 .primary()
                                 .disabled(form.saving)
                                 .on_click(move |_, _, cx| {
@@ -1173,31 +1166,31 @@ impl WhatsAppApp {
                                     ),
                             )
                             .when(!showing_form, |el| {
-                                el.child(Input::new(&picker.input).w_full())
+                                el.child(crate::components::text_field(&picker.input).w_full())
                             }),
                     )
                     .children(form)
-                    .when(!showing_form, |el| el.child(
-                        div()
-                            .id("forward-list")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .px(metrics.space_md())
-                            .pb(metrics.space_md())
-                            .children(rows)
-                            .when(empty, |el| {
-                                el.child(
-                                    div()
-                                        .p(metrics.space_xl())
-                                        .text_size(metrics.text_secondary())
-                                        .text_color(theme.muted_foreground)
-                                        .child(
-                                            "No chats match. To start one, type the number with its country code.",
-                                        ),
-                                )
-                            }),
-                    )),
+                    .when(!showing_form, |el| {
+                        el.child(
+                            div()
+                                .id("forward-list")
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .px(metrics.space_md())
+                                .pb(metrics.space_md())
+                                .children(rows)
+                                .when(empty, |el| {
+                                    el.child(
+                                        div()
+                                            .p(metrics.space_xl())
+                                            .text_size(metrics.text_secondary())
+                                            .text_color(theme.muted_foreground)
+                                            .child(crate::tr!(NoChatsMatchStartOne)),
+                                    )
+                                }),
+                        )
+                    }),
                 "forward-card",
             ))
             .focus_trap("forward-trap", focus)

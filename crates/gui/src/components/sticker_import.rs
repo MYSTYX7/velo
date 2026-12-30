@@ -12,7 +12,6 @@
 //! Packs live in Velo's data folder, one folder each, so they survive
 //! updates and are removed with Velo's data.
 
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 /// The largest file an import reads: far beyond any real pack.
@@ -198,7 +197,7 @@ pub fn keep(root: &Path, title: &str, sticker: Vec<u8>) -> Result<Kept, String> 
         return Ok(named(same, false));
     }
     if here.len() >= MAX_STICKERS {
-        return Err("that pack is full".into());
+        return Err(crate::tr!(PackFull).into());
     }
     let file = format!("{:03}.webp", next_number(&folder));
     std::fs::write(folder.join(&file), sticker).map_err(|error| error.to_string())?;
@@ -368,6 +367,7 @@ pub fn remove(root: &Path, id: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
 
     fn png(width: u32, height: u32) -> Vec<u8> {
         let picture = image::RgbaImage::from_pixel(width, height, image::Rgba([200, 30, 90, 255]));

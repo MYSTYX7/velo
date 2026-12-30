@@ -99,7 +99,8 @@ impl WhatsAppApp {
                                 {
                                     message.mark_revoked();
                                     if newest {
-                                        chat.last_message = Some("[Message deleted]".to_owned());
+                                        chat.last_message =
+                                            Some(crate::tr!(MessageDeletedMark).to_owned());
                                     }
                                 }
                             } else {
@@ -452,7 +453,7 @@ impl WhatsAppApp {
             .collect();
         if messages.len() != selected.len() {
             self.notify_user(
-                "Some selected messages are unavailable.",
+                crate::tr!(SomeSelectedUnavailable),
                 notices::Tone::Problem,
                 cx,
             );

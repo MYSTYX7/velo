@@ -162,7 +162,7 @@ impl WhatsAppApp {
                             .py(metrics.space_lg())
                             .child(parts::dialog_title(crate::tr!(ForwardTo), cx).flex_shrink_0())
                             .child(
-                                Input::new(&picker.input)
+                                crate::components::text_field(&picker.input)
                                     .flex_1()
                                     .min_w_0()
                                     .rounded_full()
@@ -216,7 +216,12 @@ impl WhatsAppApp {
                             .gap(metrics.space_md())
                             .p(metrics.space_lg())
                             .children(chosen)
-                            .child(Input::new(note).flex_1().min_w_0().rounded_full())
+                            .child(
+                                crate::components::text_field(note)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .rounded_full(),
+                            )
                             .child(
                                 gpui_component::button::Button::new("forward-send")
                                     .debug_selector(|| "forward-send".into())

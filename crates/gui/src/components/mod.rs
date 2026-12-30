@@ -41,6 +41,19 @@ mod waiting_files;
 #[cfg(not(target_family = "wasm"))]
 mod window_bar;
 
+/// A field to type into. Its text starts where the window's does.
+pub fn text_field(
+    state: &gpui::Entity<gpui_component::input::InputState>,
+) -> gpui_component::input::Input {
+    use gpui::Styled as _;
+    let field = gpui_component::input::Input::new(state);
+    if gpui::right_to_left() {
+        field.text_right()
+    } else {
+        field
+    }
+}
+
 pub use account_face::{AccountFace, render_other_accounts};
 pub use avatar::Avatar;
 pub use call_card::render_call_card;

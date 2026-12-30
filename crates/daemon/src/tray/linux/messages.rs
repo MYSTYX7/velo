@@ -166,7 +166,7 @@ async fn show(accounts: Arc<TrayHub>, notice: Notice, silent: bool) {
         .hint(Hint::SuppressSound(silent));
     let slot = ACTIONS.try_acquire().ok();
     if slot.is_some() {
-        banner.action("default", "Open");
+        banner.action("default", crate::tray::wording::menu().open);
     }
     let Ok(Ok(handle)) = tokio::time::timeout(Duration::from_secs(4), banner.show_async()).await
     else {

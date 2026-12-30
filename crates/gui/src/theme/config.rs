@@ -65,7 +65,8 @@ pub struct ThemeFile {
     pub font_size: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_scale: Option<u16>,
-    /// UI language tag. Missing or unsupported tags use English.
+    /// UI language tag. Missing means the language of the computer, and so
+    /// does `auto`; a language Velo does not have is shown in English.
     pub language: Option<String>,
     /// The chat wallpaper, by the ids in [`super::wallpaper::Wallpaper`].
     pub wallpaper: Option<String>,
@@ -126,6 +127,8 @@ pub struct ThemeSettings {
     pub font_size: f32,
     pub message_scale: u16,
     pub language: crate::i18n::Language,
+    /// Whether `language` follows the computer rather than a choice.
+    pub language_auto: bool,
     pub wallpaper: super::wallpaper::Wallpaper,
     pub doodle_size: DoodleSize,
     pub quick_reactions: Vec<&'static str>,
@@ -160,7 +163,8 @@ impl Default for ThemeSettings {
             density: Density::default(),
             font_size: DEFAULT_FONT_SIZE,
             message_scale: 100,
-            language: crate::i18n::Language::default(),
+            language: crate::i18n::Language::of_system(),
+            language_auto: true,
             wallpaper: super::wallpaper::Wallpaper::default(),
             doodle_size: DoodleSize::default(),
             quick_reactions: quick_reactions::USUAL.to_vec(),
@@ -346,6 +350,7 @@ impl ThemeSettings {
                 crate::motion::MotionLevel::default()
             }),
         };
+        let chosen_language = file.language.as_deref().filter(|tag| *tag != "auto");
         let rail_expanded = match file.rail.as_deref() {
             None | Some("compact") => false,
             Some("expanded") => true,
@@ -395,11 +400,11 @@ impl ThemeSettings {
                 }
                 None => 100,
             },
-            language: file
-                .language
-                .as_deref()
-                .map(crate::i18n::Language::parse)
-                .unwrap_or_default(),
+            language: chosen_language.map_or_else(
+                crate::i18n::Language::of_system,
+                crate::i18n::Language::parse,
+            ),
+            language_auto: chosen_language.is_none(),
             wallpaper,
             doodle_size,
             quick_reactions,
@@ -495,7 +500,14 @@ impl ThemeSettings {
             font_size: Some(self.font_size),
             // Preserve compatibility with older readers when left at the default.
             message_scale: (self.message_scale != 100).then_some(self.message_scale),
-            language: Some(self.language.code().to_string()),
+            language: Some(
+                if self.language_auto {
+                    "auto"
+                } else {
+                    self.language.code()
+                }
+                .to_string(),
+            ),
             wallpaper: Some(self.wallpaper.id().to_string()),
             // Older readers reject a document with a key they do not know.
             doodle_size: (self.doodle_size != DoodleSize::default())
@@ -692,6 +704,11 @@ mod tests {
         assert_eq!(settings.font_size, 18.0);
         let saved = serde_json::to_string(&settings.to_file()).unwrap();
         assert_eq!(parse(&saved).language, Language::Portuguese);
+
+        // Following the computer is not a choice of the language it has today.
+        let settings = resolve("{}");
+        assert!(settings.language_auto);
+        assert!(resolve(&serde_json::to_string(&settings.to_file()).unwrap()).language_auto);
     }
 
     #[test]
@@ -803,6 +820,7 @@ mod tests {
             font_size: 18.0,
             message_scale: 125,
             language: crate::i18n::Language::Portuguese,
+            language_auto: false,
             wallpaper: crate::theme::wallpaper::Wallpaper::Ocean,
             doodle_size: DoodleSize::Small,
             quick_reactions: vec!["🔥", "🎉"],

@@ -25,7 +25,7 @@ use gpui::{
 use gpui_component::{
     ActiveTheme, Disableable as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants},
-    input::{Enter, Input, InputEvent, InputState, Textarea, TextareaState},
+    input::{Enter, InputEvent, InputState, Textarea, TextareaState},
 };
 
 use crate::components::{
@@ -1029,6 +1029,7 @@ impl InputAreaView {
                     .px(metrics.space_lg())
                     .child(
                         Textarea::new(&self.input)
+                            .when(gpui::right_to_left(), |field| field.text_right())
                             .token(|token, _, cx| {
                                 div()
                                     .text_color(cx.theme().primary)

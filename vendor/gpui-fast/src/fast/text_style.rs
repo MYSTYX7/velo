@@ -95,15 +95,17 @@ impl TextStyleStack {
     /// rest of it: the refinement pushed last that sets it decides it.
     pub(crate) fn text_align(&self) -> TextAlign {
         let depth = self.refinements.len();
-        if let Some(style) = &self.resolved.borrow()[depth] {
+        if !crate::right_to_left()
+            && let Some(style) = &self.resolved.borrow()[depth]
+        {
             return style.text_align;
         }
         self.refinements
             .iter()
             .rev()
             .find_map(|refinement| refinement.text_align)
-            // As `TextStyle::default()` has it.
-            .unwrap_or_default()
+            // As `TextStyle::default()` has it, in the direction of the window.
+            .unwrap_or_else(crate::fast::mirror::text_start)
     }
 }
 

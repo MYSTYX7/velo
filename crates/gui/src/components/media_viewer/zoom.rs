@@ -2,7 +2,9 @@
 //! The decoder and its atlas texture are shared with the fitted image.
 use super::*;
 use crate::theme::ActiveProductTheme as _;
-use gpui::{Bounds, CursorStyle, MouseButton, Pixels, Point, RenderOnce, Window, canvas, relative};
+use gpui::{
+    Bounds, CursorStyle, MouseButton, Pixels, Point, RenderOnce, Size, Window, canvas, relative,
+};
 use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Copy)]
@@ -11,6 +13,8 @@ struct Camera {
     // Offset from viewport centre in multiples of the fitted photo.
     offset: [f32; 2],
     drag: Option<Point<Pixels>>,
+    /// The place there is for the photo, once it has been laid out.
+    room: Size<Pixels>,
 }
 
 impl Default for Camera {
@@ -19,6 +23,7 @@ impl Default for Camera {
             scale: 1.,
             offset: [0.; 2],
             drag: None,
+            room: Size::default(),
         }
     }
 }
@@ -41,6 +46,14 @@ impl Camera {
         ]);
         self.drag = None;
     }
+}
+
+/// The photo as large as `room` lets it be, and never larger than it is.
+fn fitted(photo: Size<Pixels>, room: Size<Pixels>) -> Option<Size<Pixels>> {
+    let across = room.width / photo.width;
+    let down = room.height / photo.height;
+    let share = across.min(down).min(1.);
+    (share.is_finite() && share > 0.).then(|| photo.map(|side| side * share))
 }
 
 fn relative_to(point: Point<Pixels>, bounds: Bounds<Pixels>) -> [f32; 2] {
@@ -123,7 +136,12 @@ impl RenderOnce for Photo {
             );
         }
         let origin = (1. - scale) * 0.5;
-        div()
+        let fit = self.0.decoded(false, cx).and_then(|photo| {
+            let photo = photo.size(0).map(|side| gpui::px(side.0 as f32));
+            fitted(photo, camera.room)
+        });
+        let room = controls.clone();
+        let photo = div()
             .id("zoom-photo")
             .relative()
             .max_w_full()
@@ -132,6 +150,9 @@ impl RenderOnce for Photo {
             .justify_center()
             .rounded(metrics.radius_lg())
             .overflow_hidden()
+            .when_some(fit, |frame, fit| {
+                frame.flex_shrink_0().w(fit.width).h(fit.height)
+            })
             .cursor(if camera.drag.is_some() {
                 CursorStyle::ClosedHand
             } else if scale > 1. {
@@ -218,7 +239,35 @@ impl RenderOnce for Photo {
                     .absolute()
                     .inset_0(),
             )
-            .when(!self.1, |el| el.child(tool))
+            .when(!self.1, |el| el.child(tool));
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                canvas(
+                    move |area, window, cx| {
+                        if room.read(cx).room != area.size {
+                            // The photo is laid out by now; this is for the
+                            // next frame.
+                            window.defer(cx, move |_, cx| {
+                                room.update(cx, |camera, cx| {
+                                    camera.room = area.size;
+                                    cx.notify();
+                                });
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(gpui::left_to_right(
+                photo.debug_selector(|| "zoom-photo".into()),
+            ))
     }
 }
 
@@ -262,6 +311,46 @@ mod tests {
             cx.update(|w, cx| w.draw(cx).clear(cx));
             assert_eq!(cx.debug_bounds("zoom-crop").is_some(), cropped);
         }
+    }
+
+    #[test]
+    fn a_photo_fills_its_room_without_leaving_it_or_growing() {
+        use gpui::{px, size};
+        let room = size(px(800.), px(400.));
+        let fit = |w: f32, h: f32| fitted(size(px(w), px(h)), room);
+        assert_eq!(fit(1600., 400.), Some(size(px(800.), px(200.))));
+        assert_eq!(fit(400., 1600.), Some(size(px(100.), px(400.))));
+        assert_eq!(fit(80., 40.), Some(size(px(80.), px(40.))));
+        assert_eq!(fitted(size(px(80.), px(40.)), Size::default()), None);
+    }
+
+    /// A tall photo used to run out below the window.
+    #[gpui::test]
+    fn a_tall_photo_stays_inside_the_window(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::theme::init(cx);
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(900, 3000)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let (_, cx) = cx.add_window_view(|_, _| {
+            Fixture(RetainedImage::new(gpui::Image::from_bytes(
+                gpui::ImageFormat::Png,
+                png.into_inner(),
+            )))
+        });
+        let mut seen = None;
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+            seen = cx.debug_bounds("zoom-photo");
+        }
+        let window = cx.update(|w, _| w.viewport_size());
+        let photo = seen.unwrap();
+        assert!(photo.size.height > window.height * 0.9, "{photo:?}");
+        assert!(photo.bottom() <= window.height, "{photo:?} in {window:?}");
     }
 
     #[test]

@@ -268,7 +268,7 @@ pub(super) fn selected_kind_and_mime(
     if category == Some(AttachmentCategory::Sticker) {
         let mime = image_mime_from_bytes(bytes)
             .filter(|mime| matches!(*mime, "image/webp" | "image/png" | "image/jpeg"))
-            .ok_or_else(|| "Choose a WebP, PNG or JPEG image for a sticker.".to_string())?;
+            .ok_or_else(|| crate::tr!(ChooseStickerPicture).to_string())?;
         return Ok((OutgoingMedia::Sticker, mime.to_string()));
     }
     if category == Some(AttachmentCategory::Gif) {
@@ -277,7 +277,7 @@ pub(super) fn selected_kind_and_mime(
         } else if recognizable_video_container(bytes) {
             "video/mp4"
         } else {
-            return Err("Choose an animated GIF or an MP4 clip.".into());
+            return Err(crate::tr!(ChooseGifClip).into());
         };
         return Ok((OutgoingMedia::Gif, mime.into()));
     }
@@ -549,9 +549,7 @@ mod imp {
         let mut chosen = Chosen::default();
         for path in paths {
             if chosen.files.len() >= 128 {
-                chosen
-                    .refused
-                    .push("Select up to 128 attachments at a time".into());
+                chosen.refused.push(crate::tr!(TooManyAttachments).into());
                 break;
             }
             match read_one(path, category, budget) {
@@ -579,7 +577,7 @@ mod imp {
     }
     impl std::fmt::Debug for Document {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.debug_struct("Document")
+            f.debug_struct(crate::tr!(Document))
                 .field("length", &self.length)
                 .finish_non_exhaustive()
         }
@@ -597,7 +595,7 @@ mod imp {
             let mut file = self.file.lock().unwrap_or_else(|e| e.into_inner());
             let check = |meta: std::fs::Metadata| {
                 if meta.len() != self.length || meta.modified().ok() != self.modified {
-                    Err(Error::other("Document changed. Select it again."))
+                    Err(Error::other(crate::tr!(DocumentChanged)))
                 } else {
                     Ok(())
                 }
@@ -608,7 +606,7 @@ mod imp {
             let mut done = 0;
             while done < self.length {
                 if !progress(done) {
-                    return Err(Error::other("Cancelled"));
+                    return Err(Error::other(crate::tr!(Cancelled)));
                 }
                 let count = usize::try_from((self.length - done).min(buf.len() as u64)).unwrap();
                 file.read_exact(&mut buf[..count])?;
@@ -638,14 +636,14 @@ mod imp {
         // than its own size in memory — and so does one the selection has no
         // room left for.
         use std::io::Read as _;
-        let error = |e| format!("{file_name} could not be opened: {e}");
+        let error = |e| crate::tr!(file_not_opened, file_name, e);
         if !std::fs::metadata(path).map_err(error)?.is_file() {
-            return Err(format!("{file_name} is not a regular file"));
+            return Err(crate::tr!(file_not_regular, file_name));
         }
         let file = std::fs::File::open(path).map_err(error)?;
         let meta = file.metadata().map_err(error)?;
         if !meta.is_file() {
-            return Err(format!("{file_name} is not a regular file"));
+            return Err(crate::tr!(file_not_regular, file_name));
         }
         let size = meta.len();
         let mime = super::mime_for_name(&file_name);
@@ -656,7 +654,7 @@ mod imp {
                     && super::kind_for(mime) == velo_core::OutgoingMedia::Document))
         {
             if size > velo_core::MAX_DOCUMENT_BYTES {
-                return Err(format!("{file_name} exceeds the 2 GB document limit"));
+                return Err(crate::tr!(file_over_two_gb, file_name));
             }
             return Ok(Picked {
                 file_name,
@@ -677,7 +675,7 @@ mod imp {
         let mut bytes = Vec::new();
         file.take(size + 1).read_to_end(&mut bytes).map_err(error)?;
         if bytes.len() as u64 != size {
-            return Err(format!("{file_name} changed during selection"));
+            return Err(crate::tr!(file_changed_meanwhile, file_name));
         }
         let (kind, mime_type) = super::selected_kind_and_mime(
             &file_name,

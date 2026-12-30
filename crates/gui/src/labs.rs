@@ -371,7 +371,7 @@ pub fn update(change: impl FnOnce(&mut Labs)) -> Result<(), String> {
         change(&mut guard);
         guard.clone()
     };
-    let path = file().ok_or("Velo's data folder could not be found.")?;
+    let path = file().ok_or(crate::tr!(DataFolderMissing))?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }

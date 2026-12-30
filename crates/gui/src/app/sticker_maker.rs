@@ -8,7 +8,7 @@
 use super::*;
 use crate::components::{ProductIcon, parts, sticker_import};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme as _, Disableable as _, FocusTrapElement as _, Sizable as _};
 use velo_core::MediaType;
 use velo_sticker::{Cut, Outline};
@@ -614,7 +614,7 @@ pub(super) fn render_sticker_maker(
                                 .text_color(muted)
                                 .child(crate::tr!(StickerPack)),
                         )
-                        .child(Input::new(&maker.pack)),
+                        .child(crate::components::text_field(&maker.pack)),
                 )
                 .child(
                     parts::dialog_actions(cx)

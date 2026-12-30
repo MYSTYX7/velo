@@ -4,7 +4,6 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Entity, div};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::Input;
 use gpui_component::{ActiveTheme as _, IconName, Sizable as _};
 
 use crate::app::{AccountRow, WhatsAppApp};
@@ -193,7 +192,7 @@ fn rename_row(
                 .rounded(metrics.radius_md())
                 .border_1()
                 .border_color(cx.theme().primary.opacity(0.6))
-                .child(Input::new(input)),
+                .child(crate::components::text_field(input)),
         )
         .child(
             div()

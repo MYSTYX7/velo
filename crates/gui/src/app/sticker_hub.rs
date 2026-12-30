@@ -13,7 +13,7 @@ use gpui_component::ActiveTheme as _;
 use gpui_component::Disableable as _;
 use gpui_component::FocusTrapElement as _;
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::InputState;
 
 pub(super) struct StickerHub {
     link: Entity<InputState>,
@@ -302,7 +302,11 @@ pub(super) fn render_sticker_hub(
                     div()
                         .flex()
                         .gap(metrics.space_md())
-                        .child(div().flex_1().child(Input::new(&hub.link)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(crate::components::text_field(&hub.link)),
+                        )
                         .child(
                             Button::new("sticker-hub-link")
                                 .label(crate::tr!(StickerPackLink))

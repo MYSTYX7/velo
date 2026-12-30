@@ -82,10 +82,8 @@ impl DeviceUi {
         self.status = if stopped {
             failure.unwrap_or_default()
         } else {
-            format!(
-                "{} Camera is still stopping. Press Stop camera preview to retry.",
-                failure.unwrap_or_else(|| crate::tr!(PreviewEnded).into())
-            )
+            let reason = failure.unwrap_or_else(|| crate::tr!(PreviewEnded).into());
+            crate::tr!(camera_still_stopping, reason)
         };
     }
 }
@@ -270,7 +268,7 @@ impl WhatsAppApp {
         let epoch = settings.read(cx).epoch();
         let request = settings.update(cx, |s, cx| {
             let request = s.devices.begin_request(is_refresh)?;
-            s.devices.status = "Working…".into();
+            s.devices.status = crate::tr!(WorkingOnIt).into();
             cx.notify();
             Some(request)
         });

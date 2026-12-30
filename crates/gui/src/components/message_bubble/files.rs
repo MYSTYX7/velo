@@ -561,7 +561,7 @@ fn render_transfer(
             if transfer.stage == TransferStage::Failed {
                 crate::tr!(RetryNow)
             } else {
-                "Resume save"
+                crate::tr!(ResumeSave)
             },
             metrics,
             cx,

@@ -688,7 +688,7 @@ fn render_placeholder_row(
                 .ghost()
                 .large()
                 .disabled(true)
-                .tooltip("Posting a status update is not available yet"),
+                .tooltip(crate::tr!(StatusPostingLater)),
         )
         .child(
             parts::detail_stack()
@@ -701,7 +701,7 @@ fn render_placeholder_row(
                         .text_size(metrics.text_body())
                         .text_color(cx.theme().foreground)
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .child("My status"),
+                        .child(crate::tr!(MyStatus)),
                 )
                 .child(
                     div()
@@ -719,9 +719,9 @@ fn render_placeholder_row(
 /// has to read as a sentence rather than a bare number.
 fn update_count(count: usize) -> String {
     if count == 1 {
-        "1 update".to_string()
+        crate::tr!(OneUpdate).to_owned()
     } else {
-        format!("{count} updates")
+        crate::tr!(updates_count, count)
     }
 }
 

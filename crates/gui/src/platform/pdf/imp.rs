@@ -5,7 +5,7 @@ use gpui_component::IconName;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Root, Sizable as _,
     button::{Button, ButtonVariants as _},
-    input::{Input, InputEvent, InputState},
+    input::{InputEvent, InputState},
 };
 use std::{
     collections::BTreeMap,
@@ -145,14 +145,14 @@ fn follow(reader: gpui::WeakEntity<Reader>, window: &Window) {
 
 impl Reader {
     fn new(source: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find in PDF"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(crate::tr!(FindInPdf)));
         cx.subscribe(&search, |reader, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 reader.find(cx)
             }
         })
         .detach();
-        let page_input = cx.new(|cx| InputState::new(window, cx).placeholder("Page"));
+        let page_input = cx.new(|cx| InputState::new(window, cx).placeholder(crate::tr!(PageWord)));
         cx.subscribe_in(
             &page_input,
             window,
@@ -165,7 +165,7 @@ impl Reader {
                     window.focus(&reader.focus, cx);
                     reader.load(page - 1, String::new(), cx);
                 } else {
-                    reader.status = "Enter a valid page number";
+                    reader.status = crate::tr!(EnterValidPage);
                     field.update(cx, |input, cx| input.select_all(window, cx));
                     cx.notify();
                 }
@@ -299,7 +299,7 @@ impl Reader {
         };
         self.requested = Some(page);
         if searching {
-            self.status = "Searching…"
+            self.status = crate::tr!(Searching)
         }
         self.task = Some(cx.spawn(async move |weak, cx| {
             let result = cx
@@ -318,7 +318,7 @@ impl Reader {
                             this.failed.push(page);
                         }
                     }
-                    Ok(data) if !data.found => this.status = "No matching text",
+                    Ok(data) if !data.found => this.status = crate::tr!(NoMatchingText),
                     Ok(data) => {
                         if data.ratios != this.ratios {
                             this.ratios = data.ratios;
@@ -347,7 +347,7 @@ impl Reader {
                             this.page = data.page;
                             this.jump = true;
                             this.show_text = true;
-                            this.status = "Matching page · select text to copy";
+                            this.status = crate::tr!(MatchingPage);
                         }
                     }
                 }
@@ -368,7 +368,7 @@ impl Reader {
             return;
         }
         self.downloading = true;
-        self.status = "Saving…";
+        self.status = crate::tr!(Saving);
         let path = self.source.clone();
         cx.spawn(async move |weak, cx| {
             let result = cx
@@ -385,9 +385,9 @@ impl Reader {
                 this.downloading = false;
                 this.status = if let Some(path) = result {
                     this.downloaded = Some(path);
-                    "Saved to Downloads"
+                    crate::tr!(SavedToDownloads)
                 } else {
-                    "Download failed · try Save a copy"
+                    crate::tr!(DownloadFailedTryCopy)
                 };
                 cx.notify();
             });
@@ -426,9 +426,9 @@ impl Reader {
                     .await;
                 let _ = weak.update(cx, |this, cx| {
                     this.status = if result.is_ok() {
-                        "Copy saved"
+                        crate::tr!(CopySaved)
                     } else {
-                        "Could not save. Choose a new file name."
+                        crate::tr!(ChooseNewFileName)
                     };
                     cx.notify();
                 });
@@ -551,9 +551,9 @@ impl Render for Reader {
                     })
                     .when(image.is_none() && preview.is_none(), |el| {
                         el.child(if self.failed.contains(&i) {
-                            format!("Page {} unavailable", i + 1)
+                            crate::tr!(pdf_page_unavailable, i + 1)
                         } else {
-                            format!("Loading page {}…", i + 1)
+                            crate::tr!(pdf_page_loading, i + 1)
                         })
                     })
             }));
@@ -659,15 +659,19 @@ impl Render for Reader {
                             .ghost()
                             .small()
                             .tab_stop(true)
-                            .tooltip("Previous page")
+                            .tooltip(crate::tr!(PreviousPage))
                             .disabled(self.page == 0)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.load(this.page.saturating_sub(1), String::new(), cx)
                             })),
                     )
                     .when(self.entering_page, |bar| {
-                        bar.child(div().w(rems(5.)).child(Input::new(&self.page_input)))
-                            .child(format!("/ {}", self.pages))
+                        bar.child(
+                            div()
+                                .w(rems(5.))
+                                .child(crate::components::text_field(&self.page_input)),
+                        )
+                        .child(format!("/ {}", self.pages))
                     })
                     .when(!self.entering_page, |bar| {
                         bar.child(
@@ -677,7 +681,7 @@ impl Render for Reader {
                                 .tab_stop(true)
                                 .rounded_full()
                                 .label(format!("{} / {}", self.page + 1, self.pages))
-                                .tooltip("Go to page")
+                                .tooltip(crate::tr!(GoToPage))
                                 .on_click(
                                     cx.listener(|this, _, window, cx| this.go_to(window, cx)),
                                 ),
@@ -689,7 +693,7 @@ impl Render for Reader {
                             .ghost()
                             .small()
                             .tab_stop(true)
-                            .tooltip("Next page")
+                            .tooltip(crate::tr!(NextPage))
                             .disabled(self.page + 1 >= self.pages)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.load(this.page + 1, String::new(), cx)
@@ -698,11 +702,11 @@ impl Render for Reader {
                     .child(separator())
                     .child(
                         button("−")
-                            .tooltip("Zoom out")
+                            .tooltip(crate::tr!(ZoomOut))
                             .on_click(cx.listener(|this, _, _, cx| this.zoom(0.8, cx))),
                     )
                     .child(
-                        button("Fit page")
+                        button(crate::tr!(FitPage))
                             .when(!self.fit_width && self.zoom == 1., |b| b.bg(soft))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.fit_width = false;
@@ -710,7 +714,7 @@ impl Render for Reader {
                             })),
                     )
                     .child(
-                        button("Fit width")
+                        button(crate::tr!(FitWidth))
                             .when(self.fit_width && self.zoom == 1., |b| b.bg(soft))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.fit_width = true;
@@ -720,15 +724,16 @@ impl Render for Reader {
                     .child(format!("{:.0}%", self.zoom * 100.))
                     .child(
                         button("+")
-                            .tooltip("Zoom in")
+                            .tooltip(crate::tr!(ZoomIn))
                             .on_click(cx.listener(|this, _, _, cx| this.zoom(1.25, cx))),
                     )
                     .child(
-                        button("Full screen").on_click(|_, window, _| window.toggle_fullscreen()),
+                        button(crate::tr!(FullScreenWord))
+                            .on_click(|_, window, _| window.toggle_fullscreen()),
                     )
                     .child(div().flex_1())
                     .child(
-                        button("Download")
+                        button(crate::tr!(SaveToDownloads))
                             .disabled(
                                 self.downloading
                                     || !self
@@ -744,13 +749,14 @@ impl Render for Reader {
                             .ghost()
                             .small()
                             .tab_stop(true)
-                            .tooltip("Show in folder")
+                            .tooltip(crate::tr!(RevealInFolder))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 cx.reveal_path(this.downloaded.as_ref().unwrap_or(&this.source))
                             })),
                     )
                     .child(
-                        button("Save a copy").on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+                        button(crate::tr!(SaveCopy))
+                            .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                     )
                     .child(
                         Button::new("pdf-external")
@@ -758,7 +764,7 @@ impl Render for Reader {
                             .ghost()
                             .small()
                             .tab_stop(true)
-                            .tooltip("Open externally")
+                            .tooltip(crate::tr!(OpenExternally))
                             .disabled(
                                 !self
                                     .source
@@ -775,22 +781,26 @@ impl Render for Reader {
                             .ghost()
                             .small()
                             .tab_stop(true)
-                            .tooltip("Close")
+                            .tooltip(crate::tr!(Close))
                             .on_click(|_, window, _| window.remove_window()),
                     ),
             )
             .child(
                 row()
-                    .child(div().w(rems(13.)).child(Input::new(&self.search)))
                     .child(
-                        button("Find next page")
+                        div()
+                            .w(rems(13.))
+                            .child(crate::components::text_field(&self.search)),
+                    )
+                    .child(
+                        button(crate::tr!(FindNextPage))
                             .on_click(cx.listener(|this, _, _, cx| this.find(cx))),
                     )
                     .child(
                         button(if self.show_text {
-                            "Hide text"
+                            crate::tr!(HideText)
                         } else {
-                            "Select text"
+                            crate::tr!(SelectText)
                         })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.show_text = !this.show_text;
@@ -798,7 +808,7 @@ impl Render for Reader {
                         })),
                     )
                     .when(self.show_text && !text.is_empty(), |bar| {
-                        bar.child(button("Copy page text").on_click(cx.listener(
+                        bar.child(button(crate::tr!(CopyPageText)).on_click(cx.listener(
                             |this, _, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                     this.cache
@@ -806,13 +816,13 @@ impl Render for Reader {
                                         .map(|s| s.text.to_string())
                                         .unwrap_or_default(),
                                 ));
-                                this.status = "Text copied";
+                                this.status = crate::tr!(TextCopied);
                                 cx.notify();
                             },
                         )))
                     })
                     .when(self.failed.contains(&self.page), |el| {
-                        el.child(button("Retry").on_click(
+                        el.child(button(crate::tr!(Retry)).on_click(
                             cx.listener(|this, _, _, cx| this.load(this.page, String::new(), cx)),
                         ))
                     })
@@ -882,9 +892,7 @@ impl Render for Reader {
                                 .p(rems(1.))
                                 .when(wide, |el| el.w(rems(18.)))
                                 .when(!wide, |el| el.flex_1())
-                                .when(text.is_empty(), |el| {
-                                    el.child("No selectable text on this page.")
-                                })
+                                .when(text.is_empty(), |el| el.child(crate::tr!(NoSelectableText)))
                                 .when(!text.is_empty(), |el| {
                                     el.child(gpui_base::SelectableText::new(
                                         ("pdf-copy", self.page),

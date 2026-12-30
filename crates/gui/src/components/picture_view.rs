@@ -275,7 +275,9 @@ pub fn render_picture_view(
         );
     match &view.crop {
         Some(crop) => page
-            .child(render_crop_area(crop, app, crop_focus, metrics, cx))
+            .child(gpui::left_to_right(render_crop_area(
+                crop, app, crop_focus, metrics, cx,
+            )))
             .child(render_crop_tools(crop, app, metrics, cx))
             .into_any_element(),
         None => {

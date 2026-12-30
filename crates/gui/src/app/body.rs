@@ -147,7 +147,7 @@ impl Render for Body {
                                 use gpui_component::input::{InputEvent, InputState};
                                 let input = cx.new(|cx| {
                                     InputState::new(window, cx)
-                                        .placeholder("Search files in this chat…")
+                                        .placeholder(crate::tr!(SearchFilesInChat))
                                 });
                                 cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
                                     if matches!(event, InputEvent::Change) {

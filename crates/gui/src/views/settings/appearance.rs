@@ -1326,17 +1326,28 @@ pub(super) fn render_language(
             .flex()
             .flex_col()
             .gap(metrics.space_md())
-            .child(div().flex().flex_wrap().gap(metrics.space_md()).children(
-                crate::i18n::Language::ALL.iter().map(|&language| {
-                    let entity = entity.clone();
-                    Button::new(SharedString::from(format!("language-{}", language.code())))
-                        .label(language.name())
-                        .map(|b| super::panes::chosen(b, settings.draft.language == language))
-                        .on_click(move |_, window, cx| {
-                            entity.update(cx, |app, cx| app.set_language(language, window, cx));
-                        })
-                }),
-            ))
+            .child(
+                div().flex().flex_wrap().gap(metrics.space_md()).children(
+                    std::iter::once(None)
+                        .chain(crate::i18n::Language::ALL.iter().copied().map(Some))
+                        .map(|choice| {
+                            let entity = entity.clone();
+                            let (code, name) = choice
+                                .map_or(("auto", crate::tr!(LanguageAutomatic)), |language| {
+                                    (language.code(), language.name())
+                                });
+                            let current =
+                                (!settings.draft.language_auto).then_some(settings.draft.language);
+                            Button::new(SharedString::from(format!("language-{code}")))
+                                .label(name)
+                                .map(|b| super::panes::chosen(b, current == choice))
+                                .on_click(move |_, window, cx| {
+                                    entity
+                                        .update(cx, |app, cx| app.set_language(choice, window, cx));
+                                })
+                        }),
+                ),
+            )
             .child(
                 div()
                     .text_size(metrics.text_small())

@@ -826,6 +826,9 @@ pub fn init_app_bindings(cx: &mut gpui::App) {
         KeyBinding::new("left", ViewerPrev, Some(VIEWER_CONTEXT)),
         KeyBinding::new("f", ViewerFullscreen, Some(VIEWER_CONTEXT)),
         KeyBinding::new("right", ViewerNext, Some(VIEWER_CONTEXT)),
+        // Closes a picture, as it does in a Mac's Quick Look. A video's own
+        // binding below is the later one, and wins.
+        KeyBinding::new("space", CloseOverlay, Some(VIEWER_CONTEXT)),
         // These walk the album whatever it shows, the arrows alone being a
         // video's to seek with.
         KeyBinding::new("pageup", ViewerPrev, Some(VIEWER_CONTEXT)),
@@ -3854,7 +3857,7 @@ impl WhatsAppApp {
             if let Ok(Err(failure)) = answer.await {
                 let _ = entity.update(cx, |app, cx| {
                     app.notify_user(
-                        format!("Couldn't send that. {failure}"),
+                        crate::tr!(could_not_send, failure),
                         notices::Tone::Problem,
                         cx,
                     );
@@ -5444,7 +5447,7 @@ impl WhatsAppApp {
                     "Unnamed group" | "Group name unavailable"
                 )
             {
-                "Group message".to_string()
+                crate::tr!(GroupMessage).to_string()
             } else {
                 chat.name.clone()
             }

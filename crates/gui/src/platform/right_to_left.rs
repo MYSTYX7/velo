@@ -147,3 +147,62 @@ fn right_to_left_paragraphs_wrap_from_their_first_word() {
     assert!(f32::from(line.unwrapped_layout.width) >= width_of(text) - 1.);
     stands_in_order(&first_row);
 }
+
+/// A window laid out from right to left: the first of a row stands at the
+/// right, what is called left is drawn there, and `left_to_right` is spared.
+#[gpui::test]
+fn a_window_can_be_laid_out_from_the_right(cx: &mut gpui::TestAppContext) {
+    use gpui::{IntoElement, ParentElement as _, Styled as _, div};
+
+    struct Row;
+    impl gpui::Render for Row {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            use gpui::InteractiveElement as _;
+            let part = |name: &'static str| {
+                div()
+                    .debug_selector(move || name.into())
+                    .size(px(20.))
+                    .flex_none()
+            };
+            div()
+                .debug_selector(|| "frame".into())
+                .w(px(200.))
+                .h(px(100.))
+                .relative()
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .pl(px(10.))
+                        .child(part("first"))
+                        .child(part("second")),
+                )
+                .child(part("pinned").absolute().left(px(5.)))
+                .child(gpui::left_to_right(
+                    div()
+                        .w_full()
+                        .flex()
+                        .child(part("spared"))
+                        .child(part("next")),
+                ))
+        }
+    }
+    let (_, cx) = cx.add_window_view(|_, _| Row);
+    let places = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let frame = cx.debug_bounds("frame").expect("frame").left();
+        ["first", "second", "pinned", "spared", "next"]
+            .map(|name| f32::from(cx.debug_bounds(name).expect(name).left() - frame))
+    };
+    assert_eq!(places(cx), [10., 30., 5., 0., 20.]);
+    gpui::set_right_to_left(true);
+    let mirrored = places(cx);
+    gpui::set_right_to_left(false);
+    assert_eq!(mirrored, [170., 150., 175., 0., 20.]);
+    assert_eq!(places(cx), [10., 30., 5., 0., 20.]);
+}

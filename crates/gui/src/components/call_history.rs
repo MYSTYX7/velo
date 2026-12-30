@@ -7,7 +7,7 @@
 //! the reader acts on.
 
 use crate::theme::liquid_glass::LiquidSurface as _;
-use chrono::{Local, TimeZone as _};
+use chrono::{Datelike as _, Local, TimeZone as _};
 use gpui::{prelude::*, *};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _};
@@ -71,7 +71,7 @@ impl CallHistory {
             return;
         }
         let Some(request) = request else {
-            self.error = Some("Call history is unavailable until your account is loaded.".into());
+            self.error = Some(crate::tr!(CallsNeedAccount).into());
             cx.notify();
             return;
         };
@@ -82,11 +82,11 @@ impl CallHistory {
             let operation = async {
                 request
                     .await
-                    .map_err(|_| "The connection to the client ended.".to_string())?
+                    .map_err(|_| crate::tr!(CallsConnectionEnded).to_string())?
             };
             let response = futures_lite::future::race(operation, async {
                 crate::platform::clock::sleep(std::time::Duration::from_secs(60)).await;
-                Err("The call history request timed out. Try again.".into())
+                Err(crate::tr!(CallsTimedOut).into())
             })
             .await;
             let _ = view.update(cx, |view, cx| {
@@ -132,9 +132,9 @@ fn row_for(app: &WhatsAppApp, call: CallHistoryEntry) -> Row {
         })
         .unwrap_or_else(|| {
             if call.group {
-                "Group call".into()
+                crate::tr!(GroupCall).into()
             } else {
-                "Unknown contact".into()
+                crate::tr!(UnknownContact).into()
             }
         });
     let avatar_key = chat.and_then(|chat| chat.avatar_cache_key.clone());
@@ -154,26 +154,29 @@ fn missed(call: &CallHistoryEntry) -> bool {
 /// What happened, in the words the phone uses.
 fn describe(call: &CallHistoryEntry) -> String {
     let kind = if call.video == Some(true) {
-        "Video"
+        crate::tr!(Video)
     } else {
-        "Voice"
+        crate::tr!(VoiceWord)
     };
     let outcome = match call.outcome.as_deref() {
         Some("connected") => None,
-        Some("answered_elsewhere") => Some("answered on another device"),
-        Some("missed") if call.from_me == Some(true) => Some("no answer"),
-        Some("missed") => Some("missed"),
-        Some("declined") => Some("declined"),
-        Some("cancelled") => Some("cancelled"),
-        Some("unavailable") => Some("unavailable"),
-        Some("failed") => Some("failed"),
-        Some("abandoned") => Some("ended"),
+        Some("answered_elsewhere") => Some(crate::tr!(AnsweredElsewhere)),
+        Some("missed") if call.from_me == Some(true) => Some(crate::tr!(NoAnswer)),
+        Some("missed") => Some(crate::tr!(OutcomeMissed)),
+        Some("declined") => Some(crate::tr!(OutcomeDeclined)),
+        Some("cancelled") => Some(crate::tr!(OutcomeCancelled)),
+        Some("unavailable") => Some(crate::tr!(OutcomeUnavailable)),
+        Some("failed") => Some(crate::tr!(OutcomeFailed)),
+        Some("abandoned") => Some(crate::tr!(OutcomeEnded)),
         _ => None,
     };
+    let video = call.video == Some(true);
     let mut line = match (call.from_me, outcome) {
         (_, Some(outcome)) => format!("{kind} · {outcome}"),
-        (Some(true), None) => format!("Outgoing {}", kind.to_lowercase()),
-        (_, None) => format!("Incoming {}", kind.to_lowercase()),
+        (Some(true), None) if video => crate::tr!(OutgoingVideo).to_owned(),
+        (Some(true), None) => crate::tr!(OutgoingVoice).to_owned(),
+        (_, None) if video => crate::tr!(IncomingVideo).to_owned(),
+        (_, None) => crate::tr!(IncomingVoice).to_owned(),
     };
     if let Some(seconds) = call.duration_seconds.filter(|s| *s > 0) {
         line.push_str(&format!(" · {}", format_duration(seconds)));
@@ -185,10 +188,10 @@ fn describe(call: &CallHistoryEntry) -> String {
 /// a week, else the date.
 fn day_label(day: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
     match (today - day).num_days() {
-        0 => "Today".into(),
-        1 => "Yesterday".into(),
-        2..=6 => day.format("%A").to_string(),
-        _ => day.format("%-d %B %Y").to_string(),
+        0 => crate::tr!(Today).into(),
+        1 => crate::tr!(Yesterday).into(),
+        2..=6 => crate::utils::weekday(day.weekday(), false).to_owned(),
+        _ => crate::utils::long_date(day),
     }
 }
 
@@ -242,7 +245,10 @@ impl Render for CallHistory {
                         .text_size(metrics.text_small())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(cx.theme().muted_foreground)
-                        .child(day.map_or_else(|| "Earlier".into(), |d| day_label(d, today)))
+                        .child(day.map_or_else(
+                            || crate::tr!(EarlierWord).into(),
+                            |d| day_label(d, today),
+                        ))
                         .into_any_element(),
                 );
             }
@@ -261,7 +267,11 @@ impl Render for CallHistory {
                     } else {
                         ProductIcon::Phone
                     }))
-                    .tooltip(if video { "Video call" } else { "Voice call" })
+                    .tooltip(if video {
+                        crate::tr!(VideoCall)
+                    } else {
+                        crate::tr!(VoiceCall)
+                    })
                     .on_click(move |_, _, cx| {
                         let jid = jid.clone();
                         let _ = owner.update(cx, |app, cx| app.start_call(jid, video, cx));
@@ -377,14 +387,14 @@ impl Render for CallHistory {
                         div()
                             .text_size(metrics.text_title())
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Calls"),
+                            .child(crate::tr!(LabsCalls)),
                     )
                     .child(
                         Button::new("calls-sync")
                             .ghost()
                             .small()
                             .icon(ProductIcon::RotateCw)
-                            .tooltip("Fetch call history from your phone")
+                            .tooltip(crate::tr!(FetchCallHistory))
                             .disabled(self.loading)
                             .on_click(cx.listener(|view, _, _, cx| view.load(true, cx))),
                     ),
@@ -395,8 +405,8 @@ impl Render for CallHistory {
                     .gap(metrics.space_sm())
                     .px(metrics.space_xl())
                     .pb(metrics.space_md())
-                    .child(filter_chip(Filter::All, "All", cx))
-                    .child(filter_chip(Filter::Missed, "Missed", cx)),
+                    .child(filter_chip(Filter::All, crate::tr!(All), cx))
+                    .child(filter_chip(Filter::Missed, crate::tr!(MissedCalls), cx)),
             )
             .children(self.error.clone().map(|error| {
                 div()
@@ -411,7 +421,7 @@ impl Render for CallHistory {
                         .px(metrics.space_xl())
                         .text_size(metrics.text_secondary())
                         .text_color(parts::subtle(cx))
-                        .child("Loading your calls…"),
+                        .child(crate::tr!(LoadingCalls)),
                 )
             })
             .when(
@@ -424,9 +434,9 @@ impl Render for CallHistory {
                             .text_size(metrics.text_secondary())
                             .text_color(parts::subtle(cx))
                             .child(if self.filter == Filter::All {
-                                "No calls yet. Calls you make and get show up here."
+                                crate::tr!(NoCallsYet)
                             } else {
-                                "No missed calls."
+                                crate::tr!(NoMissedCalls)
                             }),
                     )
                 },
@@ -446,7 +456,7 @@ impl Render for CallHistory {
                         list.child(
                             div().p(metrics.space_lg()).child(
                                 Button::new("calls-more")
-                                    .label("Show more")
+                                    .label(crate::tr!(ShowMore))
                                     .ghost()
                                     .on_click(cx.listener(|view, _, _, cx| {
                                         view.visible += 100;
@@ -486,7 +496,7 @@ impl Render for CallHistory {
                     .gap(metrics.space_lg())
                     .p(metrics.space_xxl())
                     .rounded(metrics.radius_xl())
-                    .glass_card(cx.theme().secondary,cx)
+                    .glass_card(cx.theme().secondary, cx)
                     .max_w(metrics.call_card_width())
                     .text_center()
                     .child(hero)
@@ -495,13 +505,13 @@ impl Render for CallHistory {
                             .text_size(metrics.text_heading())
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(cx.theme().foreground)
-                            .child("Voice and video calling"),
+                            .child(crate::tr!(VoiceAndVideoCalling)),
                     )
                     .child(
                         div()
                             .text_size(metrics.text_secondary())
                             .text_color(cx.theme().muted_foreground)
-                            .child("HD calls from your PC, end-to-end encrypted. Press the phone or camera on any call, or open a chat and call from its header."),
+                            .child(crate::tr!(CallingHint)),
                     ),
                 "calls-side",
                 metrics.space_lg(),

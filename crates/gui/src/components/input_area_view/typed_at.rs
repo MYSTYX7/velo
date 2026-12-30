@@ -3,18 +3,15 @@ use super::*;
 
 /// Where the message box was last drawn.
 #[derive(Clone, Default)]
-pub(super) struct BoxPlace(Rc<Cell<Option<gpui::Pixels>>>);
+pub(super) struct BoxPlace(Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>);
 
 impl BoxPlace {
     /// Part of the message box, for as long as there is one.
     pub(super) fn measure(&self) -> impl IntoElement + use<> {
         let left = self.0.clone();
-        gpui::canvas(
-            move |bounds, _, _| left.set(Some(bounds.left())),
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .inset_0()
+        gpui::canvas(move |bounds, _, _| left.set(Some(bounds)), |_, _, _, _| {})
+            .absolute()
+            .inset_0()
     }
 }
 
@@ -22,7 +19,12 @@ impl InputAreaView {
     /// How far into the message box the character at `offset` is drawn.
     fn typed_at(&self, offset: usize, cx: &App) -> Option<gpui::Pixels> {
         let typed = self.input.read(cx).range_to_bounds(&(offset..offset))?;
-        Some(typed.left() - self.place.0.get()?)
+        let into = typed.left() - self.place.0.get()?.left();
+        Some(if gpui::right_to_left() {
+            self.place.0.get()?.size.width - into
+        } else {
+            into
+        })
     }
 
     /// `panel` over the message box, its left edge `inset` before the

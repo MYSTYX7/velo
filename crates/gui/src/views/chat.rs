@@ -78,7 +78,7 @@ pub fn render_connected_view(
             Button::new("shared-files-toggle")
                 .ghost()
                 .icon(ProductIcon::FileText)
-                .tooltip("Shared files")
+                .tooltip(crate::tr!(KeySharedFiles))
                 .on_click(move |_, _, cx| {
                     entity.update(cx, |app, cx| {
                         app.shared_files_open = !app.shared_files_open;
@@ -489,8 +489,13 @@ pub fn render_connected_view(
                                     drag_entity.update(cx, |app, cx| {
                                         let layout = app.responsive_layout(window, cx);
                                         if !layout.is_mobile() {
-                                            let width =
-                                                event.event.position.x - layout.rail_width();
+                                            let from_edge = if gpui::right_to_left() {
+                                                window.viewport_size().width
+                                                    - event.event.position.x
+                                            } else {
+                                                event.event.position.x
+                                            };
+                                            let width = from_edge - layout.rail_width();
                                             let wanted = Some(layout.dragged_sidebar_rem(width));
                                             if app.sidebar_preference_rem != wanted {
                                                 app.sidebar_preference_rem = wanted;
@@ -1004,7 +1009,7 @@ fn render_chat_area(
                                                 .ghost()
                                                 .w_full()
                                                 .icon(Icon::new(ProductIcon::Pin))
-                                                .label(format!("Pinned · {preview}"))
+                                                .label(crate::tr!(pinned_line, preview))
                                                 .on_click(move |_, _, cx| {
                                                     entity.update(cx, |app, cx| {
                                                         app.reveal_pinned_message(&jid, &id, cx)

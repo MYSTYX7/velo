@@ -262,7 +262,8 @@ fn overlay(
             .on_click(move |_, _, cx| play.update(cx, |app, cx| app.toggle_viewer_video(cx))),
         )
         .child(time(video.position.min(total)))
-        .child(
+        // The start of a video is on the left in every language.
+        .child(gpui::left_to_right(
             Bar {
                 which: PlayerBar::Position,
                 label: crate::tr!(VideoPosition),
@@ -272,7 +273,7 @@ fn overlay(
             }
             .render(entity.clone(), metrics, cx)
             .flex_1(),
-        )
+        ))
         .child(time(total))
         .child(
             button(
@@ -292,7 +293,7 @@ fn overlay(
         )
         .when(!compact, |pill| {
             let volume = if video.muted { 0. } else { video.volume };
-            pill.child(
+            pill.child(gpui::left_to_right(
                 Bar {
                     which: PlayerBar::Volume,
                     label: crate::tr!(VideoVolume),
@@ -303,7 +304,7 @@ fn overlay(
                 .render(entity, metrics, cx)
                 .flex_shrink_0()
                 .w(metrics.scaled(72.)),
-            )
+            ))
         })
         .child(
             button(

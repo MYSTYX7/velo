@@ -744,6 +744,7 @@ translation! {
     ReactionNotSent => "आपकी प्रतिक्रिया नहीं भेजी गई। फिर से कोशिश करें।";
     StickersFromChats => "चैट से";
     NoStickersHere => "यहाँ अभी कोई स्टिकर नहीं है। जो आप भेजते या पाते हैं, वे चैट से में दिखेंगे।";
+    EmojiMood => "भावना या इमोजी खोजें…";
 }
 
 sentences! {

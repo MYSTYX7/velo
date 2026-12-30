@@ -1478,6 +1478,7 @@ fn layout_fingerprint(style: &Style, rem_size: Pixels, scale_factor: f32) -> u64
     let hasher = &mut hasher;
     rem_size.0.to_bits().hash(hasher);
     scale_factor.to_bits().hash(hasher);
+    crate::right_to_left().hash(hasher);
 
     mem::discriminant(&style.display).hash(hasher);
     mem::discriminant(&style.overflow.x).hash(hasher);

@@ -23,7 +23,7 @@ use gpui::{
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::InputState;
 use gpui_component::{Icon, IconName, Selectable as _, Sizable as _};
 
 use crate::app::{SettingsSection, WhatsAppApp};
@@ -166,7 +166,7 @@ fn search_field(
     metrics: Metrics,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    Input::new(input)
+    crate::components::text_field(input)
         .prefix(
             Icon::new(IconName::Search)
                 .size(metrics.icon_small())

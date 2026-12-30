@@ -119,6 +119,7 @@ pub struct ProductTheme {
     /// a preference to write back.
     base_font_size: f32,
     language: crate::i18n::Language,
+    language_auto: bool,
     /// What the window's size did to that base. Kept so a theme reload — a
     /// palette edit, a font-size step — does not silently restore a design
     /// scale the screen has no room for.
@@ -203,6 +204,7 @@ impl ProductTheme {
             metrics,
             base_font_size: settings.font_size,
             language: settings.language,
+            language_auto: settings.language_auto,
             fit,
             palette: drawn.palette,
             glass,
@@ -247,6 +249,7 @@ impl ProductTheme {
             font_size: self.base_font_size,
             message_scale: self.metrics.message_scale,
             language: self.language,
+            language_auto: self.language_auto,
             wallpaper: self.wallpaper,
             doodle_size: self.doodle_size,
             quick_reactions: self.quick_reactions.clone(),
@@ -395,12 +398,19 @@ fn install_resolved(
     if crate::i18n::Language::current() != settings.language {
         settings.language.activate();
     }
+    let reads_from_the_right = settings.language.right_to_left();
+    // To look at such a window before its language is there.
+    #[cfg(test)]
+    let reads_from_the_right =
+        reads_from_the_right || std::env::var_os("VELO_REVIEW_RIGHT_TO_LEFT").is_some();
+    gpui::set_right_to_left(reads_from_the_right);
     crate::platform::locale::apply(settings.language.code());
     // GPUI Kit ships its own translated control strings under regional tags.
-    gpui_component::set_locale(match settings.language {
-        crate::i18n::Language::Portuguese => "pt-BR",
-        // The toolkit's few strings stay English until it is told otherwise.
-        _ => "en",
+    // What it does not have, it shows in English.
+    gpui_component::set_locale(match settings.language.code() {
+        "pt" => "pt-BR",
+        "zh" => "zh-CN",
+        code => code,
     });
     let metrics = Metrics::new(settings.font_size * fit, settings.density)
         .with_message_scale(settings.message_scale);

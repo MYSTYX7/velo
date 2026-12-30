@@ -61,7 +61,11 @@ impl PicturePlace {
             move |row, _, _| {
                 if let Some(room) = self.room.get() {
                     let room = Room {
-                        left: room.left() - row.left(),
+                        left: if gpui::right_to_left() {
+                            row.right() - room.right()
+                        } else {
+                            room.left() - row.left()
+                        },
                         top: room.top() - row.top(),
                         bottom: room.bottom() - row.top(),
                     };

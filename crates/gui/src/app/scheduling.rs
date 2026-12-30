@@ -12,7 +12,7 @@ use gpui_component::ActiveTheme as _;
 use gpui_component::Disableable as _;
 use gpui_component::FocusTrapElement as _;
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::InputState;
 
 /// The time picker, while a message is being scheduled.
 pub(super) struct SchedulePicker {
@@ -35,15 +35,15 @@ fn presets(now: chrono::DateTime<Local>) -> Vec<(&'static str, chrono::DateTime<
             .from_local_datetime(&day.and_hms_opt(hour, 0, 0).unwrap_or_default())
             .earliest()
     };
-    let mut out = vec![("In 1 hour", now + chrono::TimeDelta::hours(1))];
+    let mut out = vec![(crate::tr!(InOneHour), now + chrono::TimeDelta::hours(1))];
     let today = now.date_naive();
     if now.hour() < 20
         && let Some(evening) = at(today, 20)
     {
-        out.push(("Tonight, 8 PM", evening));
+        out.push((crate::tr!(TonightEight), evening));
     }
     if let Some(morning) = today.succ_opt().and_then(|day| at(day, 9)) {
-        out.push(("Tomorrow, 9 AM", morning));
+        out.push((crate::tr!(TomorrowNine), morning));
     }
     // Monday morning, a week's start, when today is not already Monday.
     let to_monday = (7 - now.weekday().num_days_from_monday()) % 7;
@@ -52,7 +52,7 @@ fn presets(now: chrono::DateTime<Local>) -> Vec<(&'static str, chrono::DateTime<
             .checked_add_days(chrono::Days::new(u64::from(to_monday)))
             .and_then(|day| at(day, 9))
     {
-        out.push(("Monday, 9 AM", monday));
+        out.push((crate::tr!(MondayNine), monday));
     }
     out
 }
@@ -62,7 +62,7 @@ pub(crate) fn when_label(at_ms: i64) -> String {
     Local
         .timestamp_millis_opt(at_ms)
         .single()
-        .map(|at| at.format("%a %-d %b, %-I:%M %p").to_string())
+        .map(|at| crate::utils::when(&at))
         .unwrap_or_default()
 }
 
@@ -131,7 +131,7 @@ impl WhatsAppApp {
             return;
         };
         if at <= velo_core::clock::now_utc().with_timezone(&Local) {
-            self.notify_user("Choose a time in the future.", notices::Tone::Problem, cx);
+            self.notify_user(crate::tr!(ChooseFutureTime), notices::Tone::Problem, cx);
             self.schedule_picker = Some(picker);
             return;
         }
@@ -153,16 +153,14 @@ impl WhatsAppApp {
                 Ok(Ok(items)) => {
                     app.scheduled = items;
                     app.notify_user(
-                        format!("Scheduled for {}.", when_label(at_ms)),
+                        crate::tr!(scheduled_for, when_label(at_ms)),
                         notices::Tone::Info,
                         cx,
                     );
                 }
-                Ok(Err(error)) => app.notify_user(
-                    format!("The message couldn't be scheduled: {error}"),
-                    notices::Tone::Problem,
-                    cx,
-                ),
+                Ok(Err(error)) => {
+                    app.notify_user(crate::tr!(not_scheduled, error), notices::Tone::Problem, cx)
+                }
                 Err(_) => {}
             });
         })
@@ -178,11 +176,7 @@ impl WhatsAppApp {
         let time = picker.time.read(cx).value().to_string();
         match parse_custom(&date, &time) {
             Some(at) => self.schedule_at(at, window, cx),
-            None => self.notify_user(
-                "Write the date as 2026-12-31 and the time as 9:00 am or 21:00.",
-                notices::Tone::Problem,
-                cx,
-            ),
+            None => self.notify_user(crate::tr!(DateTimeFormatHint), notices::Tone::Problem, cx),
         }
     }
 
@@ -339,14 +333,14 @@ pub(super) fn render_schedule_picker(
                             div()
                                 .text_size(metrics.text_small())
                                 .text_color(muted)
-                                .child("Repeat"),
+                                .child(crate::tr!(RepeatWord)),
                         )
                         .children(
                             [
-                                (None, "Once"),
-                                (Some(velo_ipc::Repeat::Daily), "Daily"),
-                                (Some(velo_ipc::Repeat::Weekly), "Weekly"),
-                                (Some(velo_ipc::Repeat::Monthly), "Monthly"),
+                                (None, crate::tr!(RepeatOnce)),
+                                (Some(velo_ipc::Repeat::Daily), crate::tr!(RepeatDaily)),
+                                (Some(velo_ipc::Repeat::Weekly), crate::tr!(RepeatWeekly)),
+                                (Some(velo_ipc::Repeat::Monthly), crate::tr!(RepeatMonthly)),
                             ]
                             .into_iter()
                             .map(|(repeat, label)| {
@@ -378,14 +372,22 @@ pub(super) fn render_schedule_picker(
                     div()
                         .text_size(metrics.text_small())
                         .text_color(muted)
-                        .child("Or pick a date and time"),
+                        .child(crate::tr!(PickDateTime)),
                 )
                 .child(
                     div()
                         .flex()
                         .gap(metrics.space_md())
-                        .child(div().flex_1().child(Input::new(&picker.date)))
-                        .child(div().flex_1().child(Input::new(&picker.time))),
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(crate::components::text_field(&picker.date)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(crate::components::text_field(&picker.time)),
+                        ),
                 )
                 .child(
                     parts::dialog_actions(cx)
@@ -401,7 +403,7 @@ pub(super) fn render_schedule_picker(
                         )
                         .child(
                             Button::new("schedule-confirm")
-                                .label("Schedule")
+                                .label(crate::tr!(ScheduleWord))
                                 .primary()
                                 .cursor_pointer()
                                 .on_click(move |_, window, cx| {
@@ -435,13 +437,9 @@ pub(super) fn render_scheduled_list(
         .debug_selector(|| "scheduled-list".into())
         .child(crate::motion::rise_in(
             card("scheduled-card", cx)
-                .child(title("Scheduled messages", metrics, cx))
+                .child(title(crate::tr!(LabsScheduled), metrics, cx))
                 .when(empty, |el| {
-                    el.child(
-                        div()
-                            .text_color(muted)
-                            .child("Nothing is scheduled in this chat."),
-                    )
+                    el.child(div().text_color(muted).child(crate::tr!(NothingScheduled)))
                 })
                 .children(here.into_iter().map(|item| {
                     let app = app.clone();
@@ -468,7 +466,7 @@ pub(super) fn render_scheduled_list(
                         )
                         .child(
                             Button::new(gpui::SharedString::from(format!("unschedule-{id}")))
-                                .label("Cancel")
+                                .label(crate::tr!(Cancel))
                                 .ghost()
                                 .cursor_pointer()
                                 .on_click(move |_, _, cx| {
@@ -480,7 +478,7 @@ pub(super) fn render_scheduled_list(
                 .child(
                     parts::dialog_actions(cx).child(
                         Button::new("scheduled-done")
-                            .label("Done")
+                            .label(crate::tr!(CropDone))
                             .disabled(false)
                             .cursor_pointer()
                             .on_click(move |_, _, cx| {
@@ -527,17 +525,17 @@ pub(crate) fn render_scheduled_strip(
             div()
                 .flex_1()
                 .text_size(metrics.text_small())
-                .child(format!(
-                    "{count} scheduled message{} · next {}",
-                    if count == 1 { "" } else { "s" },
-                    when_label(next_at_ms)
-                )),
+                .child(if count == 1 {
+                    crate::tr!(scheduled_one, when_label(next_at_ms))
+                } else {
+                    crate::tr!(scheduled_many, count, when_label(next_at_ms))
+                }),
         )
         .child(
             div()
                 .text_size(metrics.text_small())
                 .text_color(primary)
-                .child("View"),
+                .child(crate::tr!(PaletteView)),
         )
         .on_click(move |_, _, cx| {
             app.update(cx, |app, cx| app.open_scheduled_list(cx));

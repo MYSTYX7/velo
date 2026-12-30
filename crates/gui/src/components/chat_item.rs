@@ -184,9 +184,9 @@ pub fn render_chat_item(
             let menu = menu
                 .menu(
                     if menu_archived {
-                        "Unarchive chat"
+                        crate::tr!(UnarchiveChat)
                     } else {
-                        "Archive chat"
+                        crate::tr!(ArchiveChat)
                     },
                     Box::new(ArchiveChat {
                         jid: jid.clone(),
@@ -196,7 +196,7 @@ pub fn render_chat_item(
                 .separator();
             let menu = if menu_muted {
                 menu.menu(
-                    "Unmute notifications",
+                    crate::tr!(ResumeNotifications),
                     Box::new(MuteChat {
                         jid: jid.clone(),
                         seconds: Some(0),
@@ -204,21 +204,21 @@ pub fn render_chat_item(
                 )
             } else {
                 menu.menu(
-                    "Mute for 8 hours",
+                    crate::tr!(MuteForEightHours),
                     Box::new(MuteChat {
                         jid: jid.clone(),
                         seconds: Some(MUTE_EIGHT_HOURS),
                     }),
                 )
                 .menu(
-                    "Mute for 1 week",
+                    crate::tr!(MuteOneWeek),
                     Box::new(MuteChat {
                         jid: jid.clone(),
                         seconds: Some(MUTE_ONE_WEEK),
                     }),
                 )
                 .menu(
-                    "Mute always",
+                    crate::tr!(MuteAlways),
                     Box::new(MuteChat {
                         jid: jid.clone(),
                         seconds: None,
@@ -228,9 +228,9 @@ pub fn render_chat_item(
             menu.separator()
                 .menu(
                     if menu_pinned {
-                        "Unpin chat"
+                        crate::tr!(UnpinChat)
                     } else {
-                        "Pin chat"
+                        crate::tr!(PinChat)
                     },
                     Box::new(PinChat {
                         jid: jid.clone(),
@@ -239,9 +239,9 @@ pub fn render_chat_item(
                 )
                 .menu(
                     if menu_unread {
-                        "Mark as read"
+                        crate::tr!(MarkAsRead)
                     } else {
-                        "Mark as unread"
+                        crate::tr!(MarkAsUnread)
                     },
                     Box::new(MarkChatUnread {
                         jid: jid.clone(),
@@ -253,14 +253,14 @@ pub fn render_chat_item(
                     menu.separator()
                         .menu(
                             if local {
-                                "Unpin in Velo"
+                                crate::tr!(UnpinInVelo)
                             } else {
-                                "Pin in Velo"
+                                crate::tr!(PinInVelo)
                             },
                             Box::new(crate::app::chat_actions::LocalPinChat { jid: jid.clone() }),
                         )
                         .menu(
-                            "Hide chat",
+                            crate::tr!(HideChat),
                             Box::new(crate::app::chat_actions::HideChat { jid: jid.clone() }),
                         )
                         .menu(
@@ -269,19 +269,25 @@ pub fn render_chat_item(
                                 .iter()
                                 .any(|j| *j == *jid)
                             {
-                                "Silence during Focus"
+                                crate::tr!(SilenceDuringFocus)
                             } else {
-                                "Allow during Focus"
+                                crate::tr!(AllowDuringFocus)
                             },
                             Box::new(crate::app::chat_actions::FocusException { jid: jid.clone() }),
                         )
                 })
                 .separator()
                 .when(is_selected, |menu| {
-                    menu.menu("Close chat", Box::new(CloseChat { jid: jid.clone() }))
+                    menu.menu(
+                        crate::tr!(CloseChat),
+                        Box::new(CloseChat { jid: jid.clone() }),
+                    )
                 })
-                .menu("Clear chat", Box::new(ClearChat { jid: jid.clone() }))
-                .menu("Delete chat", Box::new(DeleteChat { jid }))
+                .menu(
+                    crate::tr!(ClearChat),
+                    Box::new(ClearChat { jid: jid.clone() }),
+                )
+                .menu(crate::tr!(DeleteChat), Box::new(DeleteChat { jid }))
         })
 }
 

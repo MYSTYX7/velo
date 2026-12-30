@@ -162,12 +162,12 @@ mod imp {
     fn save(change: impl FnOnce(&mut Sound)) -> Result<(), String> {
         let mut sound = load();
         change(&mut sound);
-        let path = sound_file().ok_or("Velo's data folder could not be found.")?;
+        let path = sound_file().ok_or(crate::tr!(DataFolderMissing))?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let bytes = serde_json::to_vec_pretty(&sound).map_err(|e| e.to_string())?;
-        std::fs::write(&path, bytes).map_err(|e| format!("Couldn't save the sound setting: {e}"))
+        std::fs::write(&path, bytes).map_err(|e| crate::tr!(sound_not_saved, e))
     }
 
     fn play(group: bool, sound: &Sound) -> bool {
@@ -255,7 +255,7 @@ mod imp {
     /// window closed.
     #[cfg(target_os = "linux")]
     pub(super) fn set_start_at_sign_in(enabled: bool) -> Result<(), String> {
-        let path = autostart_file().ok_or("Your home folder could not be found.")?;
+        let path = autostart_file().ok_or(crate::tr!(HomeFolderMissing))?;
         if !enabled {
             return match std::fs::remove_file(&path) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -274,17 +274,16 @@ mod imp {
             "[Desktop Entry]\nType=Application\nName=Velo (background)\nComment=Keeps Velo connected so messages and calls arrive\nExec=\"{}\"\nIcon=io.github.RuchinAudichya.Velo\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n",
             daemon.display()
         );
-        std::fs::write(&path, entry)
-            .map_err(|error| format!("Couldn't turn on start at sign-in: {error}"))
+        std::fs::write(&path, entry).map_err(|error| crate::tr!(sign_in_start_failed, error))
     }
 
     #[cfg(not(target_os = "linux"))]
     pub(super) fn set_start_at_sign_in(_: bool) -> Result<(), String> {
-        Err("Starting at sign-in isn't available on this platform yet.".into())
+        Err(crate::tr!(SignInStartUnavailable).into())
     }
 
     pub(super) fn set_window_at_sign_in(_: bool) -> Result<(), String> {
-        Err("Opening the window at sign-in isn't available on this platform yet.".into())
+        Err(crate::tr!(SignInWindowUnavailable).into())
     }
 
     pub(super) fn set_message_sound(enabled: bool) -> Result<(), String> {

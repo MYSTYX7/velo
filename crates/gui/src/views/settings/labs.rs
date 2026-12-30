@@ -14,12 +14,10 @@ use crate::labs::{Labs, Trial};
 use crate::theme::Metrics;
 
 fn hour_label(hour: u8) -> String {
-    match hour % 24 {
-        0 => "12 AM".into(),
-        12 => "12 PM".into(),
-        h if h < 12 => format!("{h} AM"),
-        h => format!("{} PM", h - 12),
-    }
+    chrono::NaiveTime::from_hms_opt(u32::from(hour % 24), 0, 0)
+        .unwrap_or_default()
+        .format(crate::tr!(HourFormat))
+        .to_string()
 }
 
 /// One switch bound to one field of [`Labs`].
@@ -831,7 +829,7 @@ fn privacy(
                 .child(
                     div()
                         .w(metrics.scaled(160.))
-                        .child(gpui_component::input::Input::new(&pin)),
+                        .child(crate::components::text_field(&pin)),
                 )
                 .child(
                     Button::new("labs-pin")
@@ -1046,13 +1044,9 @@ pub(super) fn messaging(
                 .child(
                     div()
                         .w(metrics.scaled(120.))
-                        .child(gpui_component::input::Input::new(&shortcut)),
+                        .child(crate::components::text_field(&shortcut)),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .child(gpui_component::input::Input::new(&text)),
-                )
+                .child(div().flex_1().child(crate::components::text_field(&text)))
                 .child(
                     Button::new("qr-add")
                         .label(crate::tr!(LabsAdd))

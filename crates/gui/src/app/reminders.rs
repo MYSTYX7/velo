@@ -35,10 +35,10 @@ pub enum RemindWhen {
 impl RemindWhen {
     pub fn label(self) -> &'static str {
         match self {
-            Self::InFifteenMinutes => "In 15 minutes",
-            Self::InAnHour => "In 1 hour",
-            Self::TomorrowMorning => "Tomorrow morning (9 AM)",
-            Self::TomorrowEvening => "Tomorrow evening (6 PM)",
+            Self::InFifteenMinutes => crate::tr!(InFifteenMinutes),
+            Self::InAnHour => crate::tr!(InOneHour),
+            Self::TomorrowMorning => crate::tr!(TomorrowMorning),
+            Self::TomorrowEvening => crate::tr!(TomorrowEvening),
         }
     }
 
@@ -97,7 +97,7 @@ impl WhatsAppApp {
         };
         let _ = crate::labs::update(move |labs| labs.reminders.push(reminder));
         self.notify_user(
-            format!("I'll remind you {}.", at.format("on %a at %-I:%M %p")),
+            crate::tr!(reminder_set, crate::utils::when(&at)),
             notices::Tone::Info,
             cx,
         );
@@ -145,9 +145,9 @@ impl WhatsAppApp {
                 }
             });
             for reminder in &due {
-                let title = format!("Reminder · {}", reminder.chat_name);
+                let title = crate::tr!(reminder_title, reminder.chat_name);
                 let body = if reminder.preview.is_empty() {
-                    "A message you asked to come back to".to_string()
+                    crate::tr!(ReminderFallback).to_string()
                 } else {
                     reminder.preview.clone()
                 };
@@ -156,7 +156,7 @@ impl WhatsAppApp {
                 let _ =
                     crate::platform::show_notification_with_avatar(&tag, &title, &body, || None);
                 self.notify_user(
-                    format!("Reminder: {} — {}", reminder.chat_name, body),
+                    crate::tr!(reminder_line, reminder.chat_name, body),
                     notices::Tone::Info,
                     cx,
                 );

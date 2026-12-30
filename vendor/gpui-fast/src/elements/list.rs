@@ -1961,8 +1961,8 @@ fn reveal_offset(item_height: Pixels, viewport_height: Pixels, padding: &Edges<P
 }
 
 fn content_insets(style: &Style, size: Size<Pixels>, rem_size: Pixels) -> Edges<Pixels> {
-    let padding = style.padding.to_pixels(size.into(), rem_size);
-    let border = style.border_widths.to_pixels(rem_size);
+    let padding = crate::fast::mirror::edges(&style.padding).to_pixels(size.into(), rem_size);
+    let border = crate::fast::mirror::edges(&style.border_widths).to_pixels(rem_size);
 
     padding + border
 }

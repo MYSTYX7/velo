@@ -320,7 +320,7 @@ impl WhatsAppApp {
         // Over the message, on the side its bubble is on.
         let inset = cx.product().metrics.menu_width() + cx.product().metrics.space_xxl();
         let position = point(
-            if message.is_from_me {
+            if message.is_from_me != gpui::right_to_left() {
                 (view.right() - inset).max(view.left())
             } else {
                 view.left() + cx.product().metrics.space_xxl() * 2.
@@ -515,7 +515,7 @@ impl MenuPieces {
         match self.selected {
             None => self.select((!self.entries.entries.is_empty()).then_some(0), cx),
             Some(ix) if ix < self.entries.quick => {
-                let next = if right {
+                let next = if right != gpui::right_to_left() {
                     (ix + 1).min(self.entries.quick - 1)
                 } else {
                     ix.saturating_sub(1)
@@ -551,8 +551,12 @@ impl MenuPieces {
     /// as its longest choice, which is never more than the list.
     fn choices_go_right(&self, window: &Window, cx: &App) -> bool {
         let metrics = cx.product().metrics;
-        self.bounds.right() + metrics.menu_width() + metrics.space_md()
-            <= window.viewport_size().width
+        let room = metrics.menu_width() + metrics.space_md();
+        if gpui::right_to_left() {
+            self.bounds.left() < room
+        } else {
+            self.bounds.right() + room <= window.viewport_size().width
+        }
     }
 
     /// What all entries share: the name, the pointer and the click.
@@ -761,7 +765,13 @@ impl MenuPieces {
         div()
             .absolute()
             .top(-metrics.space_md())
-            .map(|el| if right { el.right_0() } else { el.left_0() })
+            .map(|el| {
+                if right != gpui::right_to_left() {
+                    el.right_0()
+                } else {
+                    el.left_0()
+                }
+            })
             .child(
                 deferred(
                     anchored()

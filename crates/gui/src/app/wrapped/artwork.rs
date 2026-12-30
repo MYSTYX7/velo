@@ -24,9 +24,8 @@ fn number(value: u64) -> String {
 }
 
 /// "1 use", "2 uses".
-fn counted(value: u64, one: &str) -> String {
-    let plural = if value == 1 { "" } else { "s" };
-    format!("{} {one}{plural}", number(value))
+fn counted(value: u64, one: &str, many: &str) -> String {
+    format!("{} {}", number(value), if value == 1 { one } else { many })
 }
 
 fn label(name: &str) -> String {
@@ -44,20 +43,23 @@ fn label(name: &str) -> String {
 fn personality(stats: &Wrapped) -> (&'static str, String) {
     let hour = stats.hours.iter().enumerate().max_by_key(|(_, n)| *n);
     let Some((h, &count)) = hour else {
-        return ("Quiet year", String::new());
+        return (crate::tr!(WrappedQuiet), String::new());
     };
     if count == 0 {
-        return ("Listener", "No outgoing messages".into());
+        return (
+            crate::tr!(WrappedListener),
+            crate::tr!(WrappedNoOutgoing).into(),
+        );
     }
     let title = match h {
-        5..=10 => "Early bird",
-        11..=16 => "Day chatter",
-        17..=21 => "Evening star",
-        _ => "Night owl",
+        5..=10 => crate::tr!(WrappedEarly),
+        11..=16 => crate::tr!(WrappedDay),
+        17..=21 => crate::tr!(WrappedEvening),
+        _ => crate::tr!(WrappedNight),
     };
     let clock = (h + 11) % 12 + 1;
     let period = if h < 12 { "AM" } else { "PM" };
-    (title, format!("Most active at {clock} {period}"))
+    (title, crate::tr!(wrapped_most_active, clock, period))
 }
 
 /// The size at which `value` fits across a card.
@@ -206,14 +208,20 @@ impl Card {
 
 fn calendar(stats: &Wrapped) -> Card {
     let mut c = Card::new(6, "#062f21", PAPER);
-    c.center(115, 40, PAPER, "Your year in chats");
+    c.center(115, 40, PAPER, crate::tr!(WrappedYear));
     let peak = stats.days.iter().copied().max().unwrap_or(1).max(1);
     let shades = ["#184b36", "#247c45", "#42ae54", "#8fdb54", "#c4fa6f"];
     for month in 0..12 {
         let x = 26 + month % 3 * 121;
         let y = 160 + month / 3 * 92;
         let first = NaiveDate::from_ymd_opt(stats.year, month as u32 + 1, 1).unwrap();
-        c.text(x + 42, y, 13, PAPER, &first.format("%b").to_string());
+        c.text(
+            x + 42,
+            y,
+            13,
+            PAPER,
+            &crate::utils::month(first.month0(), true),
+        );
         for day in 0..31 {
             let Some(date) = first.with_day(day + 1) else {
                 continue;
@@ -233,13 +241,22 @@ fn calendar(stats: &Wrapped) -> Card {
     }
     let days = stats.days.iter().filter(|&&n| n > 0).count();
     c.pill(520, PAPER);
-    c.center(560, 32, INK, &counted(days as u64, "active day"));
+    c.center(
+        560,
+        32,
+        INK,
+        &counted(
+            days as u64,
+            crate::tr!(WrappedActiveDay),
+            crate::tr!(WrappedActiveDays),
+        ),
+    );
     c
 }
 
 fn favorite(stats: &Wrapped) -> Card {
     let mut c = Card::new(2, "#ffb384", INK);
-    c.center(133, 63, INK, "Favourite");
+    c.center(133, 63, INK, crate::tr!(WrappedFavourite));
     c.center(194, 65, INK, "emoji");
     c.path(
         "#ef3927",
@@ -260,9 +277,14 @@ fn favorite(stats: &Wrapped) -> Card {
             c.center(370, 96, INK, &label(glyph));
         }
         c.pill(462, PAPER);
-        c.center(505, 42, INK, &counted(*count, "use"));
+        c.center(
+            505,
+            42,
+            INK,
+            &counted(*count, crate::tr!(WrappedUse), crate::tr!(WrappedUses)),
+        );
     } else {
-        c.center(355, 30, INK, "No emoji sent yet");
+        c.center(355, 30, INK, crate::tr!(WrappedNoEmoji));
     }
     c
 }
@@ -298,11 +320,18 @@ fn portrait(stats: &Wrapped) -> Card {
 fn recap(stats: &Wrapped) -> Card {
     let mut c = Card::new(7, LILAC, INK);
     c.ribbon(INK, "M-12 132C90 16 148 202 206 106S326 156 415 81");
-    c.center(224, 68, INK, &format!("My {}", stats.year));
+    c.center(224, 68, INK, &crate::tr!(wrapped_my_year, stats.year));
     let days = stats.streak.as_ref().map_or(0, |pair| pair.1);
     for (y, value) in [
-        (266, counted(stats.sent + stats.received, "message")),
-        (344, format!("{days}-day streak")),
+        (
+            266,
+            counted(
+                stats.sent + stats.received,
+                crate::tr!(WrappedMessage),
+                crate::tr!(WrappedMessages),
+            ),
+        ),
+        (344, crate::tr!(wrapped_streak, days)),
         (422, personality(stats).0.to_owned()),
     ] {
         c.pill(y, PAPER);
@@ -336,18 +365,18 @@ pub(super) fn render(stats: &Wrapped) -> Option<Vec<Vec<u8>>> {
         "messages"
     };
     intro.center(340, 60, PAPER, messages);
-    intro.center(407, 30, MINT, &format!("{} sent", number(stats.sent)));
+    intro.center(407, 30, MINT, &crate::tr!(wrapped_sent, number(stats.sent)));
     intro.center(
         451,
         30,
         LILAC,
-        &format!("{} received", number(stats.received)),
+        &crate::tr!(wrapped_received, number(stats.received)),
     );
     intro.ribbon(MINT, "M-15 486Q179 596 263 519T421 497");
     intro.center(578, 25, PAPER, &stats.year.to_string());
 
     let mut top = Card::new(1, MINT, INK);
-    top.center(147, 64, INK, "Top chats");
+    top.center(147, 64, INK, crate::tr!(WrappedTopChats));
     for (i, (name, count)) in stats.top.iter().take(5).enumerate() {
         let y = 183 + i * 74;
         top.pill(y, INK);
@@ -371,9 +400,18 @@ pub(super) fn render(stats: &Wrapped) -> Option<Vec<Vec<u8>>> {
     );
     if let Some((name, days)) = &stats.streak {
         streak.center(292, 88, INK, &days.to_string());
-        streak.center(345, 52, INK, if *days == 1 { "day" } else { "days" });
-        streak.center(474, 39, INK, "Longest streak");
-        let with = format!("with {}", label(name));
+        streak.center(
+            345,
+            52,
+            INK,
+            if *days == 1 {
+                crate::tr!(WrappedOneDay)
+            } else {
+                crate::tr!(WrappedDays)
+            },
+        );
+        streak.center(474, 39, INK, crate::tr!(WrappedStreak));
+        let with = crate::tr!(wrapped_with, label(name));
         streak.name(&options, (200, 526), fitting(31, &with), INK, &with);
     }
 
@@ -383,13 +421,18 @@ pub(super) fn render(stats: &Wrapped) -> Option<Vec<Vec<u8>>> {
     if let Some((day, count)) = stats.busiest.filter(|pair| pair.1 > 0) {
         let date = NaiveDate::from_yo_opt(stats.year, day as u32 + 1)?;
         busy.center(250, 118, INK, &date.day().to_string());
-        busy.center(319, 68, INK, &date.format("%b").to_string().to_uppercase());
-        busy.center(438, 56, PAPER, "Busiest day");
+        busy.center(
+            319,
+            68,
+            INK,
+            &crate::utils::month(date.month0(), true).to_uppercase(),
+        );
+        busy.center(438, 56, PAPER, crate::tr!(WrappedBusiest));
         busy.pill(468, "#ffdb63");
-        busy.center(509, 36, INK, &format!("{} sent", number(count)));
+        busy.center(509, 36, INK, &crate::tr!(wrapped_sent, number(count)));
     } else {
-        busy.center(250, 28, INK, "No messages sent");
-        busy.center(438, 48, PAPER, "Busiest day");
+        busy.center(250, 28, INK, crate::tr!(WrappedNoneSent));
+        busy.center(438, 48, PAPER, crate::tr!(WrappedBusiest));
     }
     [
         intro,
@@ -470,8 +513,11 @@ mod tests {
 
     #[test]
     fn one_of_something_is_not_plural() {
-        assert_eq!(counted(1, "use"), "1 use");
-        assert_eq!(counted(1200, "active day"), "1,200 active days");
+        assert_eq!(counted(1, "use", "uses"), "1 use");
+        assert_eq!(
+            counted(1200, "active day", "active days"),
+            "1,200 active days"
+        );
     }
 
     #[test]

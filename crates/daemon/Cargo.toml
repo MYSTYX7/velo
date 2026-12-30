@@ -21,6 +21,7 @@ memory-profiling = []
 embed-resource = "3.0.12"
 
 [dependencies]
+sys-locale = "0.3.2"
 chrono = { workspace = true, features = ["std"] }
 velo-platform = { workspace = true }
 anyhow = { workspace = true }

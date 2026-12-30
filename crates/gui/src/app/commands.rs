@@ -713,7 +713,7 @@ impl WhatsAppApp {
 
     pub fn set_language(
         &mut self,
-        language: crate::i18n::Language,
+        language: Option<crate::i18n::Language>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

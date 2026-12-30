@@ -140,6 +140,7 @@ pub use fast::layers::scene::{
 };
 pub use fast::wheel_turn::{ScrollMark, ScrollRoom, ScrollTarget, WheelHandler, WheelTurn};
 #[cfg(any(test, feature = "test-support"))]
+pub use fast::mirror::{LeftToRight, left_to_right, right_to_left, set_right_to_left};
 pub use fast::stats::LayoutStats;
 pub use geometry::*;
 pub use gestures::*;

@@ -1,4 +1,5 @@
 //! One searchable catalog for composing messages and choosing reactions.
+use crate::i18n::TextKey;
 use crate::theme::Metrics;
 use gpui::{
     App, Entity, EntityInputHandler as _, Focusable as _, Window, div, prelude::*, uniform_list,
@@ -107,6 +108,33 @@ const GROUPS: [(&str, &str, usize); 12] = [
     ("🔣", "Symbols", 3469),
     ("🏁", "Flags", 3693),
 ];
+
+/// What a shelf is called in the language of the window.
+fn shelf_name(id: &str) -> &'static str {
+    match id {
+        "Recent" => crate::tr!(Recent),
+        "Frequent" => crate::tr!(EmojiFrequent),
+        "Faces" => crate::tr!(EmojiFaces),
+        "People" => crate::tr!(EmojiPeople),
+        "Nature" => crate::tr!(EmojiNature),
+        "Food" => crate::tr!(EmojiFood),
+        "Travel" => crate::tr!(EmojiTravel),
+        "Activities" => crate::tr!(EmojiActivities),
+        "Objects" => crate::tr!(EmojiObjects),
+        "Symbols" => crate::tr!(EmojiSymbols),
+        "Flags" => crate::tr!(EmojiFlags),
+        _ => crate::tr!(All),
+    }
+}
+
+/// A shelf asked for by its name in the window's language, by its own name.
+fn asked_shelf(query: &str) -> Option<String> {
+    let name = query.strip_prefix('#')?;
+    GROUPS
+        .iter()
+        .find(|(_, id, _)| shelf_name(id) == name)
+        .map(|(_, id, _)| format!("#{id}"))
+}
 
 #[derive(Default)]
 struct History {
@@ -217,12 +245,7 @@ pub(crate) fn record(glyph: &str) {
 }
 
 pub(crate) fn placeholder() -> &'static str {
-    use crate::i18n::Language;
-    match Language::current() {
-        Language::Hindi => "भावना या इमोजी खोजें…",
-        Language::Portuguese => "Busque por emoção ou emoji…",
-        _ => "Search by mood or emoji…",
-    }
+    crate::tr!(EmojiMood)
 }
 
 // An exact conversational phrase gets a small ranked shortlist before
@@ -470,13 +493,13 @@ pub(crate) fn glyph_at(index: usize) -> Option<&'static str> {
     catalog().get(index).map(|item| item.emoji.as_str())
 }
 
-const TONES: [(&str, &str); 6] = [
-    ("👋", "Default skin tone"),
-    ("👋🏻", "Light skin tone"),
-    ("👋🏼", "Medium-light skin tone"),
-    ("👋🏽", "Medium skin tone"),
-    ("👋🏾", "Medium-dark skin tone"),
-    ("👋🏿", "Dark skin tone"),
+const TONES: [(&str, TextKey); 6] = [
+    ("👋", TextKey::ToneDefault),
+    ("👋🏻", TextKey::ToneLight),
+    ("👋🏼", TextKey::ToneMediumLight),
+    ("👋🏽", TextKey::ToneMedium),
+    ("👋🏾", TextKey::ToneMediumDark),
+    ("👋🏿", TextKey::ToneDark),
 ];
 
 // In Unicode keyboard order, the five individual variants follow their
@@ -657,7 +680,7 @@ pub(crate) fn grid<
     close: C,
 ) -> impl IntoElement + use<F, C> {
     let query = query.trim();
-    let ids = results(query);
+    let ids = results(asked_shelf(query).as_deref().unwrap_or(query));
     let select = Rc::new(select);
     let cell = metrics.scaled(44.);
     let columns = columns_of(id);
@@ -724,11 +747,7 @@ pub(crate) fn grid<
                 .flex()
                 .items_center()
                 .gap(metrics.space_sm())
-                .child(
-                    div()
-                        .flex_1()
-                        .child(gpui_component::input::Input::new(&search)),
-                )
+                .child(div().flex_1().child(crate::components::text_field(&search)))
                 .child(
                     Button::new("emoji-close")
                         .icon(gpui_component::IconName::Close)
@@ -742,7 +761,7 @@ pub(crate) fn grid<
             let value = if name == "All" {
                 String::new()
             } else {
-                format!("#{name}")
+                format!("#{}", shelf_name(name))
             };
             let input = search.clone();
             bar = bar.child(column(
@@ -750,7 +769,8 @@ pub(crate) fn grid<
                     .ghost()
                     .small()
                     .rounded_full()
-                    .tooltip(name)
+                    .tooltip(shelf_name(name))
+                    .accessibility_label(shelf_name(name))
                     .p_0()
                     .size(metrics.scaled(28.))
                     .child(match name {
@@ -785,7 +805,7 @@ pub(crate) fn grid<
                 .small()
                 .ghost()
                 .rounded_full()
-                .tooltip(tip)
+                .tooltip(crate::i18n::Language::current().text(tip))
                 .child(if label.is_ascii() {
                     label.into_any_element()
                 } else {

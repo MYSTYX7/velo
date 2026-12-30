@@ -202,6 +202,7 @@ impl SettingsState {
             || self.draft.font_size != self.original.font_size
             || self.draft.message_scale != self.original.message_scale
             || self.draft.language != self.original.language
+            || self.draft.language_auto != self.original.language_auto
             || self.draft.wallpaper != self.original.wallpaper
             || self.draft.doodle_size != self.original.doodle_size
             || self.draft.quick_reactions != self.original.quick_reactions
@@ -490,14 +491,18 @@ impl Settings {
 
     pub(super) fn set_language(
         &mut self,
-        language: crate::i18n::Language,
+        choice: Option<crate::i18n::Language>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(settings) = &mut self.open {
-            settings.draft.language = language;
+            settings.draft.language = choice.unwrap_or_else(crate::i18n::Language::of_system);
+            settings.draft.language_auto = choice.is_none();
             settings.save_choice(
-                |saved, draft| saved.language = draft.language,
+                |saved, draft| {
+                    saved.language = draft.language;
+                    saved.language_auto = draft.language_auto;
+                },
                 crate::theme::config::save,
             );
         }

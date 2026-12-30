@@ -12,7 +12,7 @@ use gpui::{
     ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, StyledImage as _, StyledText, Window, WindowHandle, canvas, div, img, point, px,
 };
-use gpui_component::input::{Escape, Input, InputEvent, InputState};
+use gpui_component::input::{Escape, InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, Icon, IconName, Sizable as _};
 use wacore::time::Instant;
 
@@ -836,7 +836,7 @@ impl Cards {
         .map(|el| {
             if writing {
                 el.child(
-                    Input::new(&self.input)
+                    crate::components::text_field(&self.input)
                         .appearance(false)
                         .bordered(false)
                         .w_full()
@@ -1655,7 +1655,7 @@ impl Render for Shadows {
         let dark = product.preset.is_dark();
         let colour = product.hsla(product.palette.scrim);
         let m = metrics(cx);
-        div().size_full().children(self.pieces.iter().map(|piece| {
+        gpui::left_to_right(div().size_full().children(self.pieces.iter().map(|piece| {
             div()
                 .absolute()
                 .left(piece.bounds.left())
@@ -1673,6 +1673,6 @@ impl Render for Shadows {
                     spread_radius: px(0.),
                     inset: false,
                 }])
-        }))
+        })))
     }
 }

@@ -129,7 +129,7 @@ fn render_sound_sticker(
             .relative()
             .cursor_pointer()
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Play sound").build(window, cx)
+                gpui_component::tooltip::Tooltip::new(crate::tr!(PlaySound)).build(window, cx)
             })
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();

@@ -21,6 +21,17 @@ a row edge keep their context. Use only one wrapping pass per paragraph.
 - src/elements/text.rs and src/fast/ remember the alignment, so a click on
   right-aligned text finds the character under the pointer.
 
+## Right-to-left windows
+
+- src/fast/mirror.rs has `set_right_to_left`. While it is on, src/fast/taffy.rs
+  gives Taffy its right-to-left direction and swaps left and right insets,
+  margins, padding and borders. src/style.rs, src/fast/rounded_clip.rs, img.rs,
+  list.rs and uniform_list.rs swap the same edges and corners when they paint,
+  src/fast/text_style.rs starts text nobody aligned at the right, and svg.rs
+  turns icons that point sideways. `left_to_right` leaves one element as it is.
+  Boxes that scroll sideways stay left to right. The flag is part of the layout
+  fingerprint, so changing it lays out every kept node again.
+
 ## List placement
 
 - src/elements/list.rs has `ListState::placed_items`, the rows in the viewport

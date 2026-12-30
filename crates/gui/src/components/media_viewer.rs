@@ -332,26 +332,29 @@ pub fn render_media_viewer(
                             }
                             .into_any_element(),
                             None => {
-                                // The picture swallows its own clicks. Without
-                                // this they bubble to the scrim and dismiss the
-                                // viewer, so a mis-aimed drag on the photo closes
-                                // the thing being looked at.
+                                // The picture swallows its own clicks, so a
+                                // mis-aimed drag on it closes nothing.
                                 div()
                                     .id(SharedString::from(format!("viewer-frame-{fade_key}")))
                                     .flex()
-                                    .max_w_full()
-                                    .max_h_full()
-                                    .on_click(|_, _window, cx| cx.stop_propagation())
+                                    .size_full()
+                                    .items_center()
+                                    .justify_center()
                                     // Faded in per picture, so stepping to the
                                     // next one settles rather than snaps.
                                     .child(crate::motion::fade_in(
-                                        div().flex().size_full().child(render_frame(
-                                            props.image.map(|image| (image, immersive)),
-                                            props.preview,
-                                            props.is_loading,
-                                            metrics,
-                                            cx,
-                                        )),
+                                        div()
+                                            .flex()
+                                            .size_full()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(render_frame(
+                                                props.image.map(|image| (image, immersive)),
+                                                props.preview,
+                                                props.is_loading,
+                                                metrics,
+                                                cx,
+                                            )),
                                         gpui::ElementId::Name(
                                             format!("viewer-in-{fade_key}").into(),
                                         ),
@@ -386,7 +389,7 @@ pub fn render_media_viewer(
                     .right(metrics.space_md())
                     .child(
                         Button::new("viewer-restore")
-                            .label("Show controls · F")
+                            .label(crate::tr!(ShowControls))
                             .rounded_full()
                             .on_click(move |_, window, cx| fullscreen(&restore, window, cx)),
                     ),
@@ -585,9 +588,9 @@ fn render_bar(
             let entity = save_entity.clone();
             bar.child(
                 Button::new("viewer-fullscreen")
-                    .label("Full screen")
+                    .label(crate::tr!(FullScreenWord))
                     .rounded_full()
-                    .tooltip("Hide controls · F")
+                    .tooltip(crate::tr!(HideControls))
                     .on_click(move |_, window, cx| fullscreen(&entity, window, cx)),
             )
         })

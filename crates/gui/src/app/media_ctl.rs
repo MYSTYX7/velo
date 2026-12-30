@@ -2083,7 +2083,7 @@ impl WhatsAppApp {
         let (stage, label) = match row.phase {
             FilePhase::Fetching => (TransferStage::Running, crate::tr!(Downloading)),
             FilePhase::Saving => (TransferStage::Running, crate::tr!(Saving)),
-            FilePhase::Paused => (TransferStage::Paused, "Save paused"),
+            FilePhase::Paused => (TransferStage::Paused, crate::tr!(SavePaused)),
             FilePhase::Failed => (TransferStage::Failed, crate::tr!(DownloadFailed)),
         };
         let parts = row
@@ -2128,7 +2128,7 @@ impl WhatsAppApp {
         let paused = row.phase == FilePhase::Paused;
         let label = match row.phase {
             FilePhase::Fetching => crate::tr!(Downloading),
-            FilePhase::Paused => "Save paused",
+            FilePhase::Paused => crate::tr!(SavePaused),
             FilePhase::Saving => crate::tr!(Saving),
             FilePhase::Failed => crate::tr!(DownloadFailed),
         };
@@ -2175,7 +2175,7 @@ impl WhatsAppApp {
                 .when(!compact || row.phase == FilePhase::Saving, |el| {
                     el.child(label)
                 })
-                .when(paused, |el| el.child(button("Resume save", true)))
+                .when(paused, |el| el.child(button(crate::tr!(ResumeSave), true)))
                 .when(
                     row.phase == FilePhase::Fetching && row.progress.is_some(),
                     |el| {
@@ -2183,8 +2183,8 @@ impl WhatsAppApp {
                         let key = key.clone();
                         el.child(
                             Button::new(("pause-file", id as usize))
-                                .label("Pause save")
-                                .tooltip("Pause this save. The shared download may continue.")
+                                .label(crate::tr!(PauseSave))
+                                .tooltip(crate::tr!(PauseSaveHint))
                                 .small()
                                 .ghost()
                                 .tab_stop(true)
@@ -4286,15 +4286,15 @@ pub(crate) fn date_group(
     let today = now.with_timezone(&chrono::Local).date_naive();
     let days = (today - local).num_days();
     if days <= 0 {
-        "Today".into()
+        crate::tr!(Today).into()
     } else if days == 1 {
-        "Yesterday".into()
+        crate::tr!(Yesterday).into()
     } else if days < 7 {
-        "This week".into()
+        crate::tr!(ThisWeek).into()
     } else if local.year() == today.year() && local.month() == today.month() {
-        "This month".into()
+        crate::tr!(ThisMonth).into()
     } else {
-        local.format("%B %Y").to_string()
+        crate::utils::month_year(local)
     }
 }
 
